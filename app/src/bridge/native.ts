@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { CreativeConnection, CreativeMode, CreativeTask } from '../../contracts/creative';
+import type { CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { CommandError, ContentBounds, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 
 export class NativeBridge {
@@ -39,9 +39,6 @@ export class NativeBridge {
     return invoke<T>(command, args);
   }
 
-  creativeStatus(): Promise<CreativeConnection> { return this.creativeInvoke('creative_status'); }
-  connectCreative(baseUrl: string, apiKey: string): Promise<CreativeConnection> { return this.creativeInvoke('creative_connect', { baseUrl, apiKey }); }
-  disconnectCreative(): Promise<void> { return this.creativeInvoke('creative_disconnect'); }
   generateImage(prompt: string, size: string, referenceImage?: string): Promise<CreativeTask> {
     return this.creativeInvoke('creative_generate_image', { prompt, size, referenceImage: referenceImage ?? null });
   }

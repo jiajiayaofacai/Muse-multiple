@@ -14,7 +14,7 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             name,
             note,
         } => update_account(app, &account_id, name, note),
-        Action::UpdateSettings { settings } => update_settings(app, settings),
+        Action::UpdateSettings { settings, .. } => update_settings(app, settings),
         Action::DeleteAccount { account_id } => delete_account(app, &account_id),
         Action::ActivateAccount { account_id } => activate_account(app, &account_id),
         Action::CreateTab { account_id, url } => create_tab(app, &account_id, &url),
@@ -120,6 +120,7 @@ fn delete_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
     for tab in tabs {
         views::close(app, account, &tab)?;
     }
+    crate::creative::before_delete_account(app, account)?;
     let staged = storage::stage_profile_for_deletion(&root, account)?;
     if let Err(error) = storage::save(&root, &accounts) {
         if let Some(path) = &staged {
@@ -168,7 +169,22 @@ fn close_all_tabs(app: &AppHandle, account: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn update_settings(app: &AppHandle, settings: Settings) -> Result<(), AppError> {
+fn update_settings(app: &AppHandle, mut settings: Settings) -> Result<(), AppError> {
+    if settings.custom_download_folder.is_none() {
+        settings.custom_download_folder = registry::lock(app)?
+            .snapshot
+            .settings
+            .custom_download_folder
+            .clone();
+    }
+    if settings.download_directory == DownloadDirectory::Custom
+        && settings.custom_download_folder.is_none()
+    {
+        return Err(AppError::new(
+            "download_folder_missing",
+            "请先选择自定义下载文件夹",
+        ));
+    }
     if !super::logic::valid_settings(&settings) {
         return Err(AppError::new("invalid_settings", "设置值无效，未保存"));
     }

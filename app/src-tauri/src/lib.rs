@@ -46,9 +46,10 @@ async fn workspace_snapshot(
 async fn workspace_action(
     app: tauri::AppHandle,
     webview: tauri::Webview,
-    action: browser::Action,
+    mut action: browser::Action,
 ) -> Result<browser::Snapshot, browser::AppError> {
     authorize(&webview)?;
+    browser::prepare_download_picker(&app, &mut action).await?;
     browser::dispatch(&app, action)
 }
 
@@ -119,6 +120,7 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 pub fn run() {
     let result = tauri::Builder::default()
         .manage(creative::StudioState::default())
+        .register_uri_scheme_protocol("studio-media", creative::preview)
         .setup(|app| {
             let config = &app.config().app.windows[0];
             let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
@@ -144,9 +146,6 @@ pub fn run() {
             workspace_action,
             workspace_layout,
             workspace_layout_begin,
-            creative::creative_status,
-            creative::creative_connect,
-            creative::creative_disconnect,
             creative::creative_generate_image,
             creative::creative_generate_video,
             creative::creative_get_task,

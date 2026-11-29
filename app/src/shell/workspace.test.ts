@@ -13,9 +13,6 @@ const runtime = vi.hoisted(() => ({
   connectError: null as unknown,
   updates: '已是最新正式版（0.1.0）。',
   checkLatestRelease: vi.fn(),
-  creativeStatus: vi.fn(),
-  creativeConnect: vi.fn(),
-  creativeDisconnect: vi.fn(),
   generateImage: vi.fn(),
   generateVideo: vi.fn(),
   creativeTask: vi.fn(),
@@ -41,9 +38,6 @@ vi.mock('../bridge/native', () => ({
       if (runtime.layoutError) throw runtime.layoutError;
     };
     dispose = vi.fn();
-    creativeStatus = () => runtime.creativeStatus();
-    connectCreative = (baseUrl: string, apiKey: string) => runtime.creativeConnect(baseUrl, apiKey);
-    disconnectCreative = () => runtime.creativeDisconnect();
     generateImage = runtime.generateImage;
     generateVideo = runtime.generateVideo;
     saveCreativeResult = runtime.saveCreativeResult;
@@ -111,9 +105,6 @@ beforeEach(() => {
   runtime.connectError = null;
   runtime.updates = '已是最新正式版（0.1.0）。';
   runtime.checkLatestRelease.mockReset().mockImplementation(async () => runtime.updates);
-  runtime.creativeStatus.mockReset().mockResolvedValue({ connected: false, baseUrl: null });
-  runtime.creativeConnect.mockReset().mockImplementation(async (baseUrl: string) => ({ connected: true, baseUrl }));
-  runtime.creativeDisconnect.mockReset().mockResolvedValue(undefined);
   runtime.generateImage.mockReset().mockResolvedValue({ id: 'image-1', mode: 'image', status: 'completed', progress: 100, mediaUrl: 'http://127.0.0.1:18610/v1/media/result.png' });
   runtime.generateVideo.mockReset().mockResolvedValue({ id: 'video-1', mode: 'video', status: 'queued', progress: 0, mediaUrl: null });
   runtime.creativeTask.mockReset().mockResolvedValue({ id: 'image-1', mode: 'image', status: 'completed', progress: 100, mediaUrl: 'http://127.0.0.1:18610/v1/media/result.png' });
@@ -227,9 +218,10 @@ describe('工作台操作与输入校验', () => {
     expect(root.querySelector('.settings-save-status')?.textContent).toContain('有效的代理');
     (form.elements.namedItem('proxyHost') as HTMLInputElement).value = 'proxy.example';
     (form.elements.namedItem('proxyPort') as HTMLInputElement).value = '8443';
+    (form.elements.namedItem('downloadDirectory') as HTMLSelectElement).value = 'choose';
     submit(form);
     await settle();
-    expect(runtime.actions.at(-1)?.type).toBe('updateSettings');
+    expect(runtime.actions.at(-1)).toMatchObject({ type: 'updateSettings', chooseFolder: true, settings: { downloadDirectory: 'custom' } });
     expect(root.querySelector('.settings-save-status')?.textContent).toContain('已保存');
   });
 
@@ -444,7 +436,9 @@ describe('创意台导航与生成流程', () => {
     await mount(true);
     const accountList = root.querySelector('#account-list')!;
     const studio = root.querySelector('.creative-group')!;
-    expect(accountList.compareDocumentPosition(studio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const add = root.querySelector('.add-nav')!;
+    expect(accountList.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(add.compareDocumentPosition(studio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     click(root, '[data-action="toggle-creative"]');
     expect((root.querySelector<HTMLElement>('.creative-subnav'))?.hidden).toBe(false);
     click(root, '[data-action="creative-image"]');
@@ -456,20 +450,12 @@ describe('创意台导航与生成流程', () => {
     expect(root.querySelector('.creative-page h1')?.textContent).toBe('视频工作台');
   });
 
-  it('用内存中的连接配置提交图片任务并显示已完成预览', async () => {
+  it('无需连接配置或指定账号即可提交图片任务并显示预览', async () => {
     await mount(true);
     click(root, '[data-action="toggle-creative"]');
     click(root, '[data-action="creative-image"]');
     await settle();
-    const connectForm = root.querySelector<HTMLFormElement>('.creative-connect-form')!;
-    (connectForm.elements.namedItem('baseUrl') as HTMLInputElement).value = 'http://127.0.0.1:18610';
-    (connectForm.elements.namedItem('apiKey') as HTMLInputElement).value = 'm2a-test-only';
-    submit(connectForm);
-    await settle();
-    expect(runtime.creativeConnect).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:18610', 'm2a-test-only');
-    expect((root.querySelector('[name="apiKey"]') as HTMLInputElement).value).toBe('');
-    expect(root.textContent).not.toContain('m2a-test-only');
-
+    expect(root.querySelector('[name="apiKey"], [name="accountId"], [name="baseUrl"]')).toBeNull();
     const form = root.querySelector<HTMLFormElement>('.creative-generate-form')!;
     (form.elements.namedItem('prompt') as HTMLTextAreaElement).value = '合成提示词';
     (form.elements.namedItem('size') as HTMLSelectElement).value = '1024x1024';
@@ -479,32 +465,28 @@ describe('创意台导航与生成流程', () => {
     expect(root.querySelector('.creative-image-result')?.getAttribute('src')).toBe('http://127.0.0.1:18610/v1/media/result.png');
   });
 
-  it('无关快照不会替换提示词、密码输入框或夺走焦点', async () => {
+  it('无关快照不会替换提示词或夺走焦点', async () => {
     await mount(true);
     click(root, '[data-action="creative-image"]');
     await settle();
     const prompt = root.querySelector<HTMLTextAreaElement>('#creative-prompt')!;
-    const key = root.querySelector<HTMLInputElement>('#creative-api-key')!;
     prompt.value = '未完成的输入';
-    key.focus();
-    key.value = 'fixture-in-memory';
+    prompt.focus();
     runtime.receive?.({ ...runtime.snapshot!, revision: 10 });
     expect(root.querySelector('#creative-prompt')).toBe(prompt);
     expect(prompt.value).toBe('未完成的输入');
-    expect(document.activeElement).toBe(key);
-    expect(key.value).toBe('fixture-in-memory');
-    expect(root.innerHTML).not.toContain('fixture-in-memory');
+    expect(document.activeElement).toBe(prompt);
   });
 });
 
-describe('创意台任务、草稿和连接隔离', () => {
+describe('创意台任务、草稿和账号池', () => {
   const service = { connected: true, baseUrl: 'http://127.0.0.1:18610' };
   const get = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   const form = () => get<HTMLFormElement>('.creative-generate-form');
   const submitTask = (prompt: string) => { get<HTMLTextAreaElement>('#creative-prompt').value = prompt; submit(form()); };
   const routeTo = async (mode: CreativeMode) => { click(root, `[data-action="creative-${mode}"]`); await Promise.resolve(); };
   const task = (mode: CreativeMode, id: string, status: CreativeTask['status']): CreativeTask => ({ mode, id, status, progress: status === 'processing' ? 35 : 0, mediaUrl: status === 'completed' ? `${service.baseUrl}/v1/media/${id}.${mode === 'image' ? 'png' : 'mp4'}` : null });
-  const start = async (mode: CreativeMode) => { runtime.creativeStatus.mockResolvedValue(service); const dispose = await mount(true); await routeTo(mode); await settle(); return dispose; };
+  const start = async (mode: CreativeMode) => { const dispose = await mount(true); await routeTo(mode); await settle(); return dispose; };
   function pick(file: File) {
     const dt = new DataTransfer(); dt.items.add(file);
     const input = get<HTMLInputElement>('#creative-reference');
@@ -662,72 +644,16 @@ describe('创意台任务、草稿和连接隔离', () => {
     expect(get('[data-task-id="transient"] video')).toBeTruthy();
   });
 
-  it('连接操作中阻止重复和交叉请求；失败保留旧连接，取消确认时不清除任务', async () => {
-    await mount(true);
-    const checking = deferred<typeof service>(); runtime.creativeStatus.mockReturnValueOnce(checking.promise);
-    await routeTo('image');
-    const connectionForm = get<HTMLFormElement>('.creative-connect-form');
-    const key = get<HTMLInputElement>('#creative-api-key');
-    const disconnect = get<HTMLButtonElement>('[data-action="creative-disconnect"]');
-    expect(key.disabled).toBe(true);
-    submit(connectionForm); submitTask('被阻止');
-    expect(runtime.creativeConnect).not.toHaveBeenCalled();
-    expect(runtime.generateImage).not.toHaveBeenCalled();
-    checking.resolve(service); await settle();
-    submit(connectionForm);
-    expect(get('#creative-connection-error').textContent).toContain('Key');
-    const connecting = deferred<typeof service>(); runtime.creativeConnect.mockReturnValueOnce(connecting.promise);
-    key.value = 'fixture-only'; submit(connectionForm); submit(connectionForm); disconnect.click(); submitTask('被阻止');
-    expect(disconnect.disabled).toBe(true);
-    expect(get('.creative-connect-status').textContent).toContain('验证');
-    expect(runtime.creativeConnect).toHaveBeenCalledTimes(1);
-    expect(key.value).toBe('');
-    expect(runtime.creativeDisconnect).not.toHaveBeenCalled();
-    connecting.resolve(service); await settle();
-    submitTask('保留这个任务'); await settle();
-    window.confirm = vi.fn(() => false); disconnect.click();
-    expect(runtime.creativeDisconnect).not.toHaveBeenCalled();
-    expect(get('.creative-task')).toBeTruthy();
-    window.confirm = vi.fn(() => true);
-    runtime.creativeDisconnect.mockRejectedValueOnce({ safeMessage: '合成断开失败' });
-    disconnect.click(); await settle();
-    expect(get('#creative-connection-error').textContent).toBe('合成断开失败');
-    expect(get<HTMLButtonElement>('.creative-submit').disabled).toBe(false);
-    const disconnecting = deferred<void>(); runtime.creativeDisconnect.mockReturnValueOnce(disconnecting.promise);
-    disconnect.click(); disconnect.click(); submit(connectionForm); submitTask('尚未断开');
-    expect(get('.creative-connect-status').textContent).toContain('正在断开');
-    expect(get<HTMLButtonElement>('[data-action="creative-save"]').disabled).toBe(true);
-    expect(runtime.creativeDisconnect).toHaveBeenCalledTimes(2);
-    disconnecting.resolve(); await settle();
-    expect(get('.creative-connect-status').textContent).toBe('尚未连接');
-    expect(root.querySelector('.creative-task')).toBeNull();
+  it('账号池清空后不能提交，新增账号后无需重新选择或切换页面', async () => {
+    await start('image');
+    runtime.receive!({ ...baseSnapshot(), revision: 10, accounts: [] });
     expect(get<HTMLButtonElement>('.creative-submit').disabled).toBe(true);
-  });
-
-  it('重连后旧提交、查询、保存的迟到响应不进入新服务，即使任务编号相同', async () => {
-    const dispose = await start('image'); vi.useFakeTimers();
-    const submitted = deferred<CreativeTask>(), queried = deferred<CreativeTask>(), saved = deferred<string>();
-    runtime.generateImage.mockResolvedValueOnce(task('image', 'same', 'queued')).mockResolvedValueOnce(task('image', 'old-media', 'completed')).mockReturnValueOnce(submitted.promise);
-    submitTask('旧任务'); await vi.advanceTimersByTimeAsync(0);
-    submitTask('旧成品'); await vi.advanceTimersByTimeAsync(0);
-    runtime.saveCreativeResult.mockReturnValueOnce(saved.promise); click(root, '[data-action="creative-save"]');
-    runtime.creativeTask.mockReturnValueOnce(queried.promise); await vi.advanceTimersByTimeAsync(2500);
-    submitTask('旧提交'); submit(form());
-    expect(runtime.generateImage).toHaveBeenCalledTimes(3);
-    get<HTMLInputElement>('#creative-service-url').value = 'http://127.0.0.1:19999';
-    get<HTMLInputElement>('#creative-api-key').value = 'fixture-different';
-    submit(get<HTMLFormElement>('.creative-connect-form')); await vi.advanceTimersByTimeAsync(0);
-    expect(root.querySelectorAll('.creative-task')).toHaveLength(0);
-    runtime.generateImage.mockResolvedValueOnce(task('image', 'same', 'queued'));
-    submitTask('新服务的任务'); await vi.advanceTimersByTimeAsync(0);
-    submitted.resolve(task('image', 'old-submit', 'queued')); saved.resolve('private-old.png'); queried.resolve(task('image', 'same', 'completed'));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(root.querySelectorAll('.creative-task')).toHaveLength(1);
-    expect(get('.creative-task').textContent).toContain('新服务的任务');
-    expect(get('.creative-task').textContent).toContain('排队中');
-    expect(root.textContent).not.toContain('private-old');
-    dispose(); await vi.advanceTimersByTimeAsync(10000);
-    expect(runtime.creativeTask).toHaveBeenCalledTimes(1);
+    submitTask('空池禁止提交');
+    expect(runtime.generateImage).not.toHaveBeenCalled();
+    runtime.receive!({ ...baseSnapshot(), revision: 11 });
+    expect(get<HTMLButtonElement>('.creative-submit').disabled).toBe(false);
+    submitTask('直接提交'); await settle();
+    expect(runtime.generateImage).toHaveBeenCalledExactlyOnceWith('直接提交', '1024x1024');
   });
 
   it('超过 20 个任务仍全部跟踪；在账号页也继续轮询，重复任务编号只出现一次', async () => {

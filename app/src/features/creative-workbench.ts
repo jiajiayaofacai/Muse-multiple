@@ -16,32 +16,21 @@ const specs = {
 } as const;
 
 export const emptyResults = '<div class="creative-empty"><strong>还没有生成任务</strong></div>';
-export const connectionMarkup = `<details open><summary><strong id="creative-connection-title">生成服务连接</strong><span class="creative-connect-status" role="status"></span></summary>
-  <form class="creative-connect-form" action="#" method="post" novalidate aria-label="连接本机 Muse2API">
-    <div class="creative-connect-fields"><div class="creative-field"><label for="creative-service-url">本机服务地址</label><input id="creative-service-url" name="baseUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" required maxlength="160" value="http://127.0.0.1:18610" aria-describedby="creative-service-help creative-connection-error"></div>
-    <div class="creative-field"><label for="creative-api-key">Muse2API API Key</label><input id="creative-api-key" name="apiKey" type="password" autocomplete="off" spellcheck="false" required maxlength="512" aria-describedby="creative-key-help creative-connection-error" placeholder="连接时输入；不会保存"></div></div>
-    <p id="creative-service-help" class="creative-help">只接受本机 127.0.0.1 服务。重新连接或断开会清除本次任务列表，不会取消服务端已接受的任务。</p>
-    <p id="creative-key-help" class="creative-help">API Key 仅保存在当前应用进程内存中；退出应用后需重新连接，不写入工作台设置或日志。</p>
-    <p id="creative-connection-error" class="creative-error" role="alert"></p>
-    <footer><button type="submit" class="primary">连接并验证</button><button type="button" class="secondary" data-action="creative-disconnect" hidden>断开连接</button></footer>
-  </form></details>`;
-
 export function creativePage(mode: CreativeMode): string {
   const spec = specs[mode];
   const aspectId = mode === 'image' ? 'creative-size' : 'creative-ratio';
   return `<div class="page creative-page" data-creative-mode="${mode}">
-    <header class="page-heading creative-heading"><h1>${spec.heading}</h1><span class="creative-pool-badge">Muse2API 账号池</span></header>
-    <div class="creative-connection-slot"></div>
+    <header class="page-heading creative-heading"><h1>${spec.heading}</h1><span class="creative-pool-badge">账号池</span></header>
     <div class="creative-grid"><form class="creative-generate-form" action="#" method="post" novalidate aria-labelledby="creative-prompt-heading">
       <div class="creative-section-heading"><h2 id="creative-prompt-heading">${spec.field}</h2><span>最多 4000 字</span></div>
       <label class="visually-hidden" for="creative-prompt">${spec.field}</label><textarea id="creative-prompt" name="prompt" rows="5" maxlength="4000" required placeholder="${spec.placeholder}" aria-describedby="creative-prompt-help creative-submit-error"></textarea>
       <div class="creative-options"><label for="${aspectId}">${mode === 'image' ? '图片' : '视频'}比例</label><select id="${aspectId}" name="${mode === 'image' ? 'size' : 'aspectRatio'}">${spec.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></div>
       <div class="creative-reference"><label for="creative-reference">${spec.reference}（可选）</label><div class="creative-reference-row"><input type="file" id="creative-reference" name="referenceImage" accept="image/png,image/jpeg,image/webp" aria-describedby="creative-reference-help creative-file-error"><button type="button" class="icon-button" data-action="creative-remove-reference" aria-label="移除${spec.reference}" title="移除${spec.reference}" hidden>${icon('close')}</button></div>
       <span class="creative-reference-name" role="status"></span><p id="creative-reference-help" class="creative-help">单张本机 PNG、JPEG 或 WebP 图片，最大 8 MiB。</p><p id="creative-file-error" class="creative-error" role="alert"></p></div>
-      <p id="creative-prompt-help" class="creative-help">生成账号由 Muse2API 账号池独立选择；不会使用左侧选中的 Muse 浏览器会话。</p>
+      <p id="creative-prompt-help" class="creative-help">每次生成从已添加的 Muse 账号中随机分配。</p>
       <p id="creative-submit-error" class="creative-error" role="alert"></p>
       <button type="submit" class="primary creative-submit" disabled>${spec.submit}</button>
-      <p class="creative-disabled-note">连接 Muse2API 后即可提交生成任务。</p>
+      <p class="creative-disabled-note">请先添加 Muse 账号。</p>
     </form><section class="creative-results-panel" aria-labelledby="creative-results-heading"><div class="creative-section-heading"><h2 id="creative-results-heading">任务与结果</h2><span class="creative-active-count" role="status">0 项进行中</span></div><div class="creative-results">${emptyResults}</div></section></div>
   </div>`;
 }
@@ -53,7 +42,7 @@ export function inProgress(task: CreativeTask, issue?: QueryIssue): boolean {
 
 export function taskBody(task: CreativeTask, prompt: string, index: number, issue?: QueryIssue): string {
   const label = issue ? { retrying: '暂时无法查询，稍后自动重试', paused: '已暂停查询', stopped: '已停止查询' }[issue.state]
-    : { queued: '排队中', processing: '生成中', failed: '生成失败，请检查 Muse2API', completed: '已完成' }[task.status];
+    : { queued: '排队中', processing: '生成中', failed: '生成失败，请检查账号登录状态', completed: '已完成' }[task.status];
   const progress = task.status === 'completed' ? 100 : task.progress;
   const media = task.status !== 'completed' ? '' : !task.mediaUrl
     ? '<p class="creative-result-note">任务已完成，服务未返回本机可预览的媒体链接。</p>'
@@ -92,12 +81,4 @@ export function readReference(file: File): Promise<string> {
 export function generationError(mode: CreativeMode, prompt: string, aspect: string): string {
   if (!prompt || [...prompt].length > 4000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(prompt)) return '请填写提示词（最多 4000 字），并移除不可见控制字符。';
   return specs[mode].options.some(([value]) => value === aspect) ? '' : '请选择有效的生成比例。';
-}
-
-export function connectionError(address: string, key: string): string {
-  try {
-    const url = new URL(address);
-    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error();
-  } catch { return '请输入不带路径的本机地址，例如 http://127.0.0.1:18610。'; }
-  return /^[\x20-\x7e]{1,512}$/.test(key) ? '' : '请输入有效的 Muse2API API Key。';
 }

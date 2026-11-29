@@ -137,9 +137,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       <div class="account-group"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话 / 账号</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button>
       ${accounts.length ? `<input class="account-search" aria-label="搜索账号名称或备注" placeholder="搜索账号" value="${esc(accountSearch)}">` : ''}
       <div id="account-list" class="accounts">${accountRowsMarkup()}</div></div>
+      <button class="nav-button add-nav" data-action="add-account" title="添加 Muse 账号${ready ? '' : '（需连接原生运行时）'}" ${ready ? '' : 'disabled'}>${icon('plus')}<span class="nav-label">添加 Muse 账号</span></button>
       <div class="creative-group"><button class="group-toggle ${route.startsWith('creative-') ? 'active' : ''}" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list" title="创意台"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button>
       <div class="creative-subnav" id="creative-list" ${creativeExpanded ? '' : 'hidden'}><button class="creative-link ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" title="图片工作台" ${route === 'creative-image' ? 'aria-current="page"' : ''}>${icon('image')}<span class="nav-label">图片工作台</span></button><button class="creative-link ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" title="视频工作台" ${route === 'creative-video' ? 'aria-current="page"' : ''}>${icon('video')}<span class="nav-label">视频工作台</span></button></div></div>
-      <button class="nav-button add-nav" data-action="add-account" title="添加 Muse 账号${ready ? '' : '（需连接原生运行时）'}" ${ready ? '' : 'disabled'}>${icon('plus')}<span class="nav-label">添加 Muse 账号</span></button>
       <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-expanded="${!shell.classList.contains('compact')}">${icon('panel')}<span class="nav-label">收起侧栏</span></button></div>`;
     sidebar.append(menu);
     accountMenu.refresh();
@@ -188,7 +188,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     shell.style.zoom = preferences ? `${preferences.uiZoomPercent}%` : '100%';
     page.hidden = route === 'account';
     browser.hidden = route !== 'account';
-    studio.show(route === 'creative-image' ? 'image' : route === 'creative-video' ? 'video' : null, ready);
+    studio.show(route === 'creative-image' ? 'image' : route === 'creative-video' ? 'video' : null, ready, snapshot?.accounts.length ?? 0);
     if (route === 'home') page.innerHTML = homePage(snapshot, ready);
     if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot);
     if (route === 'settings') {
@@ -425,15 +425,17 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         find('.settings-save-status').textContent = parsedProxy.message;
         return;
       }
+      const folder = field('downloadDirectory').value;
       const settings: SettingsDto = {
         closeBehavior: field('closeBehavior').value as SettingsDto['closeBehavior'],
         theme: field('theme').value as SettingsDto['theme'],
         uiZoomPercent: Number(field('uiZoomPercent').value),
         webZoomPercent: Number(field('webZoomPercent').value),
         autoSleepMinutes: Number(field('autoSleepMinutes').value),
+        downloadDirectory: folder === 'documents' ? 'documents' : folder === 'custom' || folder === 'choose' ? 'custom' : 'downloads',
         proxy: parsedProxy?.ok ? { ...parsedProxy.value, enabled: proxyEnabled } : { enabled: false, scheme, host: '', port: 0 },
       };
-      if (await perform({ type: 'updateSettings', settings })) {
+      if (await perform({ type: 'updateSettings', settings, chooseFolder: folder === 'choose' })) {
         find('.settings-save-status').textContent = '设置已保存到本机。';
       }
       return;

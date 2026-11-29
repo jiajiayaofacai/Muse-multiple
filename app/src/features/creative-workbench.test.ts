@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreativeTask } from '../../contracts/creative';
-import { connectionError, connectionMarkup, creativePage, generationError, inProgress, readReference, referenceError, taskBody } from './creative-workbench';
+import { creativePage, generationError, inProgress, readReference, referenceError, taskBody } from './creative-workbench';
 
 const result: CreativeTask = { id: 'fixture', mode: 'image', status: 'completed', progress: 100, mediaUrl: 'http://127.0.0.1:18610/v1/media/fixture.png' };
 const files = (...list: File[]) => { const dt = new DataTransfer(); list.forEach(file => dt.items.add(file)); return dt.files; };
@@ -16,11 +16,9 @@ describe('创意工作台界面与校验', () => {
       expect(host.querySelector('[for="creative-reference"]')?.textContent).toContain(reference);
       expect(host.querySelector<HTMLInputElement>('[name="referenceImage"]')?.accept).toBe('image/png,image/jpeg,image/webp');
       expect(host.querySelector('a')).toBeNull();
-      expect(host.textContent).toContain('不会使用左侧选中的 Muse 浏览器会话');
+      expect(host.textContent).toContain('从已添加的 Muse 账号中随机分配');
       expect(host.textContent).toContain('还没有生成任务');
     }
-    expect(connectionMarkup).toContain('type="password"');
-    expect(connectionMarkup).not.toContain('m2a_');
   });
 
   it('提示词按文本呈现，完成、失败和查询中状态不混淆', () => {
@@ -60,10 +58,7 @@ describe('创意工作台界面与校验', () => {
     await expect(readReference(file)).rejects.toMatchObject({ safeMessage: expect.stringContaining('重新选择') });
   });
 
-  it('拒绝无效服务地址、密钥、超长提示词和错误比例', () => {
-    for (const address of ['', 'https://127.0.0.1', 'http://example.invalid', 'http://u:p@127.0.0.1', 'http://127.0.0.1/admin', 'http://127.0.0.1/?x', 'http://127.0.0.1/#x']) expect(connectionError(address, 'fixture')).toContain('本机地址');
-    for (const key of ['', 'a'.repeat(513), '\u0000fixture', '密钥']) expect(connectionError('http://127.0.0.1', key)).toContain('Key');
-    expect(connectionError('http://127.0.0.1:18610/', 'fixture')).toBe('');
+  it('拒绝超长提示词和错误比例', () => {
     for (const prompt of ['', 'a'.repeat(4001), 'a\u0000b']) expect(generationError('image', prompt, '1024x1024')).toContain('4000');
     expect(generationError('image', '一\n二\t三', '1024x1536')).toBe('');
     expect(generationError('video', '合成', '1:1')).toBe('');
