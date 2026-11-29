@@ -209,8 +209,15 @@ fn build_with_features(
     let builder = WebviewBuilder::new(label(tab), WebviewUrl::External(target))
         .data_directory(directory)
         .focused(false)
-        .disable_drag_drop_handler()
-        .on_download(|_, _| false)
+        .disable_drag_drop_handler();
+    #[cfg(windows)]
+    let builder = builder.on_download(super::downloads::handler(
+        account.to_owned(),
+        tab.to_owned(),
+    ));
+    #[cfg(not(windows))]
+    let builder = builder.on_download(|_, _| false);
+    let builder = builder
         .on_navigation(move |target| {
             let allowed = url(target.as_str()).is_ok();
             let exists = registry::lock(&navigation_app)

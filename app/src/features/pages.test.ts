@@ -80,6 +80,12 @@ describe('设置页', () => {
     expect(html).toContain('name="closeBehavior"');
     expect(html).toContain('name="theme"');
     expect(html).toContain('name="autoSleepMinutes"');
+    expect(html).toContain('option value="downloads" selected');
+    expect(settingsPage({ ...snapshot, settings: { ...snapshot.settings, downloadDirectory: 'documents' } })).toContain('option value="documents" selected');
+    const custom = settingsPage({ ...snapshot, settings: { ...snapshot.settings, downloadDirectory: 'custom', customDownloadFolder: 'D:\\Muse & media' } });
+    expect(custom).toContain('option value="custom" selected');
+    expect(custom).toContain('D:\\Muse &amp; media');
+    expect(custom).toContain('value="choose"');
     expect(html).toContain('离线');
     expect(html).toContain('data-action="check-updates" disabled');
     expect(html).not.toContain('重试资料清理');

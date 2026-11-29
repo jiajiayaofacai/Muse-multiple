@@ -69,6 +69,15 @@ impl Default for ProxySettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadDirectory {
+    #[default]
+    Downloads,
+    Documents,
+    Custom,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
@@ -77,6 +86,10 @@ pub struct Settings {
     pub ui_zoom_percent: u16,
     pub web_zoom_percent: u16,
     pub auto_sleep_minutes: u16,
+    #[serde(default)]
+    pub download_directory: DownloadDirectory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_download_folder: Option<std::path::PathBuf>,
     #[serde(default)]
     pub proxy: ProxySettings,
 }
@@ -89,9 +102,22 @@ impl Default for Settings {
             ui_zoom_percent: 100,
             web_zoom_percent: 100,
             auto_sleep_minutes: 15,
+            download_directory: DownloadDirectory::default(),
+            custom_download_folder: None,
             proxy: ProxySettings::default(),
         }
     }
+}
+
+// Paths can be restored from local settings but never supplied by an IPC action.
+fn shell_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Settings, D::Error> {
+    let settings = Settings::deserialize(d)?;
+    if settings.custom_download_folder.is_some() {
+        return Err(serde::de::Error::custom(
+            "download folder must be selected natively",
+        ));
+    }
+    Ok(settings)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -141,7 +167,10 @@ pub enum Action {
     },
     RetryProfileCleanup,
     UpdateSettings {
+        #[serde(deserialize_with = "shell_settings")]
         settings: Settings,
+        #[serde(default)]
+        choose_folder: bool,
     },
     ActivateAccount {
         account_id: String,
@@ -260,6 +289,8 @@ mod proxy_compat_tests {
             r#"{"closeBehavior":"exit","theme":"system","uiZoomPercent":100,"webZoomPercent":100,"autoSleepMinutes":15}"#,
         )
         .unwrap();
+        assert_eq!(settings.download_directory, DownloadDirectory::Downloads);
+        assert!(serde_json::from_str::<DownloadDirectory>(r#""../../profile""#).is_err());
         assert!(!settings.proxy.enabled);
         assert_eq!(settings.proxy.scheme, "http");
         assert!(settings.proxy.host.is_empty());

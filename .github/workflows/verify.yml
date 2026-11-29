@@ -27,6 +27,7 @@ jobs:
       - run: npx playwright install msedge
         working-directory: app
       - run: npm --prefix app run test:connectors
+      - run: node --test app/tests/e2e/studio-composer.test.cjs
       - run: npm --prefix app run build
       - run: node --test app/tests/e2e/settings-menu.test.cjs
 
