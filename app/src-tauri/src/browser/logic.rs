@@ -142,16 +142,26 @@ pub(crate) fn valid_settings(settings: &super::model::Settings) -> bool {
         && (50..=200).contains(&settings.web_zoom_percent)
         && settings.web_zoom_percent.is_multiple_of(5)
         && matches!(settings.auto_sleep_minutes, 0 | 5 | 15 | 30)
+        && match settings.download_directory {
+            super::model::DownloadDirectory::Downloads
+            | super::model::DownloadDirectory::Documents => {
+                settings.custom_download_folder.is_none()
+            }
+            super::model::DownloadDirectory::Custom => settings
+                .custom_download_folder
+                .as_ref()
+                .is_some_and(|path| path.is_absolute()),
+        }
         && ((!settings.proxy.enabled
             && settings.proxy.host.is_empty()
             && settings.proxy.port == 0
-            && matches!(settings.proxy.scheme.as_str(), "http" | "socks5"))
+            && matches!(settings.proxy.scheme.as_str(), "http" | "https" | "socks5"))
             || proxy_server(&settings.proxy).is_some())
 }
 
 pub(crate) fn proxy_server(proxy: &super::model::ProxySettings) -> Option<String> {
     use std::net::IpAddr;
-    if !matches!(proxy.scheme.as_str(), "http" | "socks5") || proxy.port == 0 {
+    if !matches!(proxy.scheme.as_str(), "http" | "https" | "socks5") || proxy.port == 0 {
         return None;
     }
     let host = if let Ok(address) = proxy.host.parse::<IpAddr>() {
@@ -178,6 +188,70 @@ pub(crate) fn proxy_server(proxy: &super::model::ProxySettings) -> Option<String
         host.to_owned()
     };
     Some(format!("{}://{}:{}", proxy.scheme, host, proxy.port))
+}
+
+pub(crate) struct SessionProbeResult {
+    pub nonce: String,
+    pub session_status: &'static str,
+    pub workspace_status: &'static str,
+    pub vm_state: &'static str,
+}
+
+pub(crate) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
+    use std::collections::HashMap;
+    let url = tauri::Url::parse(input).ok()?;
+    if url.scheme() != "muse-status"
+        || url.host_str() != Some("result")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let segments = url.path_segments()?.collect::<Vec<_>>();
+    if segments.len() != 1 || !canonical_id(segments[0]) {
+        return None;
+    }
+    let pairs = url.query_pairs().collect::<Vec<_>>();
+    if pairs.len() != 3 {
+        return None;
+    }
+    let mut values = HashMap::new();
+    for (key, value) in pairs {
+        if values
+            .insert(key.into_owned(), value.into_owned())
+            .is_some()
+        {
+            return None;
+        }
+    }
+    let session_status = match values.get("auth")?.as_str() {
+        "confirmed" => "confirmed",
+        "reauthRequired" => "reauthRequired",
+        "unavailable" => "unavailable",
+        "error" => "error",
+        _ => return None,
+    };
+    let workspace_status = match values.get("workspace")?.as_str() {
+        "assigned" => "assigned",
+        "notAssigned" => "notAssigned",
+        "unknown" => "unknown",
+        _ => return None,
+    };
+    let vm_state = match values.get("vm")?.as_str() {
+        "RUNNING" => "RUNNING",
+        "STOPPED" => "STOPPED",
+        "DISABLED" => "DISABLED",
+        "unknown" => "unknown",
+        _ => return None,
+    };
+    Some(SessionProbeResult {
+        nonce: segments[0].to_owned(),
+        session_status,
+        workspace_status,
+        vm_state,
+    })
 }
 
 #[cfg(test)]
@@ -398,8 +472,28 @@ mod proxy_tests {
         }
         assert!(proxy_server(&proxy("host.test", 0)).is_none());
         assert!(proxy_server(&proxy("host.test", 65535)).is_some());
-
         let args = browser_args(&proxy("proxy.example", 80), true).unwrap();
+        assert_eq!(
+            proxy_server(&ProxySettings {
+                scheme: "https".into(),
+                ..proxy("secure-proxy.example", 7161)
+            })
+            .as_deref(),
+            Some("https://secure-proxy.example:7161")
+        );
+        assert_eq!(
+            browser_args(
+                &ProxySettings {
+                    scheme: "https".into(),
+                    ..proxy("secure-proxy.example", 7161)
+                },
+                false
+            )
+            .as_deref(),
+            Some(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=https://secure-proxy.example:7161"
+            )
+        );
         assert_eq!(
             args,
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=http://proxy.example:80 --remote-debugging-port=0"

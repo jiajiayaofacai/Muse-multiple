@@ -1,15 +1,20 @@
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountMetadata, acceptSnapshot, navigationUrl, sessionLabels } from '../features/workspace-state';
+import { accountMetadata, acceptSnapshot, navigationUrl } from '../features/workspace-state';
 import { dashboardPage, homePage, settingsPage } from '../features/pages';
+import { parseProxyEndpoint } from '../features/proxy-settings';
+import { createCreativeWorkbench } from '../features/creative-controller';
+import { createVideoCanvas } from '../features/video-canvas';
+import { createGroupCollaborationPage } from '../features/group-collaboration';
+import { createProxyPoolPage } from '../features/proxy-pool-page';
 import { accountRequestNotice, accountTabStrip, browserEmptyState } from '../features/browser-content';
 import { checkLatestRelease } from '../features/update';
 import { accountMenuModel, attachAccountMenu } from './account-menu';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import './workspace.css';
 
-type Route = 'home' | 'dashboard' | 'settings' | 'account';
+type Route = 'home' | 'dashboard' | 'settings' | 'account' | 'creative-image' | 'creative-video' | 'video-canvas' | 'proxy-pools' | 'groups';
 
 export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const bridge = new NativeBridge();
@@ -33,6 +38,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let editingAccountId: string | null = null;
   let updateStatus = '等待检查';
   let checkingUpdates = false;
+  let creativeExpanded = false;
 
   root.innerHTML = `<div class="workspace-shell">
     <header class="topbar"><button class="brand" data-action="home" aria-label="Muse-multiple 首页"><span class="brand-mark">M</span><span>Muse<span class="brand-light">-multiple</span></span></button>
@@ -58,6 +64,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const shell = find('.workspace-shell');
   const sidebar = find('.sidebar');
   const page = find('.page-view');
+  const studio = createCreativeWorkbench(page, bridge);
+  const videoCanvas = createVideoCanvas(page, bridge);
+  const groupsPage = createGroupCollaborationPage(page, bridge, id => { void selectAccount(id); });
+  const proxyPoolsPage = createProxyPoolPage(page, bridge);
   const browser = find('.browser-view');
   const slot = find('.native-slot');
   const placeholder = find('.slot-placeholder');
@@ -121,8 +131,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       .filter(account => !search || `${account.name}\n${account.note}`.toLocaleLowerCase().includes(search));
     return `${visibleAccounts.map(account => {
       const isSelected = account.id === selected;
-      const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
-      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" title="${esc(account.name)}${isSelected ? ' · 当前账号' : ''}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}><span class="avatar">${esc(Array.from(account.name)[0] ?? 'M')}</span><span class="account-copy"><span class="account-name">${esc(account.name)}</span>${account.note ? `<small class="account-note">${esc(account.note)}</small>` : ''}${isSelected ? `<small>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}</small>` : ''}</span>${isSelected ? '<span class="current-label">当前</span>' : ''}</button><button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${esc(account.name)} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="账号操作" ${ready ? '' : 'disabled'}>${icon('settings')}</button></div>`;
+      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" title="${esc(account.name)}${isSelected ? ' · 当前账号' : ''}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}><span class="avatar">${esc(Array.from(account.name)[0] ?? 'M')}</span><span class="account-copy"><span class="account-name">${esc(account.name)}</span>${account.note ? `<small class="account-note">${esc(account.note)}</small>` : ''}</span>${isSelected ? '<span class="current-label">当前</span>' : ''}</button><button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${esc(account.name)} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="更多账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
     }).join('')}${accounts.length && !visibleAccounts.length ? '<p class="sidebar-empty">没有匹配的账号</p>' : ''}${!accounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : ''}`;
   }
 
@@ -135,6 +144,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       ${accounts.length ? `<input class="account-search" aria-label="搜索账号名称或备注" placeholder="搜索账号" value="${esc(accountSearch)}">` : ''}
       <div id="account-list" class="accounts">${accountRowsMarkup()}</div></div>
       <button class="nav-button add-nav" data-action="add-account" title="添加 Muse 账号${ready ? '' : '（需连接原生运行时）'}" ${ready ? '' : 'disabled'}>${icon('plus')}<span class="nav-label">添加 Muse 账号</span></button>
+      <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
+      <button class="nav-button ${route === 'groups' ? 'active' : ''}" data-action="groups" aria-current="${route === 'groups' ? 'page' : 'false'}" title="共享知识与角色">${icon('groups')}<span class="nav-label">协作组</span></button>
+      <button class="nav-button ${route === 'proxy-pools' ? 'active' : ''}" data-action="proxy-pools" aria-current="${route === 'proxy-pools' ? 'page' : 'false'}" title="代理池">${icon('proxy')}<span class="nav-label">代理池</span></button>
       <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-expanded="${!shell.classList.contains('compact')}">${icon('panel')}<span class="nav-label">收起侧栏</span></button></div>`;
     sidebar.append(menu);
     accountMenu.refresh();
@@ -183,13 +195,21 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     shell.style.zoom = preferences ? `${preferences.uiZoomPercent}%` : '100%';
     page.hidden = route === 'account';
     browser.hidden = route !== 'account';
-    if (route === 'home') page.innerHTML = homePage(snapshot, ready);
-    if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot);
-    if (route === 'settings') {
-      page.innerHTML = settingsPage(snapshot, updateStatus);
-      page.querySelector('.update-status')?.setAttribute('id', 'update-status');
-      const check = page.querySelector<HTMLButtonElement>('[data-action="check-updates"]');
-      if (check) check.disabled = !snapshot || checkingUpdates;
+    if (route === 'creative-image' || route === 'creative-video') {
+      studio.show(route === 'creative-image' ? 'image' : 'video', ready, snapshot?.accounts.length ?? 0);
+    } else {
+      studio.show(null, ready, snapshot?.accounts.length ?? 0);
+      if (route === 'video-canvas') videoCanvas.show(ready);
+      else if (route === 'groups') groupsPage.show(snapshot?.accounts ?? []);
+      else if (route === 'proxy-pools') proxyPoolsPage.show(snapshot?.accounts ?? []);
+      else if (route === 'home') page.innerHTML = homePage(snapshot, ready);
+      else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready);
+      else if (route === 'settings') {
+        page.innerHTML = settingsPage(snapshot, updateStatus);
+        page.querySelector('.update-status')?.setAttribute('id', 'update-status');
+        const check = page.querySelector<HTMLButtonElement>('[data-action="check-updates"]');
+        if (check) check.disabled = !snapshot || checkingUpdates;
+      }
     }
     renderBrowser();
     find<HTMLButtonElement>('.top-actions [data-action="dashboard"]').classList.toggle('active', route === 'dashboard');
@@ -207,7 +227,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     busy = true;
     root.setAttribute('aria-busy', 'true');
     try {
-      receive(await bridge.action(action));
+      const result = await bridge.action(action);
+      if (action.type === 'switchHighestQuotaAccount') {
+        selectedAccountId = result.activeAccountId;
+        route = selectedAccountId ? 'account' : 'dashboard';
+      }
+      receive(result);
       return true;
     } catch (error) {
       showError(error);
@@ -299,6 +324,23 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (!button || button.disabled || !root.contains(button)) return;
     const action = button.dataset.action;
     if (action === 'home' || action === 'dashboard' || action === 'settings') return navigatePage(action);
+    if (action === 'toggle-creative') { creativeExpanded = !creativeExpanded; renderSidebar(); return; }
+    if (action && ['creative-image', 'creative-video', 'video-canvas', 'groups', 'proxy-pools'].includes(action)) {
+      if (action === 'creative-image' || action === 'creative-video' || action === 'video-canvas') creativeExpanded = true;
+      return navigatePage(action as Route);
+    }
+    if (action === 'refresh-quota') {
+      const accountId = button.dataset.id;
+      const runtime = accountId ? snapshot?.runtimes.find(item => item.accountId === accountId) : null;
+      const tab = runtime?.activeTabId ? snapshot?.tabs.find(item => item.id === runtime.activeTabId && item.accountId === accountId) : null;
+      if (!accountId || tab?.displayUrl !== 'https://muse.ai') {
+        showError({ safeMessage: '请先在此账号打开 Muse 主站标签，再手动刷新额度。' });
+        return;
+      }
+      await perform({ type: 'refreshQuota', accountId, tabId: tab.id });
+      return;
+    }
+    if (action === 'switch-highest-quota') { await perform({ type: 'switchHighestQuotaAccount' }); return; }
     if (action === 'edit-account') return openDialog('edit-account', button.dataset.id ?? '');
     if (action === 'select-account') return selectAccount(button.dataset.id ?? '');
     if (action === 'retry-profile-cleanup') {
@@ -314,7 +356,15 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (!model || !id) return;
       if (action === 'open-account') return selectAccount(id);
       if (action === 'edit-account') return openDialog('edit-account', id);
-      if (action === 'refresh-account' && model.tab) { await perform({ type: 'reload', accountId: id, tabId: model.tab.id }); return; }
+      if (action === 'refresh-account' && model.tab) {
+        await perform({ type: 'reload', accountId: id, tabId: model.tab.id });
+        return;
+      }
+      if (action === 'check-account-session' && model.tab) {
+        if (!window.confirm('将使用此账号当前 Muse 网页会话请求 muse.ai/api/session。工作台不会读取或显示 Cookie；当前会话 Cookie 会随请求发送给 Muse。网络或接口错误不会判定为登录失效。继续？')) return;
+        await perform({ type: 'checkAccountSession', accountId: id, tabId: model.tab.id });
+        return;
+      }
       if (action === 'close-account-tabs' && window.confirm(`关闭「${model.account.name}」的全部网页标签？账号及浏览资料会保留。`)) { await perform({ type: 'closeAllTabs', accountId: id }); return; }
       if (action === 'sleep-account' && window.confirm(`休眠后台账号「${model.account.name}」会关闭它的全部网页标签，登录资料保留。继续？`)) { await perform({ type: 'sleepAccount', accountId: id, automatic: false }); return; }
       if (action === 'delete-account' && window.confirm(`永久删除账号「${model.account.name}」及其本地浏览资料？此操作不可撤销，其他账号不会受影响。`)) { await perform({ type: 'deleteAccount', accountId: id }); return; }
@@ -355,6 +405,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       const toggle = find<HTMLButtonElement>('.top-actions [data-action="console"]');
       toggle.setAttribute('aria-expanded', String(consoleOpen));
       toggle.classList.toggle('active', consoleOpen);
+      if (consoleOpen) renderConsole();
       // Never render/recreate the browser or native slot when toggling the console.
       layout.schedule();
       return;
@@ -401,25 +452,34 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (form.matches('.settings-form')) {
       if (!ready || busy) return;
       const field = (name: string) => form.elements.namedItem(name) as HTMLSelectElement;
-      const settings: SettingsDto = {
+      const proxyEnabled = (form.elements.namedItem('proxyEnabled') as HTMLInputElement).checked;
+      const scheme = field('proxyScheme').value as SettingsDto['proxy']['scheme'];
+      const host = field('proxyHost').value.trim();
+      const port = (form.elements.namedItem('proxyPort') as HTMLInputElement).value.trim();
+      const parsedProxy = host || port ? parseProxyEndpoint(scheme, host, port) : null;
+      if (parsedProxy && !parsedProxy.ok) {
+        find('.settings-save-status').textContent = parsedProxy.message;
+        return;
+      }
+      if (parsedProxy?.ok) {
+        field('proxyScheme').value = parsedProxy.value.scheme;
+        (form.elements.namedItem('proxyHost') as HTMLInputElement).value = parsedProxy.value.host;
+        (form.elements.namedItem('proxyPort') as HTMLInputElement).value = String(parsedProxy.value.port);
+      }
+      const selectedDownload = field('downloadDirectory').value;
+      const chooseFolder = selectedDownload === 'choose';
+      const downloadDirectory = (chooseFolder ? snapshot?.settings.downloadDirectory ?? 'downloads' : selectedDownload) as NonNullable<SettingsDto['downloadDirectory']>;
+      const settings: Omit<SettingsDto, 'customDownloadFolder'> = {
         closeBehavior: field('closeBehavior').value as SettingsDto['closeBehavior'],
         theme: field('theme').value as SettingsDto['theme'],
         uiZoomPercent: Number(field('uiZoomPercent').value),
         webZoomPercent: Number(field('webZoomPercent').value),
         autoSleepMinutes: Number(field('autoSleepMinutes').value),
-        proxy: {
-          enabled: (form.elements.namedItem('proxyEnabled') as HTMLInputElement).checked,
-          scheme: field('proxyScheme').value as SettingsDto['proxy']['scheme'],
-          host: field('proxyHost').value.trim(),
-          port: Number(field('proxyPort').value),
-        },
+        downloadDirectory,
+        proxy: parsedProxy?.ok ? { ...parsedProxy.value, enabled: proxyEnabled } : { enabled: false, scheme, host: '', port: 0 },
       };
-      if (settings.proxy.enabled && (!settings.proxy.host || !Number.isInteger(settings.proxy.port) || settings.proxy.port < 1 || settings.proxy.port > 65535)) {
-        find('.settings-save-status').textContent = '请填写有效的代理主机和 1–65535 端口。';
-        return;
-      }
-      if (await perform({ type: 'updateSettings', settings })) {
-        find('.settings-save-status').textContent = '设置已保存到本机。';
+      if (await perform({ type: 'updateSettings', settings, chooseFolder })) {
+        find('.settings-save-status').textContent = chooseFolder ? '下载位置已更新。' : '设置已保存到本机。';
       }
       return;
     }
@@ -536,6 +596,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     systemTheme?.removeEventListener('change', systemThemeChanged);
     layout.dispose();
     accountMenu.dispose();
+    studio.dispose();
+    videoCanvas.dispose();
+    groupsPage.dispose();
+    proxyPoolsPage.dispose();
   };
   window.addEventListener('pagehide', dispose, { once: true });
   return dispose;

@@ -56,4 +56,4 @@ export function workspaceCounts(snapshot: WorkspaceSnapshot | null) {
 }
 
 export const lifecycleLabels = { unopened: '未打开', active: '活跃', background: '后台', sleeping: '休眠' };
-export const sessionLabels = { unknown: '登录状态未验证', authenticating: '认证进行中', reauthRequired: '需要重新认证' };
+export const sessionLabels = { unknown: '登录状态未检查', authenticating: '认证进行中', checking: '正在检查', confirmed: 'API 报告会话有效', reauthRequired: 'Muse 会话 API 返回 401', unavailable: '会话/工作区暂不可用，不代表登录失效', error: '检查失败，不代表登录失效' };

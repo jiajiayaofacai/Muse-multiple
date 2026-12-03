@@ -335,6 +335,16 @@ pub(super) fn save(root: &Path, accounts: &[Account]) -> Result<(), AppError> {
     save_atomic(root, "accounts.json", &bytes)
 }
 
+pub(crate) fn save_feature_data(root: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    if bytes.len() > MAX_SETTINGS_BYTES {
+        return Err(AppError::new(
+            "feature_store_limit",
+            "本机功能数据超过大小限制",
+        ));
+    }
+    save_atomic(root, "feature-store.json", bytes)
+}
+
 fn save_atomic(root: &Path, name: &str, bytes: &[u8]) -> Result<(), AppError> {
     ensure_directory(root)?;
     let target = root.join(name);

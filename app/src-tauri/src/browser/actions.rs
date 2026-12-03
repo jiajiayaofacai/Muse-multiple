@@ -1,5 +1,6 @@
 use super::{
     model::*,
+    quota,
     registry::{self, BrowserState},
     storage, views,
 };
@@ -14,7 +15,7 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             name,
             note,
         } => update_account(app, &account_id, name, note),
-        Action::UpdateSettings { settings } => update_settings(app, settings),
+        Action::UpdateSettings { settings, .. } => update_settings(app, settings),
         Action::DeleteAccount { account_id } => delete_account(app, &account_id),
         Action::ActivateAccount { account_id } => activate_account(app, &account_id),
         Action::CreateTab { account_id, url } => create_tab(app, &account_id, &url),
@@ -61,6 +62,11 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
         Action::Forward { account_id, tab_id } => views::get(app, &account_id, &tab_id)?
             .eval("history.forward();")
             .map_err(AppError::native),
+        Action::CheckAccountSession { account_id, tab_id } => {
+            views::check_account_session(app, &account_id, &tab_id)
+        }
+        Action::RefreshQuota { account_id, tab_id } => quota::refresh(app, &account_id, &tab_id),
+        Action::SwitchHighestQuotaAccount => quota::switch_highest(app),
         Action::OpenProjectLink { kind } => open_project_link(kind),
     }
 }
@@ -120,6 +126,7 @@ fn delete_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
     for tab in tabs {
         views::close(app, account, &tab)?;
     }
+    crate::creative::before_delete_account(app, account)?;
     let staged = storage::stage_profile_for_deletion(&root, account)?;
     if let Err(error) = storage::save(&root, &accounts) {
         if let Some(path) = &staged {
@@ -128,6 +135,15 @@ fn delete_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
         return Err(error);
     }
     registry::lock(app)?.forget_account(account)?;
+    if crate::feature_store::remove_account_references(app, account).is_err() {
+        let mut registry = registry::lock(app)?;
+        registry.diagnostic(
+            None,
+            "feature_cleanup_pending",
+            "账号已删除，但代理绑定或协作组清理未完成；其他账号数据未受影响",
+        );
+        registry.changed();
+    }
     if let Some(path) = staged
         && storage::finish_staged_profile_deletion(&path).is_err()
     {
@@ -168,7 +184,26 @@ fn close_all_tabs(app: &AppHandle, account: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn update_settings(app: &AppHandle, settings: Settings) -> Result<(), AppError> {
+fn update_settings(app: &AppHandle, mut settings: Settings) -> Result<(), AppError> {
+    if settings.download_directory == DownloadDirectory::Custom {
+        if settings.custom_download_folder.is_none() {
+            settings.custom_download_folder = registry::lock(app)?
+                .snapshot
+                .settings
+                .custom_download_folder
+                .clone();
+        }
+    } else {
+        settings.custom_download_folder = None;
+    }
+    if settings.download_directory == DownloadDirectory::Custom
+        && settings.custom_download_folder.is_none()
+    {
+        return Err(AppError::new(
+            "download_folder_missing",
+            "请先选择自定义下载文件夹",
+        ));
+    }
     if !super::logic::valid_settings(&settings) {
         return Err(AppError::new("invalid_settings", "设置值无效，未保存"));
     }
@@ -234,8 +269,13 @@ fn create_account(app: &AppHandle, name: String, note: String) -> Result<(), App
         account_id: id,
         lifecycle: "unopened",
         session_status: "unknown",
-        active_tab_id: None,
+        session_source: None,
+        session_checked_at: None,
+        workspace_status: "unknown",
+        vm_state: "unknown",
         protection_reasons: Vec::new(),
+        active_tab_id: None,
+        quota: None,
     });
     if duplicate {
         r.diagnostic(
@@ -280,6 +320,10 @@ fn update_account(
         );
     }
     Ok(())
+}
+
+pub(super) fn activate_for_quota(app: &AppHandle, account: &str) -> Result<(), AppError> {
+    activate_account(app, account)
 }
 
 fn activate_account(app: &AppHandle, account: &str) -> Result<(), AppError> {

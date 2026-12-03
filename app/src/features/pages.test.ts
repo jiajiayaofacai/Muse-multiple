@@ -57,3 +57,46 @@ describe('阶段标记文案', () => {
     expect(dashboard).toContain('不代表真实 Muse 认证与免重复登录已验证');
   });
 });
+const accountStatusSnapshot: WorkspaceSnapshot = {
+  ...snapshot,
+  accounts: [{ id: 'a', name: 'A', note: '', lastUsedAt: 0 }],
+  runtimes: [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] }],
+};
+
+describe('账号状态显示位置', () => {
+  it('首页不显示会话状态，仪表盘显示且不标注参考接口非官方', () => {
+    const home = homePage(accountStatusSnapshot, true);
+    const dashboard = dashboardPage(accountStatusSnapshot);
+
+    expect(home).not.toContain('登录状态未验证');
+    expect(dashboard).toContain('会话状态');
+    expect(dashboard).toContain('登录状态未检查');
+    expect(home + dashboard).not.toMatch(/参考接口|非官方/);
+  });
+});
+
+describe('仪表盘额度状态', () => {
+  it('显示额度未知和安全摘要，不把查询错误当作登录失效', () => {
+    const quotaSnapshot: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'unknown', remainingPercent: null, checkedAt: Date.now(), safeMessage: '网络错误不代表账号已退出' } }],
+    };
+    const html = dashboardPage(quotaSnapshot);
+    expect(html).toContain('未知');
+    expect(html).toContain('网络错误不代表账号已退出');
+    expect(html).toContain('登录状态未检查');
+  });
+
+  it('明确区分已知余量与过期额度', () => {
+    const fresh: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: Date.now(), safeMessage: null } }],
+    };
+    const stale: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: 1, safeMessage: null } }],
+    };
+    expect(dashboardPage(fresh)).toContain('余量 42%');
+    expect(dashboardPage(stale)).toContain('已过期');
+  });
+});

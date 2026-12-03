@@ -1,6 +1,5 @@
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import { escapeHtml as esc } from '../ui/markup';
-
 // Resolve the target from the latest snapshot, never from the selected sidebar row.
 export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string) {
   const account = snapshot?.accounts.find(item => item.id === id);
@@ -9,15 +8,17 @@ export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string)
   const tabs = snapshot.tabs.filter(tab => tab.accountId === id);
   const tab = tabs.find(item => item.id === runtime?.activeTabId);
   const wake = runtime?.lifecycle === 'sleeping';
+  const canProbe = tab?.displayUrl === 'https://muse.ai' || tab?.displayUrl === 'https://muse.ai/';
   const items = [
     { action: 'open-account', label: wake ? '唤醒并打开账号' : '打开账号', short: wake ? '唤醒' : '打开', enabled: true },
     { action: 'edit-account', label: '编辑名称和备注', short: '编辑', enabled: true },
+    { action: 'check-account-session', label: '检查 Muse 会话状态', short: '检查', enabled: !!canProbe && runtime?.sessionStatus !== 'checking' },
     { action: 'refresh-account', label: '刷新此账号当前标签', short: '刷新', enabled: !!tab },
     { action: 'close-account-tabs', label: '关闭此账号全部标签', short: '关页', enabled: tabs.length > 0 },
     { action: 'sleep-account', label: '休眠后台账号', short: '休眠', enabled: snapshot.activeAccountId !== id && runtime?.lifecycle === 'background' },
     { action: 'delete-account', label: '删除此账号', short: '删除', enabled: true },
   ];
-  return { account, tab, items };
+  return { account, tab, runtime, items };
 }
 
 type Model = ReturnType<typeof accountMenuModel>;

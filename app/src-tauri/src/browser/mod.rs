@@ -1,16 +1,22 @@
 //! Windows-first M0 browser verification. Real authentication remains unverified.
 mod actions;
+mod download_folder;
+#[cfg(windows)]
+mod downloads;
 mod logic;
 mod model;
+pub(crate) mod quota;
 mod registry;
 mod storage;
+pub(crate) mod studio;
 mod views;
 
+pub(crate) use download_folder::{download_folder, prepare_download_picker};
 pub use model::{Action, AppError, ContentBounds, Snapshot};
 use registry::{BrowserState, Registry};
 use std::{
     sync::{
-        Mutex,
+        Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -54,6 +60,7 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         startup_proxy,
         registry: Mutex::new(registry),
         operation: Mutex::new(()),
+        feature_store: Mutex::new(()),
     });
     let window = app
         .get_window("shell")
@@ -146,7 +153,50 @@ pub fn tray_unavailable(app: &AppHandle) {
 pub fn snapshot(app: &AppHandle) -> Result<Snapshot, AppError> {
     Ok(registry::lock(app)?.snapshot.clone())
 }
+pub(crate) fn feature_root(app: &AppHandle) -> Result<std::path::PathBuf, AppError> {
+    Ok(app.state::<BrowserState>().root.clone())
+}
 
+pub(crate) fn now() -> u64 {
+    registry::now()
+}
+
+pub(crate) fn valid_uuid(value: &str) -> bool {
+    logic::canonical_id(value)
+}
+
+pub(crate) fn save_feature_store(app: &AppHandle, bytes: &[u8]) -> Result<(), AppError> {
+    storage::save_feature_data(&app.state::<BrowserState>().root, bytes)
+}
+
+pub(crate) fn feature_operation<'a>(app: &'a AppHandle) -> Result<MutexGuard<'a, ()>, AppError> {
+    let state = app
+        .try_state::<BrowserState>()
+        .ok_or_else(|| AppError::new("not_installed", "浏览模块未安装"))?;
+    state.inner().feature_store.try_lock().map_err(|_| busy())
+}
+
+pub(crate) fn feature_change_operation<'a>(
+    app: &'a AppHandle,
+) -> Result<(MutexGuard<'a, ()>, MutexGuard<'a, ()>), AppError> {
+    let state = app
+        .try_state::<BrowserState>()
+        .ok_or_else(|| AppError::new("not_installed", "浏览模块未安装"))?;
+    let inner = state.inner();
+    let operation = inner.operation.try_lock().map_err(|_| busy())?;
+    let feature_store = inner.feature_store.try_lock().map_err(|_| busy())?;
+    Ok((operation, feature_store))
+}
+
+pub(crate) fn account_has_views(app: &AppHandle, account: &str) -> Result<bool, AppError> {
+    let registry = registry::lock(app)?;
+    registry.account(account)?;
+    Ok(registry
+        .snapshot
+        .tabs
+        .iter()
+        .any(|tab| tab.account_id == account))
+}
 /// Call from an async Tauri command / worker thread, not a synchronous UI-thread command.
 /// The command wrapper must verify caller WebView label == shell AND local origin.
 pub fn dispatch(app: &AppHandle, action: Action) -> Result<Snapshot, AppError> {

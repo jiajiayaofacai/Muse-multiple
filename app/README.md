@@ -40,9 +40,11 @@ Pop-Location
 - 创建本地账号档案；支持改名、备注、名称/备注搜索。
 - 每账号独立原生网页标签；新建、单个关闭、关闭该账号全部标签、地址导航、后退/前进、刷新与停止。
 - 仪表盘与独立诊断控制台；诊断不记录网页输入、凭据或聊天内容。
-- 本机偏好保存：主题、界面/网页缩放、关闭行为、后台自动休眠、账号网页 HTTP CONNECT / SOCKS5 代理，以及启动和手动检查 GitHub 正式版更新。
-- 代理仅用于新建账号 WebView2 环境；保存后须退出并重启工作台，不重建或关闭现有标签，不修改系统代理，不保存代理凭据。更新检查仅比较固定 GitHub Releases API 的版本号；未配置 MSI 更新签名，不自动下载或安装，发布页需用户手动查看。
+- 本机偏好保存：主题、界面/网页缩放、关闭行为、后台自动休眠、账号网页 HTTP CONNECT / HTTPS（TLS代理）/ SOCKS5 代理，以及启动和手动检查 GitHub 正式版更新。
+- 代理可粘贴完整 `http://`、`https://` 或 `socks5://` 地址；HTTPS 表示到代理服务器使用 TLS，不等于目标网站的 HTTPS。拒绝含用户名/密码或路径的代理 URL。代理仅用于重启后新建 WebView2 环境，不修改系统代理，不保存代理凭据。
+- 账号菜单可由用户显式请求检查当前 Muse 主站标签的 `/api/session`，显示状态、工作区和 VM 字段。该端点来自参考项目，非 Meta/Muse 官方公开 API；检查前会确认，并通过该账号 WebView 的现有会话发送请求，不读取或导出 Cookie。真实账号下接口可用性和响应兼容性尚未验收；失败/限流只显示无法判断，不会标成未登录。
 - 固定 GitHub/使用文档/发布页链接由本地壳通过 Windows 固定系统 URL 处理器打开，不接受远程网页提供的任意 URL；进程启动成功不代表浏览器导航已完成。
+
 
 关闭行为默认退出；选择托盘后隐藏主窗，可从托盘恢复或退出。若托盘初始化失败，本次运行回退为关闭退出并记录诊断。托盘点击/恢复仍需在目标 Windows 桌面环境验收。
 
@@ -55,16 +57,28 @@ Pop-Location
 
 第三方应用授权与普通登录是两条流程。授权弹窗如果实际由来源网页打开，才由来源账号原生窗口接管；弹窗关闭或页面就绪都不代表授权成功，最终结果以 Muse 原页面为准。真实第三方服务仍待用户验收。
 
+### 新增四项功能（合成门禁通过，真实账号待验收）
+
+- 配额驱动切号：仅在用户手动刷新且数据新鲜时显示额度；按已知余量切换也是用户主动操作，不会自动重发生成任务。Muse 页面额度接口未公开，异常只显示未知。
+- 代理池：账号级 HTTP/SOCKS5 线路；新账号首次建页、且无其它网页/任务时会在创建入口探测并轮转选路，也可手动刷新。活动页不热切换；有其它视图/任务时线路失效将 fail-closed，不静默直连。原设置页全局代理仅作未绑定账号回退。
+- 共享知识与角色：本机协作组和逐成员提示预览；`@{账号名}` 解析目标。复制和切换账号需用户操作，最终由用户在 Muse 原对话发送。
+- 视频画布：文字、图片、视频节点与连线；本机 IndexedDB；选中的参考图随本地创意生成请求提交。结果缓存为本机 MP4，可手动重查状态，不会自动重发。
+
+四项改动位于隔离开发 worktree，尚未合入发布分支。统一合成门禁：Vitest 204 项通过；原 CI 80% 覆盖率标准通过（90.8% statements、83.95% branches）；HTTP 8 项、连接器 4 项、Rust 55 项；typecheck/lint、Vite production build、Rust fmt/Clippy、Windows debug build 及 19 项隔离 WebView2 原生生命周期探针通过。后者仅覆盖合成机制，不代表真实 Muse 登录、额度源、代理出口、视频生成或恢复已经人工验收。
+
 ## 合成站点与统一验证
 
-> 本轮更新、代理与账号菜单变更验证结果另行记录；此处 M1–M6 历史基线为 typecheck、lint、前端55项、HTTP8项、连接器4项、前端build通过；cargo fmt、Clippy、cargo test（31项），MSI-only bundle成功。MSI安装启动与真实Muse账号验证未声称完成。
+> 四项实现全部完成后已运行统一测试。全量命令见下；覆盖率报告为 Vitest 204 项、语句 90.8%、分支 83.95%，均超过 CI 80% 门槛。MSI 安装/启动和真实 Muse 双账号验收仍待完成。
 ```powershell
 npm --prefix app run typecheck
 npm --prefix app run lint
 npm --prefix app run test
+npm --prefix app run test:coverage
 npm --prefix app run test:sites
 npm --prefix app run test:connectors
 npm --prefix app run build
+node --test app/tests/e2e/studio-composer.test.cjs
+node --test app/tests/e2e/settings-menu.test.cjs
 Push-Location app/src-tauri
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings

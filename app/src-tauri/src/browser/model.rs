@@ -33,12 +33,27 @@ pub struct Tab {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccountQuota {
+    pub state: &'static str,
+    pub remaining_percent: Option<u8>,
+    pub checked_at: Option<u64>,
+    pub safe_message: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Runtime {
     pub account_id: String,
     pub lifecycle: &'static str,
     pub session_status: &'static str,
+    pub session_source: Option<&'static str>,
+    pub session_checked_at: Option<u64>,
+    pub workspace_status: &'static str,
+    pub vm_state: &'static str,
     pub active_tab_id: Option<String>,
     pub protection_reasons: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota: Option<AccountQuota>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +84,15 @@ impl Default for ProxySettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadDirectory {
+    #[default]
+    Downloads,
+    Documents,
+    Custom,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
@@ -77,6 +101,10 @@ pub struct Settings {
     pub ui_zoom_percent: u16,
     pub web_zoom_percent: u16,
     pub auto_sleep_minutes: u16,
+    #[serde(default)]
+    pub download_directory: DownloadDirectory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_download_folder: Option<std::path::PathBuf>,
     #[serde(default)]
     pub proxy: ProxySettings,
 }
@@ -89,6 +117,8 @@ impl Default for Settings {
             ui_zoom_percent: 100,
             web_zoom_percent: 100,
             auto_sleep_minutes: 15,
+            download_directory: DownloadDirectory::default(),
+            custom_download_folder: None,
             proxy: ProxySettings::default(),
         }
     }
@@ -118,6 +148,17 @@ pub struct Snapshot {
     pub gate_status: String,
 }
 
+// Custom filesystem paths can only be selected natively, never supplied by shell IPC.
+fn shell_settings<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Settings, D::Error> {
+    let settings = Settings::deserialize(deserializer)?;
+    if settings.custom_download_folder.is_some() {
+        return Err(serde::de::Error::custom(
+            "download folder must be selected natively",
+        ));
+    }
+    Ok(settings)
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(
     tag = "type",
@@ -141,7 +182,10 @@ pub enum Action {
     },
     RetryProfileCleanup,
     UpdateSettings {
+        #[serde(deserialize_with = "shell_settings")]
         settings: Settings,
+        #[serde(default)]
+        choose_folder: bool,
     },
     ActivateAccount {
         account_id: String,
@@ -158,6 +202,11 @@ pub enum Action {
         account_id: String,
         tab_id: String,
     },
+    RefreshQuota {
+        account_id: String,
+        tab_id: String,
+    },
+    SwitchHighestQuotaAccount,
     CloseAllTabs {
         account_id: String,
     },
@@ -176,6 +225,10 @@ pub enum Action {
     },
     OpenProjectLink {
         kind: ProjectLink,
+    },
+    CheckAccountSession {
+        account_id: String,
+        tab_id: String,
     },
     Reload {
         account_id: String,
@@ -219,7 +272,7 @@ pub struct AppError {
 }
 
 impl AppError {
-    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             safe_message: message.into(),
