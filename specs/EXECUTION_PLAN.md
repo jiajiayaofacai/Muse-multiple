@@ -223,7 +223,7 @@ Pop-Location
 
 **可同时开工**：契约冻结且四个 feature 目录写入不重叠后，可并行开发各自 UI/页面与模块测试；共享 `feature_store.rs`、`workspace.ts`、`lib.rs`、`build.rs`、权限/能力、依赖和锁文件由主代理串行收敛。实际三条 UI 实现子代理因写权限校验失败、零产品源码改动，主代理串行实现四项；随后单独授权的测试子代理仅修改代理池/协作页测试并成功交付 58 项回归。不得将计划中的并行能力表述成四项产品代码已并行实现。
 
-**统一验证状态**：按用户要求，四项全部实现并接线后才开始统一测试。最终已通过 `npm run typecheck`、`lint`、原 CI `test:coverage`（Vitest 204 项；语句 90.8%、分支 83.95%，阈值均为 80%）、HTTP 8 项、connector 4 项、Vite production build、Rust fmt/Clippy、55 项 Rust tests、Windows debug build 与隔离 scratch profile 的 19 项原生生命周期合成探针。首次补回 coverage 脚本时为 57.32%/55.06%、未达阈值；添加有行为断言的覆盖测试后原门禁通过。合成证据不替代真实 Muse 登录、配额、代理出口、生成和恢复的用户验收。
+**统一验证状态**：按用户要求，四项全部实现并接线后才开始统一测试。对照干净远端 M0 基线的最终分支通过 `npm run typecheck`、`lint`、原 CI `test:coverage`（Vitest 201 项；语句 90.58%、分支 83.42%，阈值均为 80%）、HTTP 8 项、connector 4 项、Vite production build、Rust fmt/Clippy、54 项 Rust tests、Windows debug build 与隔离 scratch profile 的 19 项原生生命周期合成探针。首次补回 coverage 脚本时为 57.32%/55.06%、未达阈值；添加有行为断言的覆盖测试后原门禁通过。合成证据不替代真实 Muse 登录、配额、代理出口、生成和恢复的用户验收。
 
 
 ### 12.3 统一验收清单
@@ -244,6 +244,6 @@ Pop-Location
 - 配额：`app/src-tauri/src/browser/{quota,registry,views,actions}.rs`；UI `app/src/features/pages.ts`、`app/src/shell/workspace.ts`。
 - 代理/协作原生存储和 shell commands：`app/src-tauri/src/feature_store.rs`；代理 WebView：`browser/views.rs`、`browser/studio.rs`；UI `app/src/features/{proxy-pool-page,group-collaboration}.ts`；bridge `app/src/bridge/native.ts`。
 - 创意/画布：`app/src-tauri/src/creative.rs`、`creative/media.rs`、`browser/studio.rs`；`app/src/features/video-canvas.ts`、`video-canvas.css`；接线 `lib.rs`/`build.rs`/权限/CSP。
-*状态更新（统一门禁后）*：前端 typecheck/lint 与覆盖率门禁通过；Vitest 204 项，语句 90.8%、分支 83.95%（原 CI 阈值各 80%）；HTTP 8 项、connector fixture 4 项、Vite build、cargo fmt check、clippy `-D warnings`、Rust 55 项测试和 Windows debug build 通过。首次覆盖率测量 57.32%/55.06% 未通过阈值，补充行为回归后最终 `test:coverage` 通过。最终 debug 壳在独立 scratch profile 通过 19 项既有 WebView2 生命周期合成探针；不代表真实 Muse 功能验收。功能分支尚未合入主线或发布。
+*状态更新（统一门禁后）*：前端 typecheck/lint 与覆盖率门禁通过；Vitest 201 项，语句 90.58%、分支 83.42%（原 CI 阈值各 80%）；HTTP 8 项、connector fixture 4 项、Vite build、cargo fmt check、clippy `-D warnings`、Rust 54 项测试和 Windows debug build 通过。首次覆盖率测量 57.32%/55.06% 未通过阈值，补充行为回归后最终 `test:coverage` 通过。最终 debug 壳在独立 scratch profile 通过 19 项既有 WebView2 生命周期合成探针；不代表真实 Muse 功能验收。功能分支尚未合入主线或发布。
 - 并行：A/B/C/D 为可独占的 UI 与模块测试泳道，须先冻结 DTO/命令契约；本轮产品功能实现因子代理写权限失败而串行完成，之后一个测试子代理成功补代理池/协作页 58 项回归。共享状态、存储、路由、权限和依赖仍由主代理串行维护。
 - 后续人工验收：真实 Muse A/B 登录隔离、A→B→A、WebView 重建/应用重启恢复、未公开额度来源、真实代理出口及 DNS/累计延迟、真实参考图生成/媒体缓存保存、原生目录选择/取消、改动后的 MSI 安装启动。

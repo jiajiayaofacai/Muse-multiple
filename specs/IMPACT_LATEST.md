@@ -50,7 +50,7 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 - `app/src-tauri/src/browser/{quota,registry,views,studio,actions}.rs` 与 `feature_store.rs`：账号运行态、额度回调、代理选路、共享本机存储、命令边界和视图生命周期。
 - `app/src-tauri/src/{creative.rs,creative/media.rs,lib.rs,build.rs}`、permissions/capabilities/CSP 与 `Cargo.toml`/`Cargo.lock`：本机创意任务、媒体读取/保存、权限和依赖注册。
 - `app/src/features/{pages,proxy-pool-page,group-collaboration,video-canvas}.ts`、CSS、`app/src/shell/workspace.ts`、`app/src/bridge/native.ts`：交互、路由、桥接和本机持久化。
-- 已新增额度解析/新鲜度、迟到回调归属、代理节点/轮转/本机协议握手、协作提及及画布持久化/任务/媒体行为合成回归；原 CI 覆盖率门禁最终 204 项通过，语句 90.8%、分支 83.95%（阈值各 80%）。
+- 已新增额度解析/新鲜度、迟到回调归属、代理节点/轮转/本机协议握手、协作提及及画布持久化/任务/媒体行为合成回归；原 CI 覆盖率门禁最终 201 项通过，语句 90.58%、分支 83.42%（阈值各 80%）。
 
 ### 风险与并行边界
 
@@ -63,4 +63,4 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 
 ### 状态与验证门槛
 
-统一合成检查：npm typecheck/lint 与原 CI `test:coverage`（Vitest 204 项；90.8% statements、83.95% branches，80% 阈值通过）、HTTP 站点 8 项、connector fixture 4 项、Vite build、cargo fmt check、cargo clippy `-D warnings`、Rust 55 项测试、Windows debug build 均通过。最终 debug 壳在新 scratch profile 上另有 19 项既有原生生命周期探针通过。覆盖率最初测得 57.32%/55.06% 未达阈值；恢复并补齐行为测试后，原门禁通过。19 项原生探针只验证既有生命周期/隔离，不代替真实 Muse、代理、生成/恢复或 MSI 安装/启动验收。功能分支尚未合入主线或发布。
+统一合成检查：npm typecheck/lint 与原 CI `test:coverage`（Vitest 201 项；90.58% statements、83.42% branches，80% 阈值通过）、HTTP 站点 8 项、connector fixture 4 项、Vite build、cargo fmt check、cargo clippy `-D warnings`、Rust 54 项测试、Windows debug build 均通过。最终 debug 壳在新 scratch profile 上另有 19 项既有原生生命周期探针通过。覆盖率最初测得 57.32%/55.06% 未达阈值；恢复并补齐行为测试后，原门禁通过。19 项原生探针只验证既有生命周期/隔离，不代替真实 Muse、代理、生成/恢复或 MSI 安装/启动验收。功能分支尚未合入主线或发布。
