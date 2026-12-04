@@ -237,13 +237,13 @@ Pop-Location
 
 ## 13. 本轮进度与基线保护
 
-原主工作区源码保持不变。本轮实现位于 scratch worktree：`four-feature-expansion`，分支 `feat/quota-proxy-collab-canvas`；基于 PR #5 创意基础与 M0 基线。四项整合后的统一合成门禁及原 CI 覆盖率阈值均已通过；详细结果见第 14 节。功能分支尚未合入主线或发布；推送/PR 状态由 GitHub 跟踪。
+原主工作区源码保持不变。本轮实现位于 scratch worktree：`four-feature-expansion`，分支 `feat/quota-proxy-collab-canvas`；基于远端 M0 基线并包含 PR #5 所需创意基础。统一合成门禁及原 CI 覆盖率阈值均通过；PR #6 已推送至 GitHub 并以 draft 形式开放，目标分支为 `feat/m0-desktop`。尚未合入主线或发布，外部 CI 状态待返回。
 
 ## 14. 当前实施状态与实际路径
 
 - 配额：`app/src-tauri/src/browser/{quota,registry,views,actions}.rs`；UI `app/src/features/pages.ts`、`app/src/shell/workspace.ts`。
 - 代理/协作原生存储和 shell commands：`app/src-tauri/src/feature_store.rs`；代理 WebView：`browser/views.rs`、`browser/studio.rs`；UI `app/src/features/{proxy-pool-page,group-collaboration}.ts`；bridge `app/src/bridge/native.ts`。
 - 创意/画布：`app/src-tauri/src/creative.rs`、`creative/media.rs`、`browser/studio.rs`；`app/src/features/video-canvas.ts`、`video-canvas.css`；接线 `lib.rs`/`build.rs`/权限/CSP。
-*状态更新（统一门禁后）*：前端 typecheck/lint 与覆盖率门禁通过；Vitest 201 项，语句 90.58%、分支 83.42%（原 CI 阈值各 80%）；HTTP 8 项、connector fixture 4 项、Vite build、cargo fmt check、clippy `-D warnings`、Rust 54 项测试和 Windows debug build 通过。首次覆盖率测量 57.32%/55.06% 未通过阈值，补充行为回归后最终 `test:coverage` 通过。最终 debug 壳在独立 scratch profile 通过 19 项既有 WebView2 生命周期合成探针；不代表真实 Muse 功能验收。功能分支尚未合入主线或发布。
+*状态更新（统一门禁后）*：前端 typecheck/lint 与覆盖率门禁通过；Vitest 201 项，语句 90.58%、分支 83.42%（原 CI 阈值各 80%）；HTTP 8 项、connector fixture 4 项、Vite build、cargo fmt check、clippy `-D warnings`、Rust 54 项测试和 Windows debug build 通过。首次覆盖率测量 57.32%/55.06% 未通过阈值，补充行为回归后最终 `test:coverage` 通过。最终 debug 壳在独立 scratch profile 通过 19 项既有 WebView2 生命周期合成探针；不代表真实 Muse 功能验收。PR #6 draft 已开，尚未合入主线或发布，CI checks 当前未返回。
 - 并行：A/B/C/D 为可独占的 UI 与模块测试泳道，须先冻结 DTO/命令契约；本轮产品功能实现因子代理写权限失败而串行完成，之后一个测试子代理成功补代理池/协作页 58 项回归。共享状态、存储、路由、权限和依赖仍由主代理串行维护。
 - 后续人工验收：真实 Muse A/B 登录隔离、A→B→A、WebView 重建/应用重启恢复、未公开额度来源、真实代理出口及 DNS/累计延迟、真实参考图生成/媒体缓存保存、原生目录选择/取消、改动后的 MSI 安装启动。

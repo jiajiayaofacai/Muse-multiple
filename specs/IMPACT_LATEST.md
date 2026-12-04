@@ -63,4 +63,4 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 
 ### 状态与验证门槛
 
-统一合成检查：npm typecheck/lint 与原 CI `test:coverage`（Vitest 201 项；90.58% statements、83.42% branches，80% 阈值通过）、HTTP 站点 8 项、connector fixture 4 项、Vite build、cargo fmt check、cargo clippy `-D warnings`、Rust 54 项测试、Windows debug build 均通过。最终 debug 壳在新 scratch profile 上另有 19 项既有原生生命周期探针通过。覆盖率最初测得 57.32%/55.06% 未达阈值；恢复并补齐行为测试后，原门禁通过。19 项原生探针只验证既有生命周期/隔离，不代替真实 Muse、代理、生成/恢复或 MSI 安装/启动验收。功能分支尚未合入主线或发布。
+统一合成检查：npm typecheck/lint 与原 CI `test:coverage`（Vitest 201 项；90.58% statements、83.42% branches，80% 阈值通过）、HTTP 站点 8 项、connector fixture 4 项、Vite build、cargo fmt check、cargo clippy `-D warnings`、Rust 54 项测试、Windows debug build 均通过。最终 debug 壳在新 scratch profile 上另有 19 项既有原生生命周期探针通过。覆盖率最初测得 57.32%/55.06% 未达阈值；恢复并补齐行为测试后，原门禁通过。19 项原生探针只验证既有生命周期/隔离，不代替真实 Muse、代理、生成/恢复或 MSI 安装/启动验收。PR #6 为 draft，未合入或发布；外部 CI 检查尚未返回。

@@ -64,7 +64,7 @@ Pop-Location
 - 共享知识与角色：本机协作组和逐成员提示预览；`@{账号名}` 解析目标。复制和切换账号需用户操作，最终由用户在 Muse 原对话发送。
 - 视频画布：文字、图片、视频节点与连线；本机 IndexedDB；选中的参考图随本地创意生成请求提交。结果缓存为本机 MP4，可手动重查状态，不会自动重发。
 
-四项改动位于隔离开发 worktree，尚未合入发布分支。清洁安装后的统一合成门禁：Vitest 201 项通过；原 CI 80% 覆盖率标准通过（90.58% statements、83.42% branches）；HTTP 8 项、连接器 4 项、Rust 54 项；typecheck/lint、Vite production build、Rust fmt/Clippy、Windows debug build 及 19 项隔离 WebView2 原生生命周期探针通过。后者仅覆盖合成机制，不代表真实 Muse 登录、额度源、代理出口、视频生成或恢复已经人工验收。
+四项改动位于隔离开发 worktree，PR #6 目前是 draft、尚未合入发布分支。清洁安装后的统一合成门禁：Vitest 201 项通过；原 CI 80% 覆盖率标准通过（90.58% statements、83.42% branches）；HTTP 8 项、连接器 4 项、Rust 54 项；typecheck/lint、Vite production build、Rust fmt/Clippy、Windows debug build 及 19 项隔离 WebView2 原生生命周期探针通过。后者仅覆盖合成机制，不代表真实 Muse 登录、额度源、代理出口、视频生成或恢复已经人工验收。当前外部 CI 状态尚未返回。
 
 ## 合成站点与统一验证
 
