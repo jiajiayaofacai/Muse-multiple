@@ -160,3 +160,38 @@ current_additional_features:
   source_lock_status: "Cargo.lock uses offline workspace-only update for base64 and Windows rfd; npm lock pins happy-dom 21.0.4 and fake-indexeddb 6.2.7 for DOM/persistence tests; restores original Vitest 5.1.1 v8 coverage provider and 80% CI script"
   docs_status: "execution plan, state, AGENTS, app README and impact assessment updated with final test/coverage evidence; M0 fields at top are historical"
   repository_status: "remote branch feat/quota-proxy-collab-canvas is pushed; draft PR #6 targets feat/m0-desktop; not merged/released; external CI checks pending; pre-existing main-worktree app edits preserved and not modified by feature implementation"
+cumulative_round:
+  recorded_at: "2026-12-02"
+  status: "safe-local-subset-implemented; sensitive-and-real-environment-criteria-remain-open"
+  worktree: "scratch/four-feature-expansion"
+  branch: "feat/quota-proxy-collab-canvas"
+  implementation:
+    task_history: "web-download-and-creative-status-persisted-locally; restarted-inflight-records-become-unknown; saved-location-command-accepts-record-id-only-and-checks-current-download-root"
+    account_organization: "stable-account-uuid-tags-groups-pinned-sort; sidebar-search-and-sort; strict-v1-256KiB-whitelist-backup-import-preview-and-confirm-merge-known-ids-only"
+    creative_library: "manual-local-prompt-and-user-selected-png-jpeg-webp-mp4-collection; signature-size-count-and-total-cap; edit-copy-search-preview-delete; explicit-form-fill-only-no-auto-submit"
+    local_queue: "indexeddb-one-shot-max20-future30days; desktop-process-only; startup-inflight-unknown; missed-requires-confirmation; manual-query-only-no-unknown-resubmit"
+    random_pool_filter: "explicit-user-probe-source-exact-match+reauthRequired+fresh<=5min; busy-creative-owner-and-proxy-unavailable-skipped; unknown-missing-source-future-or-expired-not-permanently-disabled"
+    sleep_protection: "active-creative-lease-skips-automatic-sleep-and-blocks-manual-sleep"
+  parallel_agents:
+    read_only_exploration: "four-explorers-completed"
+    independent_review: "one-reviewer-completed"
+    implementation_delivery: "four-fixers-attempted; workspace-write-scope-rejected; zero-product-files-from-fixers; main-agent-integrated-serially"
+  verification:
+    frontend_typecheck_lint_build: "passed"
+    frontend_vitest: "226-passed"
+    frontend_coverage: "88.26-statements-80.82-branches; original-80-percent-gates-passed"
+    synthetic_http_sites: "8-passed"
+    synthetic_connector_fixture: "4-passed"
+    rust_fmt_clippy: "passed"
+    rust_tests: "62-passed-including-trusted-session-source-sleep-protection-history-retention-and-deletion-cleanup"
+    windows_debug_build: "passed-current-tree"
+    edge_e2e: "studio-composer-1-and-settings-menu-1-passed-current-tree"
+    installer_msi_install_start: "not-run-user-acceptance-pending"
+  unimplemented_or_unverified:
+    sensitive_specification_needed: "multi-provider-A2A-external-agents; cookie-CDP-session-sync-key-device-revocation-policy; concrete-auto-approval-and-lawful-verification-code-sources"
+    measurement_needed: "2-5-10-account-WebView-resource-hot-pool-capacity-and-safe-eviction"
+    user_acceptance_needed: "real-Muse-A-B-login-switch-restart-recovery; live-quota-source; real-proxy-exit-and-DNS; real-generation-download-restore; MSI-install-start"
+  repository:
+    remote: "prior-PR6-head-only-until-current-cumulative-round-commit-and-push"
+    main_worktree: "preserved-untouched"
+    release: "not-merged-not-published"

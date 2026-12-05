@@ -86,6 +86,7 @@ fn filename(suggested: &Path) -> String {
 }
 
 struct Pending {
+    id: String,
     stage: PathBuf,
     root: PathBuf,
     name: String,
@@ -93,10 +94,12 @@ struct Pending {
 
 impl Pending {
     fn new(directory: &Path, suggested: &Path) -> io::Result<Self> {
+        let id = Uuid::new_v4().to_string();
         let root = directory.canonicalize()?;
-        let stage = directory.join(format!(".muse-{}.part", Uuid::new_v4()));
+        let stage = directory.join(format!(".muse-{id}.part"));
         fs::File::create_new(&stage)?;
         Ok(Self {
+            id,
             stage,
             root,
             name: filename(suggested),
@@ -109,7 +112,7 @@ impl Pending {
             .as_ref()
             == Some(&self.root)
     }
-    fn publish(&self) -> io::Result<()> {
+    fn publish(&self) -> io::Result<PathBuf> {
         let m = fs::symlink_metadata(&self.stage)?;
         if !self.expected_root() || !m.is_file() || m.len() == 0 || m.file_attributes() & 0x400 != 0
         {
@@ -126,9 +129,11 @@ impl Pending {
             } else {
                 format!("{stem} ({n}).{ext}")
             };
-            match fs::hard_link(&self.stage, self.root.join(name)) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                result => return result,
+            let target = self.root.join(name);
+            match fs::hard_link(&self.stage, &target) {
+                Ok(()) => return Ok(target),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
             }
         }
         Err(io::Error::other("no free filename"))
@@ -154,41 +159,81 @@ struct Transfers {
     by_url: HashMap<u64, Batch>,
 }
 impl Transfers {
+    #[cfg(test)]
     fn start(&mut self, key: u64, root: &Path, destination: &mut PathBuf) -> bool {
-        if self.by_url.values().map(|b| b.items.len()).sum::<usize>() >= 16 {
+        self.start_with_history(None, "", key, root, destination)
+    }
+    fn start_with_history(
+        &mut self,
+        app: Option<&tauri::AppHandle>,
+        account: &str,
+        key: u64,
+        root: &Path,
+        destination: &mut PathBuf,
+    ) -> bool {
+        if self
+            .by_url
+            .values()
+            .map(|batch| batch.items.len())
+            .sum::<usize>()
+            >= 16
+        {
             return false;
         }
         let Ok(item) = Pending::new(root, destination) else {
             return false;
         };
+        if app.is_some_and(|app| {
+            super::product_store::start_download(app, &item.id, account, &item.name).is_err()
+        }) {
+            return false;
+        }
         destination.clone_from(&item.stage);
         self.by_url.entry(key).or_default().items.push(item);
         true
     }
+    #[cfg(test)]
     fn finish(&mut self, key: u64, path: Option<&Path>, success: bool) -> bool {
-        let Some(batch) = self.by_url.get_mut(&key) else {
-            return false;
-        };
-        let result = if success {
-            let Some(i) = batch
+        self.finish_with_history(key, path, success)
+            .is_some_and(|updates| updates.iter().any(|(_, state, _)| *state == "saved"))
+    }
+    fn finish_with_history(
+        &mut self,
+        key: u64,
+        path: Option<&Path>,
+        success: bool,
+    ) -> Option<Vec<(String, &'static str, Option<PathBuf>)>> {
+        let batch = self.by_url.get_mut(&key)?;
+        if success {
+            let index = batch
                 .items
                 .iter()
-                .position(|item| Some(item.stage.as_path()) == path)
-            else {
-                return false;
+                .position(|item| Some(item.stage.as_path()) == path)?;
+            let item = batch.items.swap_remove(index);
+            let id = item.id.clone();
+            let outcome = item.publish();
+            let update = match outcome {
+                Ok(path) => (id, "saved", Some(path)),
+                Err(_) => (id, "failed", None),
             };
-            batch.items.swap_remove(i).publish().is_ok()
+            if batch.items.is_empty() || batch.interrupted >= batch.items.len() {
+                self.by_url.remove(&key);
+            }
+            Some(vec![update])
         } else {
             batch.interrupted += 1;
-            false
-        };
-        if batch.interrupted >= batch.items.len() {
-            self.by_url.remove(&key);
+            let updates = batch
+                .items
+                .iter()
+                .map(|item| (item.id.clone(), "unknown", None))
+                .collect();
+            if batch.interrupted >= batch.items.len() {
+                self.by_url.remove(&key);
+            }
+            Some(updates)
         }
-        result
     }
 }
-
 pub(super) fn handler(account: String, tab: String) -> impl Fn(Webview, DownloadEvent<'_>) -> bool {
     let transfers = Mutex::new(Transfers::default());
     let keys = RandomState::new();
@@ -201,9 +246,15 @@ pub(super) fn handler(account: String, tab: String) -> impl Fn(Webview, Download
             DownloadEvent::Requested { url, destination } => {
                 let ok = allowed_url(&url)
                     && download_folder(app).is_ok_and(|root| {
-                        transfers
-                            .lock()
-                            .is_ok_and(|mut t| t.start(keys.hash_one(&url), &root, destination))
+                        transfers.lock().is_ok_and(|mut transfers| {
+                            transfers.start_with_history(
+                                Some(app),
+                                &account,
+                                keys.hash_one(&url),
+                                &root,
+                                destination,
+                            )
+                        })
                     });
                 if ok {
                     return true;
@@ -215,11 +266,30 @@ pub(super) fn handler(account: String, tab: String) -> impl Fn(Webview, Download
                 )
             }
             DownloadEvent::Finished { url, path, success } => {
-                let ok = transfers
-                    .lock()
-                    .is_ok_and(|mut t| t.finish(keys.hash_one(&url), path.as_deref(), success));
-                if ok {
+                let Some(updates) = transfers.lock().ok().and_then(|mut transfers| {
+                    transfers.finish_with_history(keys.hash_one(&url), path.as_deref(), success)
+                }) else {
+                    return false;
+                };
+                let mut saved = false;
+                let mut unknown = false;
+                let mut history_failed = false;
+                for (id, state, path) in updates {
+                    saved |= state == "saved";
+                    unknown |= state == "unknown";
+                    history_failed |=
+                        super::product_store::finish_download(app, &id, path, state).is_err();
+                }
+                if saved && history_failed {
+                    (
+                        false,
+                        "download_history_unavailable",
+                        "文件已保存，但本机历史更新失败；请先检查下载目录，避免重复下载",
+                    )
+                } else if saved {
                     (true, "download_saved", "网页下载已保存到设置的文件夹")
+                } else if unknown {
+                    (false, "download_unknown", "下载结果未确认；不会自动重试")
                 } else {
                     (
                         false,

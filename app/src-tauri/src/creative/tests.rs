@@ -140,3 +140,63 @@ fn mp4_requires_video_handler_and_nonempty_media_data() {
     );
     assert!(media::Media::new(Mode::Video, vec![0; media::MAX_MEDIA + 1], None).is_err());
 }
+
+#[test]
+fn only_recent_explicit_reauthentication_failure_from_probe_is_excluded_from_random_pool() {
+    let now = 10_000_000;
+    let trusted_source = "Muse /api/session（参考项目接口，非官方文档）";
+    assert!(session_explicitly_invalid(
+        "reauthRequired",
+        Some(trusted_source),
+        Some(now),
+        now
+    ));
+    assert!(session_explicitly_invalid(
+        "reauthRequired",
+        Some(trusted_source),
+        Some(now - 5 * 60_000),
+        now
+    ));
+    assert!(!session_explicitly_invalid(
+        "reauthRequired",
+        Some(trusted_source),
+        None,
+        now
+    ));
+    assert!(!session_explicitly_invalid(
+        "reauthRequired",
+        Some(trusted_source),
+        Some(now - 5 * 60_000 - 1),
+        now
+    ));
+    assert!(!session_explicitly_invalid(
+        "reauthRequired",
+        Some(trusted_source),
+        Some(now + 1),
+        now
+    ));
+    assert!(!session_explicitly_invalid(
+        "reauthRequired",
+        None,
+        Some(now),
+        now
+    ));
+    assert!(!session_explicitly_invalid(
+        "reauthRequired",
+        Some("other-source"),
+        Some(now),
+        now
+    ));
+    assert!(!session_explicitly_invalid(
+        "unknown",
+        Some(trusted_source),
+        Some(now),
+        now
+    ));
+    assert!(!session_explicitly_invalid(
+        "unavailable",
+        Some(trusted_source),
+        Some(now),
+        now
+    ));
+}

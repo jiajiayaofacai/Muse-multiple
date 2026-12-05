@@ -2,7 +2,9 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { CommandError, ContentBounds, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
+import type { AccountOrganizationSnapshot } from '../../contracts/account-organization';
 import type { CollaborationGroup, GroupMessagePreview, ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
+import type { TaskHistorySnapshot } from '../../contracts/task-history';
 
 export class NativeBridge {
   readonly available = isTauri();
@@ -60,6 +62,12 @@ export class NativeBridge {
   saveGroup(group: CollaborationGroup): Promise<CollaborationGroup[]> { return this.creativeInvoke('group_save', { group }); }
   deleteGroup(groupId: string): Promise<CollaborationGroup[]> { return this.creativeInvoke('group_delete', { groupId }); }
   prepareGroupMessages(groupId: string, message: string, recipients: string[]): Promise<GroupMessagePreview[]> { return this.creativeInvoke('group_prepare_messages', { groupId, message, recipients }); }
+  accountOrganization(): Promise<AccountOrganizationSnapshot> { return this.creativeInvoke('account_organization_snapshot'); }
+  updateAccountOrganization(entries: { accountId: string; tags: string[]; groupName: string | null; pinned: boolean; sortOrder: number }[]): Promise<WorkspaceSnapshot> {
+    return this.action({ type: 'updateAccountOrganization', entries });
+  }
+  taskHistory(): Promise<TaskHistorySnapshot> { return this.creativeInvoke('task_history_snapshot'); }
+  openDownloadLocation(id: string): Promise<void> { return this.creativeInvoke('open_download_location', { id }); }
 
   dispose(): void {
     this.unlisten?.();

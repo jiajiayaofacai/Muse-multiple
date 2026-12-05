@@ -72,6 +72,20 @@ fn valid_accounts(accounts: &[Account]) -> bool {
                 && logic::account_name(&a.name).as_ref() == Ok(&a.name)
                 && logic::account_note(&a.note).as_ref() == Ok(&a.note)
                 && a.last_used_at <= 9_007_199_254_740_991
+                && a.tags.len() <= 20
+                && a.tags.iter().all(|tag| {
+                    !tag.is_empty()
+                        && tag.trim() == tag
+                        && tag.chars().count() <= 32
+                        && !tag.chars().any(char::is_control)
+                })
+                && a.tags.iter().collect::<HashSet<_>>().len() == a.tags.len()
+                && a.group_name.as_ref().is_none_or(|group| {
+                    group.trim() == group
+                        && group.chars().count() <= 64
+                        && !group.chars().any(char::is_control)
+                })
+                && (0..=100_000).contains(&a.sort_order)
         })
 }
 
@@ -345,6 +359,38 @@ pub(crate) fn save_feature_data(root: &Path, bytes: &[u8]) -> Result<(), AppErro
     save_atomic(root, "feature-store.json", bytes)
 }
 
+pub(crate) fn load_product_history(root: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    const MAX_PRODUCT_HISTORY_BYTES: usize = 2 * 1024 * 1024;
+    let path = root.join("product-history.json");
+    reject_reparse(&path)?;
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(AppError::storage()),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_PRODUCT_HISTORY_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AppError::storage())?;
+    if bytes.len() > MAX_PRODUCT_HISTORY_BYTES {
+        return Err(AppError::new(
+            "product_history_limit",
+            "本机历史记录超过大小限制；未覆盖",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
+pub(crate) fn save_product_history(root: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(AppError::new(
+            "product_history_limit",
+            "本机历史记录超过大小限制",
+        ));
+    }
+    save_atomic(root, "product-history.json", bytes)
+}
+
 fn save_atomic(root: &Path, name: &str, bytes: &[u8]) -> Result<(), AppError> {
     ensure_directory(root)?;
     let target = root.join(name);
@@ -517,6 +563,10 @@ mod tests {
             name: "测试".into(),
             note: String::new(),
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         };
         save(&root, std::slice::from_ref(&account)).unwrap();
         let profile_path = profile(&root, &account.id).unwrap();
@@ -547,6 +597,10 @@ mod tests {
             name: "测试".into(),
             note: String::new(),
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         };
         let staged = root.join(staged_name(&account.id, &Uuid::new_v4().to_string()));
         fs::create_dir_all(&staged).unwrap();

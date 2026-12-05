@@ -627,6 +627,10 @@ mod tests {
                     name: "合成账号".into(),
                     note: String::new(),
                     last_used_at: 0,
+                    tags: Vec::new(),
+                    group_name: None,
+                    pinned: false,
+                    sort_order: 0,
                 })
                 .collect(),
         );
@@ -745,6 +749,10 @@ mod tests {
             name: "合成账号".into(),
             note: String::new(),
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         }]);
         assert_eq!(r.snapshot.runtimes[0].session_status, "unknown");
         assert!(r.snapshot.active_account_id.is_none());
@@ -1099,6 +1107,10 @@ mod tests {
             name: "合成账号".into(),
             note: String::new(),
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         }]);
         assert!(r.snapshot.tabs.is_empty());
         assert!(r.snapshot.active_account_id.is_none());
@@ -1133,6 +1145,10 @@ mod tests {
                     name: "合成账号".into(),
                     note: String::new(),
                     last_used_at: 0,
+                    tags: Vec::new(),
+                    group_name: None,
+                    pinned: false,
+                    sort_order: 0,
                 })
                 .collect(),
         );

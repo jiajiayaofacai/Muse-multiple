@@ -167,7 +167,10 @@ pub fn run() {
             feature_store::groups_snapshot,
             feature_store::group_save,
             feature_store::group_delete,
-            feature_store::group_prepare_messages
+            feature_store::group_prepare_messages,
+            browser::product_store::account_organization_snapshot,
+            browser::product_store::task_history_snapshot,
+            browser::product_store::open_download_location
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

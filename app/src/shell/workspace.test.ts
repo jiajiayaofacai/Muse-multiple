@@ -694,3 +694,21 @@ describe('新增功能路由', () => {
     expect(root.querySelector('.page-view h1')?.textContent).toBe('账号代理池');
   });
 });
+describe('累计本机功能导航', () => {
+  it('新增账号整理、任务历史、创意素材库和定时队列均可从侧栏访问', async () => {
+    await mount(false);
+    click(root, '.sidebar [data-action="toggle-local-tools"]');
+    const routes: Array<[string, string]> = [
+      ['account-organizer', '账号整理'],
+      ['task-history', '任务与下载记录'],
+      ['creative-library', '提示词与作品库'],
+      ['local-queue', '本机定时队列'],
+    ];
+    for (const [action, heading] of routes) {
+      click(root, `.sidebar [data-action="${action}"]`);
+      await settle();
+      expect(root.querySelector('.page-view h1')?.textContent).toBe(heading);
+      expect(root.querySelector(`.sidebar [data-action="${action}"]`)?.classList.contains('active')).toBe(true);
+    }
+  });
+});

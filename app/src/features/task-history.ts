@@ -1,0 +1,124 @@
+import type { AccountDto } from '../../contracts/workspace';
+import type { TaskHistorySnapshot } from '../../contracts/task-history';
+import { escapeHtml as esc } from '../ui/markup';
+import './task-history.css';
+
+export interface TaskHistoryBridge {
+  taskHistory(): Promise<TaskHistorySnapshot>;
+  openDownloadLocation(id: string): Promise<void>;
+}
+export interface TaskHistoryController {
+  element: HTMLElement;
+  show(accounts: AccountDto[]): Promise<void>;
+  dispose(): void;
+}
+
+const downloadLabels = { started: '进行中', saved: '已保存', failed: '失败', unknown: '结果未知' } as const;
+const taskLabels = { submitting: '提交中', processing: '生成中', completed: '已完成', failed: '失败', unknown: '结果未知', saved: '已保存' } as const;
+
+export function createTaskHistoryPage(
+  host: HTMLElement,
+  bridge: TaskHistoryBridge,
+  onActivateAccount: (accountId: string) => void,
+): TaskHistoryController {
+  const element = document.createElement('section');
+  element.className = 'task-history-page';
+  element.innerHTML = `<header><div><span class="eyebrow">LOCAL ACTIVITY</span><h1>任务与下载记录</h1><p>仅显示本机可确认的信息。未知结果需在所属账号检查；不会自动重发。</p></div><button type="button" data-history-refresh>刷新记录</button></header>
+    <p class="task-history-status" role="status" aria-live="polite"></p><label class="task-history-filter">筛选<input data-history-filter aria-label="筛选任务与下载记录" placeholder="账号、文件名、状态"></label>
+    <div class="task-history-sections"><section><h2>下载</h2><div data-history-downloads></div></section><section><h2>创意任务</h2><div data-history-tasks></div></section></div>`;
+
+  const status = element.querySelector<HTMLElement>('.task-history-status')!;
+  const filter = element.querySelector<HTMLInputElement>('[data-history-filter]')!;
+  const downloads = element.querySelector<HTMLElement>('[data-history-downloads]')!;
+  const tasks = element.querySelector<HTMLElement>('[data-history-tasks]')!;
+  let snapshot: TaskHistorySnapshot = { revision: 0, downloads: [], creativeTasks: [] };
+  let accounts: AccountDto[] = [];
+  let busy = false;
+  let disposed = false;
+  let requestId = 0;
+
+  const accountName = (id: string) => accounts.find(account => account.id === id)?.name ?? '已删除账号';
+  function render(): void {
+    if (disposed) return;
+    const query = filter.value.trim().toLocaleLowerCase();
+    const matches = (id: string, ...values: string[]) => !query || `${accountName(id)} ${values.join(' ')}`.toLocaleLowerCase().includes(query);
+    const shownDownloads = snapshot.downloads
+      .filter(item => matches(item.accountId, item.fileName, downloadLabels[item.state]))
+      .slice()
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    downloads.innerHTML = shownDownloads.length ? shownDownloads.map(item => `<article data-history-download="${esc(item.id)}"><div><strong>${esc(item.fileName)}</strong><span>${esc(accountName(item.accountId))} · ${esc(downloadLabels[item.state])}</span><time>${esc(new Date(item.updatedAt).toLocaleString('zh-CN'))}</time></div>${item.state === 'saved' ? `<button type="button" data-open-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>打开所在位置</button>` : ''}</article>`).join('') : '<p class="task-history-empty">没有下载记录。</p>';
+    const shownTasks = snapshot.creativeTasks
+      .filter(item => matches(item.accountId, item.mode, taskLabels[item.status], item.fileName ?? '', item.safeMessage ?? ''))
+      .slice()
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    tasks.innerHTML = shownTasks.length ? shownTasks.map(item => `<article data-history-task="${esc(item.id)}"><div><strong>${item.mode === 'image' ? '图片' : '视频'} · ${esc(taskLabels[item.status])}</strong><span>${esc(accountName(item.accountId))}${item.fileName ? ` · ${esc(item.fileName)}` : ''}</span>${item.safeMessage ? `<small>${esc(item.safeMessage)}</small>` : ''}<time>${esc(new Date(item.updatedAt).toLocaleString('zh-CN'))}</time></div><div class="task-history-actions">${item.status === 'saved' ? `<button type="button" data-open-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>打开所在位置</button>` : ''}<button type="button" data-activate-history="${esc(item.accountId)}" ${busy ? 'disabled' : ''}>打开账号检查</button></div></article>`).join('') : '<p class="task-history-empty">没有创意任务记录。</p>';
+    element.querySelector<HTMLButtonElement>('[data-history-refresh]')!.disabled = busy;
+  }
+
+  async function refresh(): Promise<void> {
+    if (busy || disposed) return;
+    busy = true;
+    const request = ++requestId;
+    status.textContent = '正在读取本机记录…';
+    render();
+    try {
+      const next = await bridge.taskHistory();
+      if (disposed || request !== requestId) return;
+      snapshot = next;
+      status.textContent = `已读取本机记录 · ${snapshot.downloads.length + snapshot.creativeTasks.length} 条`;
+    } catch {
+      if (!disposed && request === requestId) status.textContent = '读取任务记录失败；本机数据未更改。';
+    } finally {
+      if (!disposed && request === requestId) {
+        busy = false;
+        render();
+      }
+    }
+  }
+
+  filter.addEventListener('input', render);
+  element.addEventListener('click', event => {
+    if (busy || disposed) return;
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+    if (!button) return;
+    if (button.hasAttribute('data-history-refresh')) {
+      void refresh();
+      return;
+    }
+    const recordId = button.dataset.openRecord;
+    if (recordId) {
+      busy = true;
+      status.textContent = '正在打开受信保存记录…';
+      render();
+      void bridge.openDownloadLocation(recordId)
+        .then(() => { if (!disposed) status.textContent = '已请求在文件夹中选中保存文件。'; })
+        .catch(() => { if (!disposed) status.textContent = '文件不存在、位置已失效或无法打开。'; })
+        .finally(() => {
+          if (!disposed) {
+            busy = false;
+            render();
+          }
+        });
+      return;
+    }
+    const accountId = button.dataset.activateHistory;
+    if (accountId && accounts.some(account => account.id === accountId)) onActivateAccount(accountId);
+  });
+
+  return {
+    element,
+    async show(nextAccounts: AccountDto[]): Promise<void> {
+      if (disposed) return;
+      accounts = [...nextAccounts];
+      host.replaceChildren(element);
+      render();
+      await refresh();
+    },
+    dispose(): void {
+      disposed = true;
+      requestId += 1;
+      filter.removeEventListener('input', render);
+      element.replaceChildren();
+    },
+  };
+}

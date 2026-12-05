@@ -21,6 +21,9 @@ fn main() {
             "group_save",
             "group_delete",
             "group_prepare_messages",
+            "account_organization_snapshot",
+            "task_history_snapshot",
+            "open_download_location",
         ]),
     ))
     .expect("Tauri build configuration must be valid");

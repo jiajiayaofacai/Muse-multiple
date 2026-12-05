@@ -7,6 +7,14 @@ pub struct Account {
     pub name: String,
     pub note: String,
     pub last_used_at: u64,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub sort_order: i32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -160,6 +168,16 @@ fn shell_settings<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<S
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccountOrganizationUpdate {
+    pub account_id: String,
+    pub tags: Vec<String>,
+    pub group_name: Option<String>,
+    pub pinned: bool,
+    pub sort_order: i32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -176,6 +194,9 @@ pub enum Action {
         account_id: String,
         name: String,
         note: String,
+    },
+    UpdateAccountOrganization {
+        entries: Vec<AccountOrganizationUpdate>,
     },
     DeleteAccount {
         account_id: String,

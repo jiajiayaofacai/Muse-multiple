@@ -5,6 +5,7 @@ mod download_folder;
 mod downloads;
 mod logic;
 mod model;
+pub(crate) mod product_store;
 pub(crate) mod quota;
 mod registry;
 mod storage;
@@ -43,6 +44,8 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let accounts = storage::load(&root)?;
     let pending_deletions = storage::recover_pending_profile_deletions(&root, &accounts);
     let settings = storage::load_settings(&root)?;
+    let active_accounts = accounts.iter().map(|account| account.id.clone()).collect();
+    let history_recovery_failed = product_store::recover(&root, &active_accounts).is_err();
     #[cfg(windows)]
     let startup_proxy = settings.proxy.clone();
     let mut registry = Registry::with_settings(accounts, settings);
@@ -51,6 +54,13 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             None,
             "profile_cleanup_pending",
             "部分旧浏览资料仍被系统占用；关闭相关程序后可重启重试",
+        );
+    }
+    if history_recovery_failed {
+        registry.diagnostic(
+            None,
+            "product_history_unavailable",
+            "本机任务历史无法恢复；原文件已保留，历史操作可能不可用",
         );
     }
     app.manage(BrowserState {

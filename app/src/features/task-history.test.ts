@@ -1,0 +1,110 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTaskHistoryPage } from './task-history';
+import type { AccountDto } from '../../contracts/workspace';
+import type { TaskHistorySnapshot } from '../../contracts/task-history';
+
+const accounts: AccountDto[] = [
+  { id: 'account-a', name: 'Alpha', note: '', lastUsedAt: 0 },
+  { id: 'account-b', name: 'Beta', note: '', lastUsedAt: 0 },
+];
+const snapshot: TaskHistorySnapshot = {
+  revision: 1,
+  downloads: [
+    { id: 'd1', accountId: 'account-a', fileName: 'safe.pdf', state: 'saved', createdAt: 1, updatedAt: 2 },
+    { id: 'd2', accountId: 'account-b', fileName: '<img src=x>', state: 'unknown', createdAt: 3, updatedAt: 3 },
+  ],
+  creativeTasks: [
+    { id: 'c1', accountId: 'account-a', mode: 'video', status: 'unknown', createdAt: 4, updatedAt: 5, fileName: null, safeMessage: '需要手动检查' },
+    { id: 'c2', accountId: 'account-b', mode: 'image', status: 'processing', createdAt: 6, updatedAt: 7, fileName: null, safeMessage: null },
+    { id: 'c3', accountId: 'account-a', mode: 'image', status: 'saved', createdAt: 8, updatedAt: 9, fileName: 'result.png', safeMessage: null },
+  ],
+};
+const bridge = {
+  taskHistory: vi.fn(async () => snapshot),
+  openDownloadLocation: vi.fn(async (_id: string) => {}),
+};
+let host: HTMLDivElement;
+let page: ReturnType<typeof createTaskHistoryPage> | undefined;
+beforeEach(() => {
+  vi.clearAllMocks();
+  host = document.createElement('div');
+  document.body.append(host);
+});
+afterEach(() => {
+  page?.dispose();
+  page = undefined;
+  host.remove();
+  vi.restoreAllMocks();
+});
+async function mount(onActivate = vi.fn()) {
+  page = createTaskHistoryPage(host, bridge, onActivate);
+  await page.show(accounts);
+  return onActivate;
+}
+
+describe('本机下载与创意任务历史', () => {
+  it('按账号显示安全名称与未知状态，不把未知误报为失败或渲染 HTML', async () => {
+    await mount();
+    expect(host.querySelectorAll('[data-history-download]')).toHaveLength(2);
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelector('[data-history-download="d2"]')?.textContent).toContain('结果未知');
+    expect(host.querySelector('[data-history-download="d2"]')?.textContent).not.toContain('失败');
+    expect(host.querySelector('[data-history-task="c1"]')?.textContent).toContain('需要手动检查');
+    expect(host.querySelector('[data-history-task="c1"]')?.textContent).toContain('打开账号检查');
+    expect(host.querySelector('[data-query-task]')).toBeNull();
+  });
+
+  it('只用记录 ID 打开已保存下载/创意文件，unknown 不可打开', async () => {
+    await mount();
+    host.querySelector<HTMLButtonElement>('[data-open-record="d1"]')!.click();
+    await vi.waitFor(() => expect(bridge.openDownloadLocation).toHaveBeenCalledExactlyOnceWith('d1'));
+    expect(host.querySelector('[data-open-record="d2"]')).toBeNull();
+    await vi.waitFor(() => expect(host.querySelector<HTMLButtonElement>('[data-open-record="c3"]')?.disabled).toBe(false));
+    host.querySelector<HTMLButtonElement>('[data-open-record="c3"]')!.click();
+    await vi.waitFor(() => expect(bridge.openDownloadLocation).toHaveBeenCalledTimes(2));
+    expect(bridge.openDownloadLocation.mock.calls.map(call => call[0])).toEqual(['d1', 'c3']);
+  });
+
+  it('刷新只替换状态快照；打开账号检查不提交任务', async () => {
+    const onActivate = await mount();
+    const newer: TaskHistorySnapshot = { ...snapshot, revision: 2, creativeTasks: [{ ...snapshot.creativeTasks[0]!, status: 'failed', safeMessage: '已确认失败' }] };
+    bridge.taskHistory.mockResolvedValueOnce(newer);
+    host.querySelector<HTMLButtonElement>('[data-history-refresh]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-history-task="c1"]')?.textContent).toContain('失败'));
+    host.querySelector<HTMLButtonElement>('[data-activate-history="account-a"]')!.click();
+    expect(onActivate).toHaveBeenCalledExactlyOnceWith('account-a');
+    expect(bridge.taskHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('读取失败保留空状态，打开文件失败显示安全提示，筛选无结果正常', async () => {
+    bridge.taskHistory.mockRejectedValueOnce(new Error('sensitive-path'));
+    await mount();
+    expect(host.textContent).toContain('读取任务记录失败');
+    expect(host.querySelector('img')).toBeNull();
+    bridge.taskHistory.mockResolvedValueOnce(snapshot);
+    host.querySelector<HTMLButtonElement>('[data-history-refresh]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-history-download="d1"]')).not.toBeNull());
+    const filter = host.querySelector<HTMLInputElement>('[data-history-filter]')!;
+    filter.value = 'does-not-exist';
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(host.textContent).toContain('没有下载记录');
+    expect(host.textContent).toContain('没有创意任务记录');
+    filter.value = '';
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+    bridge.openDownloadLocation.mockRejectedValueOnce(new Error('path'));
+    host.querySelector<HTMLButtonElement>('[data-open-record="d1"]')!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('位置已失效'));
+  });
+
+  it('销毁页面后忽略尚未返回的历史快照', async () => {
+    let resolve!: (value: TaskHistorySnapshot) => void;
+    bridge.taskHistory.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    page = createTaskHistoryPage(host, bridge, vi.fn());
+    const pending = page.show(accounts);
+    page.dispose();
+    resolve(snapshot);
+    await pending;
+    expect(host.textContent).toBe('');
+  });
+});

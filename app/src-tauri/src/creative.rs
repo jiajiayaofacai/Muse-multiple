@@ -37,6 +37,16 @@ impl Mode {
         }
     }
 }
+fn session_explicitly_invalid(
+    status: &str,
+    source: Option<&str>,
+    checked_at: Option<u64>,
+    now: u64,
+) -> bool {
+    status == "reauthRequired"
+        && source == Some("Muse /api/session（参考项目接口，非官方文档）")
+        && checked_at.is_some_and(|checked| checked <= now && now - checked <= 5 * 60_000)
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -223,10 +233,27 @@ fn generate(
 ) -> Result<CreativeTask, AppError> {
     let prompt = request(mode, &prompt, &option, reference.as_deref())?;
     let id = Uuid::new_v4();
-    let view = studio::with_accounts(&app, |owners| {
+    let (view, owner) = studio::with_accounts(&app, |owners| {
         let state = app.state::<StudioState>();
+        let now = crate::browser::now();
+        let explicitly_invalid = crate::browser::snapshot(&app)?
+            .runtimes
+            .into_iter()
+            .filter(|runtime| {
+                session_explicitly_invalid(
+                    runtime.session_status,
+                    runtime.session_source,
+                    runtime.session_checked_at,
+                    now,
+                )
+            })
+            .map(|runtime| runtime.account_id)
+            .collect::<std::collections::HashSet<_>>();
         let mut eligible = Vec::new();
         for owner in owners {
+            if explicitly_invalid.contains(&owner) {
+                continue;
+            }
             match crate::feature_store::proxy_url_for_account(&app, &owner, None) {
                 Ok(_) => eligible.push(owner),
                 Err(error) if error.code == "proxy_route_unavailable" => {}
@@ -234,20 +261,63 @@ fn generate(
             }
         }
         let owner = state.reserve(eligible, id, mode)?;
-        studio::open(&app, &owner, &label(id)).inspect_err(|_| {
+        let view = studio::open(&app, &owner, &label(id)).inspect_err(|_| {
             if let Ok(mut jobs) = state.lock() {
                 jobs.retain(|entry| entry.id != id);
             }
-        })
+        })?;
+        Ok((view, owner))
     })?;
+    if let Err(error) = crate::browser::product_store::start_creative(
+        &app,
+        &id.to_string(),
+        &owner,
+        if mode == Mode::Image {
+            "image"
+        } else {
+            "video"
+        },
+    ) {
+        let _ = view.close();
+        if let Ok(mut jobs) = app.state::<StudioState>().lock() {
+            jobs.retain(|entry| entry.id != id);
+        }
+        return Err(error);
+    }
+    let _ =
+        crate::browser::product_store::finish_creative(&app, &id.to_string(), "processing", None);
+    let worker_app = app.clone();
     async_runtime::spawn_blocking(move || {
-        let result = worker::run(&view, mode, &prompt, reference.as_deref()).map(Arc::new);
+        let result = worker::run(&view, mode, &prompt, reference.as_deref());
         let closed = view.close().is_ok();
-        if let Ok(mut jobs) = app.state::<StudioState>().lock()
-            && let Some(job) = jobs.iter_mut().find(|e| e.id == id)
+        let status = if closed && result.is_ok() {
+            "completed"
+        } else {
+            "unknown"
+        };
+        let message = if closed {
+            result
+                .as_ref()
+                .err()
+                .map(|failure| failure.safe_message.as_str())
+        } else {
+            Some("无法确认任务视图已关闭；请在对应账号检查结果，不会自动重新提交")
+        };
+        let _ = crate::browser::product_store::finish_creative(
+            &worker_app,
+            &id.to_string(),
+            status,
+            message,
+        );
+        if let Ok(mut jobs) = worker_app.state::<StudioState>().lock()
+            && let Some(job) = jobs.iter_mut().find(|entry| entry.id == id)
         {
             job.live = !closed;
-            job.result = Some(if closed { result } else { Err(close_error()) });
+            job.result = Some(if closed {
+                result.map(Arc::new)
+            } else {
+                Err(close_error())
+            });
         }
     });
     Ok(CreativeTask {
@@ -315,11 +385,30 @@ pub(super) async fn creative_save_result(
             .ok_or_else(|| error("creative_task_not_completed", "任务尚未完成。", false))??
     };
     let directory = crate::browser::download_folder(&app)?;
-    async_runtime::spawn_blocking(move || media.save(&directory))
+    let history_directory = directory.clone();
+    let saved_name = async_runtime::spawn_blocking(move || media.save(&directory))
         .await
-        .map_err(|_| media::file_error())?
+        .map_err(|_| media::file_error())??;
+    let saved_path = history_directory.join(&saved_name);
+    if let Err(mut history_error) = crate::browser::product_store::mark_creative_saved(
+        &app,
+        &task_id,
+        &saved_name,
+        saved_path.clone(),
+    ) {
+        let cleanup_path = saved_path;
+        let rolled_back =
+            async_runtime::spawn_blocking(move || std::fs::remove_file(cleanup_path).is_ok())
+                .await
+                .unwrap_or(false);
+        if !rolled_back {
+            history_error.safe_message =
+                "结果文件已写入下载目录，但本机历史更新失败且无法清理文件；请先检查下载目录，避免重复保存".into();
+        }
+        return Err(history_error);
+    }
+    Ok(saved_name)
 }
-
 #[tauri::command]
 pub(super) async fn creative_save_local_result(
     webview: Webview,
