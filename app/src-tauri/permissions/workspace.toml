@@ -17,3 +17,13 @@ commands.allow = ["workspace_layout"]
 identifier = "allow-workspace-layout-begin"
 description = "Hide old views and start a shell layout session"
 commands.allow = ["workspace_layout_begin"]
+
+[[permission]]
+identifier = "allow-creative-studio"
+description = "Manage account-backed creative tasks from the trusted local shell"
+commands.allow = ["creative_generate_image", "creative_generate_video", "creative_get_task", "creative_save_result", "creative_save_local_result"]
+
+[[permission]]
+identifier = "allow-local-feature-expansion"
+description = "Manage local proxy pools and collaboration groups from the trusted shell"
+commands.allow = ["proxy_pool_snapshot", "proxy_pool_save", "proxy_pool_delete", "proxy_pool_bind", "proxy_pool_unbind", "proxy_pool_test", "proxy_pool_refresh_route", "groups_snapshot", "group_save", "group_delete", "group_prepare_messages", "account_organization_snapshot", "task_history_snapshot", "open_download_location"]

@@ -2,6 +2,8 @@
 
 use tauri::Manager;
 mod browser;
+mod creative;
+mod feature_store;
 
 fn trusted_shell(label: &str, url: &tauri::Url) -> bool {
     if label != "shell" {
@@ -45,10 +47,16 @@ async fn workspace_snapshot(
 async fn workspace_action(
     app: tauri::AppHandle,
     webview: tauri::Webview,
-    action: browser::Action,
+    mut action: browser::Action,
 ) -> Result<browser::Snapshot, browser::AppError> {
     authorize(&webview)?;
-    browser::dispatch(&app, action)
+    browser::prepare_download_picker(&app, &mut action).await?;
+    // Dispatch may create WebViews and perform bounded proxy probes; keep blocking work off the async executor.
+    tauri::async_runtime::spawn_blocking(move || browser::dispatch(&app, action))
+        .await
+        .map_err(|_| {
+            browser::AppError::new("workspace_worker_unavailable", "无法执行工作区操作。")
+        })?
 }
 
 #[tauri::command]
@@ -117,6 +125,8 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 
 pub fn run() {
     let result = tauri::Builder::default()
+        .manage(creative::StudioState::default())
+        .register_uri_scheme_protocol("studio-media", creative::preview)
         .setup(|app| {
             let config = &app.config().app.windows[0];
             let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
@@ -141,7 +151,26 @@ pub fn run() {
             workspace_snapshot,
             workspace_action,
             workspace_layout,
-            workspace_layout_begin
+            workspace_layout_begin,
+            creative::creative_generate_image,
+            creative::creative_generate_video,
+            creative::creative_get_task,
+            creative::creative_save_result,
+            creative::creative_save_local_result,
+            feature_store::proxy_pool_snapshot,
+            feature_store::proxy_pool_save,
+            feature_store::proxy_pool_delete,
+            feature_store::proxy_pool_bind,
+            feature_store::proxy_pool_unbind,
+            feature_store::proxy_pool_test,
+            feature_store::proxy_pool_refresh_route,
+            feature_store::groups_snapshot,
+            feature_store::group_save,
+            feature_store::group_delete,
+            feature_store::group_prepare_messages,
+            browser::product_store::account_organization_snapshot,
+            browser::product_store::task_history_snapshot,
+            browser::product_store::open_download_location
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

@@ -1,16 +1,23 @@
 //! Windows-first M0 browser verification. Real authentication remains unverified.
 mod actions;
+mod download_folder;
+#[cfg(windows)]
+mod downloads;
 mod logic;
 mod model;
+pub(crate) mod product_store;
+pub(crate) mod quota;
 mod registry;
 mod storage;
+pub(crate) mod studio;
 mod views;
 
+pub(crate) use download_folder::{download_folder, prepare_download_picker};
 pub use model::{Action, AppError, ContentBounds, Snapshot};
 use registry::{BrowserState, Registry};
 use std::{
     sync::{
-        Mutex,
+        Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -37,6 +44,8 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let accounts = storage::load(&root)?;
     let pending_deletions = storage::recover_pending_profile_deletions(&root, &accounts);
     let settings = storage::load_settings(&root)?;
+    let active_accounts = accounts.iter().map(|account| account.id.clone()).collect();
+    let history_recovery_failed = product_store::recover(&root, &active_accounts).is_err();
     #[cfg(windows)]
     let startup_proxy = settings.proxy.clone();
     let mut registry = Registry::with_settings(accounts, settings);
@@ -47,6 +56,13 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             "部分旧浏览资料仍被系统占用；关闭相关程序后可重启重试",
         );
     }
+    if history_recovery_failed {
+        registry.diagnostic(
+            None,
+            "product_history_unavailable",
+            "本机任务历史无法恢复；原文件已保留，历史操作可能不可用",
+        );
+    }
     app.manage(BrowserState {
         _instance_lock: instance_lock,
         root,
@@ -54,6 +70,7 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         startup_proxy,
         registry: Mutex::new(registry),
         operation: Mutex::new(()),
+        feature_store: Mutex::new(()),
     });
     let window = app
         .get_window("shell")
@@ -146,7 +163,50 @@ pub fn tray_unavailable(app: &AppHandle) {
 pub fn snapshot(app: &AppHandle) -> Result<Snapshot, AppError> {
     Ok(registry::lock(app)?.snapshot.clone())
 }
+pub(crate) fn feature_root(app: &AppHandle) -> Result<std::path::PathBuf, AppError> {
+    Ok(app.state::<BrowserState>().root.clone())
+}
 
+pub(crate) fn now() -> u64 {
+    registry::now()
+}
+
+pub(crate) fn valid_uuid(value: &str) -> bool {
+    logic::canonical_id(value)
+}
+
+pub(crate) fn save_feature_store(app: &AppHandle, bytes: &[u8]) -> Result<(), AppError> {
+    storage::save_feature_data(&app.state::<BrowserState>().root, bytes)
+}
+
+pub(crate) fn feature_operation<'a>(app: &'a AppHandle) -> Result<MutexGuard<'a, ()>, AppError> {
+    let state = app
+        .try_state::<BrowserState>()
+        .ok_or_else(|| AppError::new("not_installed", "浏览模块未安装"))?;
+    state.inner().feature_store.try_lock().map_err(|_| busy())
+}
+
+pub(crate) fn feature_change_operation<'a>(
+    app: &'a AppHandle,
+) -> Result<(MutexGuard<'a, ()>, MutexGuard<'a, ()>), AppError> {
+    let state = app
+        .try_state::<BrowserState>()
+        .ok_or_else(|| AppError::new("not_installed", "浏览模块未安装"))?;
+    let inner = state.inner();
+    let operation = inner.operation.try_lock().map_err(|_| busy())?;
+    let feature_store = inner.feature_store.try_lock().map_err(|_| busy())?;
+    Ok((operation, feature_store))
+}
+
+pub(crate) fn account_has_views(app: &AppHandle, account: &str) -> Result<bool, AppError> {
+    let registry = registry::lock(app)?;
+    registry.account(account)?;
+    Ok(registry
+        .snapshot
+        .tabs
+        .iter()
+        .any(|tab| tab.account_id == account))
+}
 /// Call from an async Tauri command / worker thread, not a synchronous UI-thread command.
 /// The command wrapper must verify caller WebView label == shell AND local origin.
 pub fn dispatch(app: &AppHandle, action: Action) -> Result<Snapshot, AppError> {

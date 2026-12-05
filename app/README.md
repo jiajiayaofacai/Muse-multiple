@@ -40,9 +40,11 @@ Pop-Location
 - 创建本地账号档案；支持改名、备注、名称/备注搜索。
 - 每账号独立原生网页标签；新建、单个关闭、关闭该账号全部标签、地址导航、后退/前进、刷新与停止。
 - 仪表盘与独立诊断控制台；诊断不记录网页输入、凭据或聊天内容。
-- 本机偏好保存：主题、界面/网页缩放、关闭行为、后台自动休眠、账号网页 HTTP CONNECT / SOCKS5 代理，以及启动和手动检查 GitHub 正式版更新。
-- 代理仅用于新建账号 WebView2 环境；保存后须退出并重启工作台，不重建或关闭现有标签，不修改系统代理，不保存代理凭据。更新检查仅比较固定 GitHub Releases API 的版本号；未配置 MSI 更新签名，不自动下载或安装，发布页需用户手动查看。
+- 本机偏好保存：主题、界面/网页缩放、关闭行为、后台自动休眠、账号网页 HTTP CONNECT / HTTPS（TLS代理）/ SOCKS5 代理，以及启动和手动检查 GitHub 正式版更新。
+- 代理可粘贴完整 `http://`、`https://` 或 `socks5://` 地址；HTTPS 表示到代理服务器使用 TLS，不等于目标网站的 HTTPS。拒绝含用户名/密码或路径的代理 URL。代理仅用于重启后新建 WebView2 环境，不修改系统代理，不保存代理凭据。
+- 账号菜单可由用户显式请求检查当前 Muse 主站标签的 `/api/session`，显示状态、工作区和 VM 字段。该端点来自参考项目，非 Meta/Muse 官方公开 API；检查前会确认，并通过该账号 WebView 的现有会话发送请求，不读取或导出 Cookie。真实账号下接口可用性和响应兼容性尚未验收；失败/限流只显示无法判断，不会标成未登录。
 - 固定 GitHub/使用文档/发布页链接由本地壳通过 Windows 固定系统 URL 处理器打开，不接受远程网页提供的任意 URL；进程启动成功不代表浏览器导航已完成。
+
 
 关闭行为默认退出；选择托盘后隐藏主窗，可从托盘恢复或退出。若托盘初始化失败，本次运行回退为关闭退出并记录诊断。托盘点击/恢复仍需在目标 Windows 桌面环境验收。
 
@@ -55,16 +57,40 @@ Pop-Location
 
 第三方应用授权与普通登录是两条流程。授权弹窗如果实际由来源网页打开，才由来源账号原生窗口接管；弹窗关闭或页面就绪都不代表授权成功，最终结果以 Muse 原页面为准。真实第三方服务仍待用户验收。
 
+### 先前四项功能（draft PR #6，真实环境待验收）
+
+- 配额驱动切号：仅在用户手动刷新且数据新鲜时显示额度；切号仍是用户主动操作，不会自动重发生成任务。Muse 页面额度接口未公开，异常只显示未知。
+- 代理池：账号级 HTTP/SOCKS5 线路；新视图创建时绑定且 fail-closed，不静默直连；隧道握手成功不代表最终出口或 Muse 登录。
+- 共享知识与角色：本机协作组和逐成员提示预览；`@{账号名}` 解析目标；复制、切号、最终发送仍由用户完成，不自动群发。
+- 视频画布：本机 IndexedDB 节点/素材/任务状态；只手动查询未知任务，不自动重发。真实 WebView2 媒体缓存生命周期仍待测量。
+
+### 累计本机功能子集（本轮）
+
+- 任务历史：WebView 下载和创意任务保存到本机；中断/重启后未确认状态显示未知；只允许按保存记录 ID 打开当前可信下载目录内的文件。Muse 服务端任务查询标识没有稳定合同，跨重启恢复不作承诺。
+- 账号整理：标签、分组、置顶、顺序以 UUID 关联本机账号；侧栏排序/搜索同步显示；非敏感 JSON 备份严格白名单、256 KiB 上限、预览/确认、只合并已知账号。
+- 创意收藏库：本机收藏提示词与用户手动选择的 PNG/JPEG/WebP/MP4；可编辑、复制、筛选、预览、删除，并手动填回创意表单；不读 Muse 聊天、不自动生成或发送。
+- 本机一次性队列：可安排未来 30 天内的任务，最多 20 项。只在桌面运行期间执行；冷启动不补跑、不重发。错过的计划可以确认执行或取消，已有任务 ID 可手动查询。可单独移除已完成、失败或未知的本机记录，不影响远端任务、作品或任务历史。
+- 随机创意分配会过滤近期明确 `reauthRequired`、已占用和无可用代理路线的账号；未知/过期状态不永久禁用。休眠会跳过/拒绝仍有创意 lease 的账号。
+
+**本轮合成验证**：Vitest **231 项通过**，语句覆盖率 **88.64%**、分支覆盖率 **81.44%**（原门槛均为 80%）。HTTP 8 项、连接器 4 项、Edge studio/settings 各 1 项通过；typecheck、lint、Vite build、Rust fmt、Clippy、**62 项 Rust 测试**及 Windows debug build 通过。PR #6 上一轮的 19 项 native probe 与 201/54 项测试不计作本轮证据。
+
+**累计需求仍未全部完成**：多供应商/A2A/外部 Agent、Cookie/CDP/认证材料同步、自动审批/验证码处理尚未实现；热池先待资源测量。它们分别需要明确供应商/端点/授权内容、密钥/配对/撤销策略、审批范围/验证码合法来源；不能以通用自动化或凭空选型替代。真实 Muse A/B 登录隔离与恢复、额度接口、代理最终出口、生成与 MSI 安装/启动仍需用户验收。
+
+先前四项的独立开发仍位于隔离 worktree 与 draft PR #6；本轮累计功能完成统一检查后会更新该分支/PR，不会自动合并或发布。
+
 ## 合成站点与统一验证
 
-> 本轮更新、代理与账号菜单变更验证结果另行记录；此处 M1–M6 历史基线为 typecheck、lint、前端55项、HTTP8项、连接器4项、前端build通过；cargo fmt、Clippy、cargo test（31项），MSI-only bundle成功。MSI安装启动与真实Muse账号验证未声称完成。
+以下清单是本轮完成后要求重跑的完整检查；命令单独运行时不代表尚未执行的检查已通过。Windows debug、Edge E2E 与 MSI 安装/启动仍需分别记录；真实 Muse 双账号验收未完成。
 ```powershell
 npm --prefix app run typecheck
 npm --prefix app run lint
 npm --prefix app run test
+npm --prefix app run test:coverage
 npm --prefix app run test:sites
 npm --prefix app run test:connectors
 npm --prefix app run build
+node --test app/tests/e2e/studio-composer.test.cjs
+node --test app/tests/e2e/settings-menu.test.cjs
 Push-Location app/src-tauri
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings

@@ -209,9 +209,52 @@ fn build_with_features(
     let builder = WebviewBuilder::new(label(tab), WebviewUrl::External(target))
         .data_directory(directory)
         .focused(false)
-        .disable_drag_drop_handler()
-        .on_download(|_, _| false)
+        .disable_drag_drop_handler();
+    let account_proxy = crate::feature_store::proxy_url_for_account(app, account, Some(tab))?;
+    let has_account_proxy = account_proxy.is_some();
+    let builder = match account_proxy {
+        Some(proxy) => builder.proxy_url(proxy),
+        None => builder,
+    };
+    #[cfg(windows)]
+    let builder = builder.on_download(super::downloads::handler(
+        account.to_owned(),
+        tab.to_owned(),
+    ));
+    #[cfg(not(windows))]
+    let builder = builder.on_download(|_, _| false);
+    let builder = builder
         .on_navigation(move |target| {
+            if target.scheme() == "muse-status" {
+                let completed =
+                    logic::parse_session_probe_url(target.as_str()).is_some_and(|result| {
+                        registry::lock(&navigation_app).is_ok_and(|mut state| {
+                            state.complete_session_probe(
+                                &navigation_account,
+                                &navigation_tab,
+                                result,
+                            )
+                        })
+                    });
+                if completed {
+                    let _ = emit(&navigation_app);
+                }
+                return false;
+            }
+            if target.scheme() == "muse-quota" {
+                let completed = registry::lock(&navigation_app).is_ok_and(|mut state| {
+                    super::quota::complete(
+                        &mut state,
+                        &navigation_account,
+                        &navigation_tab,
+                        target.as_str(),
+                    )
+                });
+                if completed {
+                    let _ = emit(&navigation_app);
+                }
+                return false;
+            }
             let allowed = url(target.as_str()).is_ok();
             let exists = registry::lock(&navigation_app)
                 .is_ok_and(|r| r.tab(&navigation_account, &navigation_tab).is_ok());
@@ -273,9 +316,13 @@ fn build_with_features(
     let builder = {
         let debug =
             cfg!(debug_assertions) && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1");
-        match logic::browser_args(&state.startup_proxy, debug) {
-            Some(args) => builder.additional_browser_args(&args),
-            None => builder,
+        if has_account_proxy {
+            builder
+        } else {
+            match logic::browser_args(&state.startup_proxy, debug) {
+                Some(args) => builder.additional_browser_args(&args),
+                None => builder,
+            }
         }
     };
     let builder = {
@@ -322,6 +369,33 @@ fn build_with_features(
         return Err(AppError::new("tab_not_found", "标签已关闭；未重新打开页面"));
     }
     Ok(view)
+}
+
+pub(super) fn check_account_session(
+    app: &AppHandle,
+    account: &str,
+    tab: &str,
+) -> Result<(), AppError> {
+    let view = get(app, account, tab)?;
+    let current = view.url().map_err(AppError::native)?;
+    if current.scheme() != "https" || current.host_str() != Some("muse.ai") {
+        return Err(AppError::new(
+            "session_probe_wrong_page",
+            "会话检查仅支持当前 Muse 主站标签",
+        ));
+    }
+    let nonce = uuid::Uuid::new_v4().to_string();
+    registry::lock(app)?.begin_session_probe(account, tab, &nonce)?;
+    let script = format!(
+        r#"(()=>{{const nonce='{nonce}';let sent=false;let timer;const controller=new AbortController();function report(auth,workspace,vm){{if(sent)return;sent=true;clearTimeout(timer);const q=new URLSearchParams({{auth,workspace,vm}});location.href='muse-status://result/'+nonce+'?'+q.toString();}}timer=setTimeout(()=>{{controller.abort();report('error','unknown','unknown');}},12000);fetch('https://muse.ai/api/session',{{credentials:'include',cache:'no-store',redirect:'error',signal:controller.signal}}).then(async response=>{{if(response.status===401)return report('reauthRequired','unknown','unknown');if(!response.ok)return report('unavailable','unknown','unknown');const data=await response.json();if(!data||data.status!=='assigned')return report('unavailable','unknown','unknown');const vm=['RUNNING','STOPPED','DISABLED'].includes(data.vm_state)?data.vm_state:'unknown';report('confirmed','assigned',vm);}}).catch(()=>report('error','unknown','unknown'));}})();"#
+    );
+    if let Err(error) = view.eval(&script) {
+        if let Ok(mut state) = registry::lock(app) {
+            state.fail_session_probe(account, tab, &nonce);
+        }
+        return Err(AppError::native(error));
+    }
+    Ok(())
 }
 
 pub(super) fn get(app: &AppHandle, account: &str, tab: &str) -> Result<Webview, AppError> {

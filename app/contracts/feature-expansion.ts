@@ -1,0 +1,24 @@
+import type { CreativeTask } from './creative';
+
+export type QuotaState = 'unknown' | 'checking' | 'available' | 'unlimited' | 'depleted';
+export interface AccountQuota { state: QuotaState; remainingPercent: number | null; checkedAt: number | null; safeMessage: string | null }
+
+export interface ProxyNode { id: string; label: string; scheme: 'http' | 'socks5'; host: string; port: number }
+export interface ProxyPool { id: string; name: string; nodes: ProxyNode[] }
+export interface AccountProxyRoute { accountId: string; poolId: string | null; selectedNodeId: string | null; state: 'unassigned' | 'checking' | 'ready' | 'unavailable'; checkedAt: number | null; safeMessage: string | null }
+export interface ProxyPoolSnapshot { revision: number; pools: ProxyPool[]; routes: AccountProxyRoute[] }
+export interface ProxyNodeResult { nodeId: string; reachable: boolean; latencyMs: number | null; message: string }
+
+export interface CollaborationMember { accountId: string; role: string }
+export interface CollaborationGroup { id: string; name: string; members: CollaborationMember[]; sharedContext: string; createdAt: number; updatedAt: number }
+export interface GroupMessagePreview { accountId: string; accountName: string; role: string; prompt: string }
+
+export type CanvasNodeKind = 'text' | 'image' | 'video';
+export type CanvasTaskState = 'idle' | 'queued' | 'processing' | 'completed' | 'failed' | 'unknown';
+export interface VideoCanvasNode { id: string; kind: CanvasNodeKind; x: number; y: number; text: string; assetId: string | null; fileName: string | null; taskId: string | null; taskState: CanvasTaskState; mediaUrl: string | null; error: string | null }
+export interface VideoCanvasLink { from: string; to: string }
+export interface VideoCanvasDocument { version: 1; id: string; title: string; updatedAt: number; nodes: VideoCanvasNode[]; links: VideoCanvasLink[]; viewport: { x: number; y: number; scale: number } }
+export interface VideoCanvasGeneration { prompt: string; aspectRatio: '16:9' | '1:1' | '9:16'; referenceImage?: File }
+export type VideoCanvasGenerator = (request: VideoCanvasGeneration) => Promise<CreativeTask>;
+export type VideoCanvasTaskReader = (taskId: string) => Promise<CreativeTask>;
+export type VideoCanvasResultSaver = (taskId: string) => Promise<string>;

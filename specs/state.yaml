@@ -1,3 +1,5 @@
+# 下方 project/phase 与 verification 是历史 M0–M6 快照；不代表本轮 current_additional_features 已验证。
+
 project: Muse-multiple
 phase: feature-source-and-unified-checks-complete-release-packages-built
 active_milestone: M1-M6
@@ -103,3 +105,93 @@ connector_flow:
   tests_and_builds: frontend-55-http-8-edge-4-rust-test-31-clippy-fmt-debug-release-and-msi-bundle-passed
   real_authentication: user-reported-single-account-only; A-B-isolation-and-recovery-unverified
   remaining: installer-install-start; real-user-authentication-and-connector-acceptance
+scope_update:
+  recorded_at: "2026-12-02"
+  user_direction: "include-first-second-third-and-previously-not-recommended-feature-groups"
+  exclusions: "membership-points-recharge-payment-commercial-admin-and-standalone-backend-server"
+  implementation_status: "four-additional-features-authorized; development-starting; tests-deferred-until-all-four-integrated"
+  backend_policy: "no-project-owned-server-or-server-side-account-pool; local-app-features-only-by-default"
+  task_execution: "runs-while-desktop-app-is-open; no-windows-resident-service-by-default"
+  retained_invariants: "stable-independent-profiles; original-page-login; random-local-account-pool; no-automatic-failover-or-resubmission"
+  sensitive_features: "cookie-cdp-session-transfer-automation-require-explicit-policy-security-review-and-user-authorization"
+  confirmed_features:
+    - "本地任务状态与文件反馈"
+    - "随机分配前的账号可用性判断"
+    - "群聊、@ 路由和多供应商协作"
+    - "Cookie/CDP、会话同步、自动审批和验证码处理"
+    - "定时任务与队列采用本地模式"
+  additional_authorized_features:
+    - "配额驱动切号"
+    - "代理池自动切换"
+    - "共享知识与角色"
+    - "API Video 风格的视频创作画布"
+  development_policy: "parallel-after-contract-freeze; do-not-run-tests-build-lint-format-or-native-probes-until-all-four-complete"
+  preserved_worktree_changes: "session-status-probe-and-https-proxy-uncommitted-changes-retained"
+  working_branch_at_start: "feat/m0-desktop@2be76effc74b89fe75c254183e62ab96f4861a72"
+  canvas_dependency: "local-creative-generation-only-present-on-open-unmerged-PR-5; integration-required"
+  quota_source: "undocumented-muse-page-endpoint; unknown-on-failure"
+  proxy_api: "tauri-2.11.5-webviewbuilder-proxy_url-http-or-socks5-per-webview-at-creation"
+  implementation_phase: "contract-freeze-then-parallel-feature-branches-then-serial-integration"
+  newly_observed_baseline:
+    quota_model: "none-in-current-workspace"
+    per_account_proxy_pool: "none-in-current-workspace; only global startup proxy exists"
+    group_knowledge_roles: "none-in-current-workspace"
+    video_canvas: "none-in-current-workspace"
+    local_creative_generator: "open-unmerged-PR-5-only"
+  current_integration_dependency: "PR-5 local creative generator must be ported/integrated before canvas generation callbacks"
+  verification_rule: "requested-delay-until-four-features-integrated; gate-fulfilled-before-unified-checks-ran"
+  last_web_guidance: "canvas uses standard DOM/pointer interaction; experimental scroll-axis-lock and canvas-html are not enabled"
+
+current_additional_features:
+  status: "implementation-integrated; unified-80-percent-coverage-and-synthetic-gates-passed; real-user-acceptance-pending"
+  worktree: "scratch/four-feature-expansion"
+  branch: "feat/quota-proxy-collab-canvas"
+  implementation:
+    quota: "browser/quota.rs + registry state + dashboard refresh and user-triggered switch; undocumented same-profile Muse page action"
+    proxy_pool: "feature_store.rs + proxy-pool-page.ts; per-account route, HTTP CONNECT/SOCKS5 tunnel probes, blocking-worker auto-rotation before new-view creation only when no other account views/jobs exist; Tauri proxy_url at creation"
+    collaboration: "feature_store.rs + group-collaboration.ts; local groups, saved context/roles, @ target resolution and per-recipient preview/copy; final send remains manual in Muse"
+    canvas: "video-canvas.ts + IndexedDB; local text/image/video nodes and links, image reference generation, local result caching/save and manual unknown-task query"
+  touched_contracts: "app/contracts/workspace.ts; app/contracts/feature-expansion.ts"
+  native_registration: "src-tauri/lib.rs; build.rs; permissions/workspace.toml; capabilities/shell.json; tauri.conf.json"
+  parallel_agents: "attempted-three-ui-lanes; write-scope-rejected; no subagent changes merged; main agent implemented serially"
+  verification: "npm typecheck/lint passed; Vitest 201 passed; coverage 90.58% statements and 83.42% branches (original CI 80% thresholds passed); HTTP sites 8 passed; connector fixture 4 passed; Vite production build passed; cargo fmt check, clippy -D warnings, 54 Rust tests and Windows debug build passed; dedicated scratch WebView2 native lifecycle probe 19 passed; all synthetic/current-tree only"
+  earlier_coverage_gap: "initial restored-coverage run before regression-test expansion failed at 57.32% statements and 55.06% branches; fixed by restoring original 80% CI gate and adding regression coverage; final coverage gate now passes"
+  remaining: "real Muse A/B isolation and session recovery; live undocumented quota source; real proxy exit; real generation/media and Windows installer/manual checks remain user-owned; feature branch not merged into main or released"
+  source_lock_status: "Cargo.lock uses offline workspace-only update for base64 and Windows rfd; npm lock pins happy-dom 21.0.4 and fake-indexeddb 6.2.7 for DOM/persistence tests; restores original Vitest 5.1.1 v8 coverage provider and 80% CI script"
+  docs_status: "execution plan, state, AGENTS, app README and impact assessment updated with final test/coverage evidence; M0 fields at top are historical"
+  repository_status: "remote branch feat/quota-proxy-collab-canvas is pushed; draft PR #6 targets feat/m0-desktop; not merged/released; external CI checks pending; pre-existing main-worktree app edits preserved and not modified by feature implementation"
+cumulative_round:
+  recorded_at: "2026-12-02"
+  status: "safe-local-subset-implemented; sensitive-and-real-environment-criteria-remain-open"
+  worktree: "scratch/four-feature-expansion"
+  branch: "feat/quota-proxy-collab-canvas"
+  implementation:
+    task_history: "web-download-and-creative-status-persisted-locally; restarted-inflight-records-become-unknown; saved-location-command-accepts-record-id-only-and-checks-current-download-root"
+    account_organization: "stable-account-uuid-tags-groups-pinned-sort; sidebar-search-and-sort; strict-v1-256KiB-whitelist-backup-import-preview-and-confirm-merge-known-ids-only"
+    creative_library: "manual-local-prompt-and-user-selected-png-jpeg-webp-mp4-collection; signature-size-count-and-total-cap; edit-copy-search-preview-delete; explicit-form-fill-only-no-auto-submit"
+    local_queue: "indexeddb-one-shot-max20-future30days; transactional-capacity-and-claim; desktop-process-only; startup-inflight-unknown; missed-confirm-or-cancel; confirmed-local-record-removal; no-unknown-resubmit"
+    random_pool_filter: "explicit-user-probe-source-exact-match+reauthRequired+fresh<=5min; busy-creative-owner-and-proxy-unavailable-skipped; unknown-missing-source-future-or-expired-not-permanently-disabled"
+    sleep_protection: "active-creative-lease-skips-automatic-sleep-and-blocks-manual-sleep"
+  parallel_agents:
+    read_only_exploration: "four-explorers-completed"
+    independent_review: "one-reviewer-completed"
+    implementation_delivery: "four-fixers-attempted; workspace-write-scope-rejected; zero-product-files-from-fixers; main-agent-integrated-serially"
+  verification:
+    frontend_typecheck_lint_build: "passed"
+    frontend_vitest: "231-passed"
+    frontend_coverage: "88.64-statements-81.44-branches; original-80-percent-gates-passed"
+    synthetic_http_sites: "8-passed"
+    synthetic_connector_fixture: "4-passed"
+    rust_fmt_clippy: "passed"
+    rust_tests: "62-passed-including-trusted-session-source-sleep-protection-history-retention-and-deletion-cleanup"
+    windows_debug_build: "passed-current-tree"
+    edge_e2e: "studio-composer-1-and-settings-menu-1-passed-current-tree"
+    installer_msi_install_start: "not-run-user-acceptance-pending"
+  unimplemented_or_unverified:
+    sensitive_specification_needed: "multi-provider-A2A-external-agents; cookie-CDP-session-sync-key-device-revocation-policy; concrete-auto-approval-and-lawful-verification-code-sources"
+    measurement_needed: "2-5-10-account-WebView-resource-hot-pool-capacity-and-safe-eviction"
+    user_acceptance_needed: "real-Muse-A-B-login-switch-restart-recovery; live-quota-source; real-proxy-exit-and-DNS; real-generation-download-restore; MSI-install-start"
+  repository:
+    remote: "cumulative-feature-commit-d0a5ab0-pushed-to-draft-PR6; not-merged"
+    main_worktree: "preserved-untouched"
+    release: "not-merged-not-published"
