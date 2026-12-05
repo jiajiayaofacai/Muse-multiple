@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore as FakeStore } from 'fake-indexeddb';
 import type { CreativeTask } from '../../contracts/creative';
 import type { LocalQueueBridge } from './local-task-queue';
 
@@ -224,6 +224,25 @@ describe('本机一次性创意队列', () => {
     await waitForQueue(16);
     expect(bridge.generateImage).not.toHaveBeenCalled();
     expect(bridge.creativeTask).not.toHaveBeenCalled();
+  });
+
+  it('领取事务被中止时保留计划且不调用生成接口', async () => {
+    const page = await mount();
+    fillForm('事务未提交', localTime(Date.now() + 180_000));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitForQueue(1);
+    const put = FakeStore.prototype.put;
+    vi.spyOn(FakeStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key);
+      this.transaction.abort();
+      return request;
+    });
+    host.querySelector<HTMLButtonElement>('[data-queue-run]')!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('没有发送生成请求'));
+    page.dispose();
+    await mount();
+    expect(host.querySelector('[data-queue-item]')?.textContent).toContain('待执行');
+    expect(bridge.generateImage).not.toHaveBeenCalled();
   });
 
   it('领取计划期间关闭控制器不会发起生成请求', async () => {

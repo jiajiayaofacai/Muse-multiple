@@ -286,10 +286,10 @@ Pop-Location
 - 下载/创意历史：WebView 下载保存 `saved/failed/unknown`；关闭后未确认下载/创意状态保守化为 `unknown`，不伪称取消、不自动重发。创意工作台保存后，历史记录可由本机安全记录 ID 请求打开当前下载目录中的文件；路径不暴露给网页 UI。Muse 服务端任务恢复 ID 尚无可靠合同，故跨重启仍须人工去对应账号检查。
 - 账号组织：标签/分组/置顶/顺序随 `accounts.json` 兼容保存，侧栏排序与搜索接线。备份 v1 上限 256 KiB、严格字段白名单、重复/未知账号拒绝、先预览、确认后仅合并 incoming 已知 UUID；不含 Profile 路径/凭据/认证/代理资料。
 - 创意库：本机 IndexedDB 保存用户主动收藏的提示词与 PNG/JPEG/WebP/MP4；签名及大小限制、总量 256 MiB、最多 500 项；编辑/复制/筛选/预览/删除；复用只把 File 与提示词填回创意表单，不自动发送。未授权读取聊天记录或跨设备同步。
-- 本机队列：IndexedDB、最多 20 项、预定时间在未来 30 天；桌面进程运行期间触发一次。冷启动将提交中/处理中标为 unknown，过期任务需手动确认；处理/未知已存 ID 可手动查；繁忙到期保持队列并重试；请求未知/超时不自动重发。
+- 本机队列：未来 30 天、最多 20 项。新增和领取都在 IndexedDB 写事务中检查；事务中止或控制器关闭时不会发起生成请求。忙碌时延后调度，已提交或未知的任务不重发。过期计划须人工确认执行或取消；移除已完成、失败、未知的本机记录不会删除作品或取消远端任务。
 - 休眠保护：后台账号存在活动创意 lease 时自动跳过休眠，手动休眠明确拒绝，避免关闭页面资源但任务仍占用账号。
 - 随机预筛：创意分配只过滤用户显式 `/api/session` probe（来源字符串完全匹配、结果距今不超过五分钟）的 `reauthRequired`；该参考接口非官方，结果并非真实 Muse 认证证明。未知/过期/无来源不排除，不自动重试/换号。
-- 统一验证：`npm run lint`、`npm run build` 通过；`npm run test:coverage` 共 **226 passed**，**88.26% statements / 80.82% branches**，保持原 CI 80% 门槛；HTTP **8**、connector fixture **4** 通过。Rust `cargo fmt --check`、Clippy `--locked --all-targets -- -D warnings`、**62 tests**、Windows debug build 通过；Edge studio/settings E2E 各 **1** 通过。以上均为本机/合成证据，不是 Muse 账号、服务端恢复或代理出口证明。
+- 统一验证：typecheck、lint、Vite build 通过；Vitest **231 项通过**，语句覆盖率 **88.64%**、分支覆盖率 **81.44%**（原 CI 门槛各 80%）。HTTP **8**、连接器 **4**、Edge studio/settings 各 **1** 通过。`cargo fmt --check`、Clippy `--locked --all-targets -- -D warnings`、**62 项 Rust 测试**及 Windows debug build 通过。这些是本机合成证据，不证明真实 Muse 会话、服务端恢复或代理出口。
 
 ### 15.4 尚未完成的累计目标与验收
 

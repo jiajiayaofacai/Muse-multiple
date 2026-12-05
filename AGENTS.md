@@ -24,7 +24,7 @@
 - 先前已实现的账号代理池仅创建新视图时绑定；路线失效 fail-closed，不静默直连，探测在 blocking worker 中执行，socket deadline 不包含同步 DNS 硬时限。协作组仅本地提示预览/复制，发送仍由用户手动完成；画布未知任务仅手动查、不重发。
 - 本轮曾委派四个互不重叠的实现代理，但宿主均拒绝 scratch 写入（`WRITE_SCOPE_VIOLATION`），实现代理零文件交付；只读盘点与独立审查代理有交付，产品代码由主代理串行完成。不得将并行计划或代理结束状态说成并行代码已交付。
 - 多供应商/A2A、Cookie/CDP/认证材料同步、自动审批/验证码尚未实现；需用户明确供应商/端点/授权内容、密钥与设备配对/撤销、审批范围和验证码合法来源。WebView 热池待 2/5/10 账号资源及安全驱逐策略测量；真实 Muse A/B 登录/恢复、额度、代理最终出口、生成/恢复和 MSI 安装/启动仍待用户验收。
-- 本轮当前树合成验证：Vitest **226 passed**；statement **88.26%** / branch **80.82%**，原 80% 门槛通过；typecheck/lint/build，HTTP 8、connector 4，Edge studio/settings E2E 各 1，Rust fmt/Clippy/62 项 test/debug build 通过。PR #6 clean-base 的 19 项原生探针属于上轮基线，不能代替本轮或真实 Muse 验收。旧 M0/PR 数据不覆盖本轮证据。
+- 本轮本机验证：Vitest **231 项通过**，语句覆盖率 **88.64%**、分支覆盖率 **81.44%**，原 80% 门槛未变。typecheck、lint、生产构建、HTTP 8 项、连接器 4 项、Edge studio/settings 各 1 项、Rust fmt/Clippy/62 项测试和 Windows debug 构建通过。上轮的 19 项原生探针不计入本轮，也不证明真实 Muse 登录或恢复成功。
 
 ## 参考项目与源码边界
 

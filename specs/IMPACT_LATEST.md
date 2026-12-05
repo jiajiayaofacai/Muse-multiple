@@ -71,7 +71,7 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 
 - `app/src-tauri/src/browser/{actions,downloads,mod,model,product_store,registry,storage}.rs` 与 `creative.rs`：账号组织字段、下载/创意历史、启动中状态保守恢复、本机已保存文件位置、安全的账号清理关联、随机分配前显式失效筛选、活动创意任务休眠保护。
 - `app/contracts/{account-organization,task-history,workspace}.ts`、`app/src/bridge/native.ts`、`src-tauri/{build.rs,lib.rs,permissions/workspace.toml}`：原生命令契约、ACL/命令接线与 UI adapter。
-- `app/src/features/{account-organizer,task-history,creative-library,local-task-queue}.{ts,css,test.ts}` 与 `app/src/shell/workspace.ts`：本机账号整理/白名单备份、任务历史、IndexedDB 创意收藏库、一次性本机队列及侧栏入口；素材库与队列使用 ArrayBuffer IndexedDB 持久化，标准 DOM/CSS。
+- `app/src/features/{account-organizer,task-history,creative-library,local-task-queue}.{ts,css,test.ts}` 与 `app/src/shell/workspace.ts`：账号整理与白名单备份、任务历史、创意收藏、一次性队列及侧栏入口。素材文件以 ArrayBuffer 保存，队列在独立 IndexedDB store 保存任务记录。
 - `specs/EXECUTION_PLAN.md` §15、`specs/IMPACT_LATEST.md`、`specs/state.yaml`、本 README：累计状态与验证/未实现边界。
 
 ### 风险与缓解
@@ -79,7 +79,7 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 - 导入数据只接受精确白名单键，ID 必须属于当前账号，部分导入只覆盖输入 ID；Rust 再校验组织字段。Profile、Cookie/token、代理凭据不进入备份。
 - 文件打开只传本机历史记录 ID；原生从私有 store 取路径、canonicalize，并限制在当前设置下载目录内。Saved 记录不暴露路径 DTO。
 - 下载事件没有可信取消分类/进度；未知事件显示 `unknown`。创意请求 ID 是本机 UUID，不代表 Muse 服务端查询 ID；启动后只转 unknown，不伪称远端恢复、不自动重发。
-- 本机队列仅运行于桌面进程：submitting/processing 冷启动转 unknown，missed 需人工确认，查询只请求原 task ID。提交 timeout 不能取消远端请求；晚响应仅关联原 ID，不重发。
+- 本机队列在同一写事务内检查 20 项容量或领取原状态。事务失败、提交前关闭、两个控制器领取同一计划均不会多发请求。冷启动遇到 submitting/processing 转 unknown；missed 须人工确认。移除本机记录不取消远端任务；迟到响应只关联原请求，不重建已移除的记录。
 - 自动/手动休眠不得关闭仍有创意 lease 的账号。认证状态未知或超出五分钟不用于永久过滤；预筛并非真实会话证明。
 - 素材库仅接收用户选择文件并检查 MIME、签名、单文件大小、条目数和总容量；复用只填表，不自动提交或读取网页聊天。
 - 敏感的 Cookie/CDP/会话同步、自动审批/验证码、多供应商/A2A/外部 Agent 和热池尚未实现，不从安全闸门表中删除。
@@ -87,7 +87,7 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 ### 验证状态
 
 - `npm run typecheck`、`npm run lint`、`npm run build`：通过。
-- `npm run test:coverage`：**226 passed**，statement **88.26%** / branch **80.82%**；原 80% 语句/分支门槛通过，未修改阈值。
+- `npm run test:coverage`：**231 passed**，语句覆盖率 **88.64%**、分支覆盖率 **81.44%**，原 80% 门槛未变。队列覆盖取消错过的计划、腾出名额、事务中止、关闭、并发领取和容量竞争。
 - `npm run test:sites`：8 passed；`npm run test:connectors`：4 passed。
 - `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（**62 passed**）及 `cargo build --locked`：通过；构建含非致命 linker 信息。
 - `node --test tests/e2e/studio-composer.test.cjs` 与 `settings-menu.test.cjs`：各 1 passed。以上为当前树合成/本机证据。

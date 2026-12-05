@@ -70,22 +70,31 @@ function readAll(db: IDBDatabase): Promise<unknown[]> {
     request.onerror = () => reject(request.error ?? new Error('读取队列失败'));
   });
 }
-function writeEntry(db: IDBDatabase, entry: QueueEntry): Promise<void> {
+function changeEntry(db: IDBDatabase, before: QueueEntry | null, after: QueueEntry | null): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(STORE, 'readwrite');
-    transaction.objectStore(STORE).put(entry);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('保存队列失败'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('保存队列失败'));
-  });
-}
-function deleteEntry(db: IDBDatabase, id: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(STORE, 'readwrite');
-    transaction.objectStore(STORE).delete(id);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('取消队列项失败'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('取消队列项失败'));
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    let changed = false;
+    // Check and mutate under the same store lock; success means the transaction committed.
+    tx.oncomplete = () => resolve(changed);
+    tx.onabort = () => reject(tx.error ?? new Error('保存队列失败'));
+    if (before) {
+      const read = store.get(before.id);
+      read.onsuccess = () => {
+        const current: unknown = read.result;
+        if (!validEntry(current) || current.status !== before.status || current.taskId !== before.taskId || current.updatedAt !== before.updatedAt) return;
+        if (after) store.put(after);
+        else store.delete(before.id);
+        changed = true;
+      };
+    } else if (after) {
+      const count = store.count();
+      count.onsuccess = () => {
+        if (count.result >= MAX_ITEMS) return;
+        store.add(after);
+        changed = true;
+      };
+    }
   });
 }
 function allowedOption(mode: CreativeMode, option: string): boolean {
@@ -147,7 +156,14 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     listNode.innerHTML = entries.slice().sort((a, b) => a.runAt - b.runAt).map(item => {
       const needsCheck = item.status === 'processing' || (item.status === 'unknown' && !!item.taskId);
       const canRun = item.status === 'scheduled' || item.status === 'missed';
-      return `<article data-queue-item="${esc(item.id)}"><div><strong>${esc(item.mode === 'image' ? '图片' : '视频')} · ${esc(stateLabel[item.status])}</strong><p>${esc(item.prompt)}</p><small>${esc(new Date(item.runAt).toLocaleString('zh-CN'))}${item.safeMessage ? ` · ${esc(item.safeMessage)}` : ''}</small></div><div class="queue-actions">${canRun ? `<button type="button" data-queue-run="${esc(item.id)}" ${busy ? 'disabled' : ''}>${item.status === 'missed' ? '确认现在执行' : '现在执行'}</button><button type="button" data-queue-cancel="${esc(item.id)}" ${busy ? 'disabled' : ''}>取消</button>` : ''}${needsCheck ? `<button type="button" data-queue-query="${esc(item.id)}" ${busy ? 'disabled' : ''}>手动查询</button>` : ''}</div></article>`;
+      const id = esc(item.id);
+      const disabled = busy ? 'disabled' : '';
+      const actions = [
+        canRun ? `<button type="button" data-queue-run="${id}" ${disabled}>${item.status === 'missed' ? '确认现在执行' : '现在执行'}</button><button type="button" data-queue-cancel="${id}" ${disabled}>取消</button>` : '',
+        needsCheck ? `<button type="button" data-queue-query="${id}" ${disabled}>手动查询</button>` : '',
+        !canRun && item.status !== 'submitting' && item.status !== 'processing' ? `<button type="button" data-queue-remove="${id}" ${disabled}>移除本机记录</button>` : '',
+      ].join('');
+      return `<article data-queue-item="${id}"><div><strong>${esc(item.mode === 'image' ? '图片' : '视频')} · ${esc(stateLabel[item.status])}</strong><p>${esc(item.prompt)}</p><small>${esc(new Date(item.runAt).toLocaleString('zh-CN'))}${item.safeMessage ? ` · ${esc(item.safeMessage)}` : ''}</small></div><div class="queue-actions">${actions}</div></article>`;
     }).join('') || '<p class="queue-empty">本机队列为空。</p>';
     addButton.disabled = !ready || busy || entries.length >= MAX_ITEMS;
   }
@@ -160,13 +176,22 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     }
   }
 
-  async function persist(entry: QueueEntry): Promise<void> {
-    await writeEntry(await openDatabase(), entry);
-    if (disposed) return;
-    const index = entries.findIndex(current => current.id === entry.id);
-    if (index < 0) entries.push(entry);
-    else entries[index] = entry;
+  async function persist(before: QueueEntry | null, after: QueueEntry | null): Promise<boolean> {
+    const db = await openDatabase();
+    const changed = await changeEntry(db, before, after);
+    if (disposed) return changed;
+    if (!changed) {
+      entries = (await readAll(db)).filter(validEntry).slice(0, MAX_ITEMS);
+      status.textContent = '队列记录已变化，已刷新；没有重复执行操作。';
+    } else if (after) {
+      const index = entries.findIndex(current => current.id === after.id);
+      if (index < 0) entries.push(after);
+      else entries[index] = after;
+    } else if (before) {
+      entries = entries.filter(current => current.id !== before.id);
+    }
     render();
+    return changed;
   }
 
   function schedule(entry: QueueEntry, delayOverride?: number): void {
@@ -192,20 +217,22 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       const stored = await readAll(db);
       const valid = stored.filter(validEntry).slice(0, MAX_ITEMS);
       const now = Date.now();
-      const recovered: QueueEntry[] = [];
+      let recovering = false;
       for (const item of valid) {
         let next = item;
         if (item.status === 'submitting' || item.status === 'processing') {
           next = { ...item, status: 'unknown', updatedAt: now, safeMessage: item.taskId
             ? '应用重启后状态需要手动查询；不会重新提交。'
             : '应用重启后提交结果无法确认；请在对应账号检查，不会重新提交。' };
-          await writeEntry(db, next);
         } else if (item.status === 'scheduled' && item.runAt <= now) {
           next = { ...item, status: 'missed', updatedAt: now, safeMessage: '应用未运行到预定时间；需人工确认，不自动补跑。' };
-          await writeEntry(db, next);
         }
-        recovered.push(next);
+        if (next !== item) {
+          await changeEntry(db, item, next);
+          recovering = true;
+        }
       }
+      const recovered = recovering ? (await readAll(db)).filter(validEntry).slice(0, MAX_ITEMS) : valid;
       if (disposed) return;
       entries = recovered;
       ready = true;
@@ -235,8 +262,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
   async function setUnknown(entry: QueueEntry, message: string): Promise<void> {
     const next: QueueEntry = { ...entry, status: 'unknown', updatedAt: Date.now(), safeMessage: message.slice(0, 200) };
     try {
-      await persist(next);
-      if (!disposed) status.textContent = message;
+      if (await persist(entry, next) && !disposed) status.textContent = message;
     } catch {
       if (!disposed) status.textContent = '任务结果未知，且无法更新本机队列；不会自动重发。请到对应账号检查。';
     }
@@ -260,7 +286,11 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       safeMessage: '任务只会提交一次；未知结果不会自动重发。',
     };
     try {
-      await persist(submitting);
+      if (!await persist(entry, submitting) || disposed) {
+        busy = false;
+        render();
+        return;
+      }
     } catch {
       busy = false;
       status.textContent = '无法先保存提交状态；没有发送生成请求。请稍后重试。';
@@ -292,13 +322,13 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       if (state === 'unknown') {
         await setUnknown(submitting, '提交响应无法确认任务类型或编号；请在对应账号检查，不会重发。');
       } else {
-        await persist({
+        if (!await persist(submitting, {
           ...submitting,
           taskId: task.id,
           status: state,
           updatedAt: Date.now(),
           safeMessage: state === 'processing' ? '任务正在处理；可手动查询原任务状态。' : state === 'failed' ? 'Muse 已确认任务失败；不会自动重发。' : null,
-        });
+        })) return;
         status.textContent = state === 'processing' ? '已提交一次；任务状态可手动查询。' : state === 'completed' ? '任务已完成。' : '任务失败；不会自动重发。';
       }
     } catch (error) {
@@ -312,7 +342,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
           if (disposed || !current || current.status !== 'unknown' || !current.safeMessage?.includes('超时')) return;
           const recoveredState = toTaskState(task, entry.mode);
           if (recoveredState === 'unknown') return;
-          void persist({ ...current, taskId: task.id, status: recoveredState, updatedAt: Date.now(), safeMessage: '较晚收到原请求响应；未重新提交。' })
+          void persist(current, { ...current, taskId: task.id, status: recoveredState, updatedAt: Date.now(), safeMessage: '较晚收到原请求响应；未重新提交。' })
             .catch(() => { if (!disposed) status.textContent = '已收到较晚响应，但无法更新本机历史；不会重发。'; });
         }).catch(() => {});
       }
@@ -334,7 +364,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       const task = await bridge.creativeTask(entry.mode, entry.taskId);
       const state = toTaskState(task, entry.mode, entry.taskId);
       if (state === 'unknown') throw new Error('任务编号或类型与本机记录不匹配');
-      await persist({ ...entry, status: state, updatedAt: Date.now(), safeMessage: state === 'processing' ? '原任务仍在处理中。' : state === 'failed' ? 'Muse 已确认任务失败；不会自动重发。' : null });
+      if (!await persist(entry, { ...entry, status: state, updatedAt: Date.now(), safeMessage: state === 'processing' ? '原任务仍在处理中。' : state === 'failed' ? 'Muse 已确认任务失败；不会自动重发。' : null })) return;
       if (!disposed) status.textContent = '已更新原任务状态；没有重新提交。';
     } catch {
       if (!disposed) status.textContent = '无法查询或本机运行时已无法恢复该任务；请在对应账号检查，不会重新提交。';
@@ -369,7 +399,10 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       createdAt: timestamp, updatedAt: timestamp, safeMessage: null,
     };
     try {
-      await persist(entry);
+      if (!await persist(null, entry)) {
+        if (!disposed) status.textContent = '本机队列最多保存 20 项，请先移除不再需要的记录。';
+        return;
+      }
       if (disposed) return;
       form.reset();
       status.textContent = '一次性队列项已持久保存。';
@@ -382,20 +415,19 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     }
   }
 
-  async function cancel(id: string): Promise<void> {
-    const item = entries.find(entry => entry.id === id && entry.status === 'scheduled');
-    if (!item || busy || disposed) return;
-    if (!window.confirm('取消这项尚未提交的本机队列任务？')) return;
+  async function remove(id: string): Promise<void> {
+    const item = entries.find(entry => entry.id === id);
+    if (!item || busy || disposed || item.status === 'submitting' || item.status === 'processing') return;
+    const pending = item.status === 'scheduled' || item.status === 'missed';
+    if (!window.confirm(pending ? '取消这项尚未提交的本机计划？' : '只移除这条本机队列记录？不会取消远端任务，也不会删除作品或任务历史。')) return;
     busy = true;
     render();
     try {
-      await deleteEntry(await openDatabase(), id);
-      if (disposed) return;
+      if (!await persist(item, null) || disposed) return;
       clearTimer(id);
-      entries = entries.filter(entry => entry.id !== id);
-      status.textContent = '尚未提交的队列项已取消。';
+      status.textContent = pending ? '尚未提交的队列项已取消。' : '已移除本机队列记录。';
     } catch {
-      if (!disposed) status.textContent = '取消未确认；队列项和调度仍保留。';
+      if (!disposed) status.textContent = '未能移除本机记录，原队列项已保留。';
     } finally {
       busy = false;
       render();
@@ -408,7 +440,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!button) return;
     if (button.dataset.queueRun) void execute(button.dataset.queueRun, true);
-    else if (button.dataset.queueCancel) void cancel(button.dataset.queueCancel);
+    else if (button.dataset.queueCancel || button.dataset.queueRemove) void remove((button.dataset.queueCancel ?? button.dataset.queueRemove)!);
     else if (button.dataset.queueQuery) void query(button.dataset.queueQuery);
   };
   form.addEventListener('submit', submitHandler);

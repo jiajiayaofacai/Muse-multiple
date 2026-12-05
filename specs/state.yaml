@@ -169,7 +169,7 @@ cumulative_round:
     task_history: "web-download-and-creative-status-persisted-locally; restarted-inflight-records-become-unknown; saved-location-command-accepts-record-id-only-and-checks-current-download-root"
     account_organization: "stable-account-uuid-tags-groups-pinned-sort; sidebar-search-and-sort; strict-v1-256KiB-whitelist-backup-import-preview-and-confirm-merge-known-ids-only"
     creative_library: "manual-local-prompt-and-user-selected-png-jpeg-webp-mp4-collection; signature-size-count-and-total-cap; edit-copy-search-preview-delete; explicit-form-fill-only-no-auto-submit"
-    local_queue: "indexeddb-one-shot-max20-future30days; desktop-process-only; startup-inflight-unknown; missed-requires-confirmation; manual-query-only-no-unknown-resubmit"
+    local_queue: "indexeddb-one-shot-max20-future30days; transactional-capacity-and-claim; desktop-process-only; startup-inflight-unknown; missed-confirm-or-cancel; confirmed-local-record-removal; no-unknown-resubmit"
     random_pool_filter: "explicit-user-probe-source-exact-match+reauthRequired+fresh<=5min; busy-creative-owner-and-proxy-unavailable-skipped; unknown-missing-source-future-or-expired-not-permanently-disabled"
     sleep_protection: "active-creative-lease-skips-automatic-sleep-and-blocks-manual-sleep"
   parallel_agents:
@@ -178,8 +178,8 @@ cumulative_round:
     implementation_delivery: "four-fixers-attempted; workspace-write-scope-rejected; zero-product-files-from-fixers; main-agent-integrated-serially"
   verification:
     frontend_typecheck_lint_build: "passed"
-    frontend_vitest: "226-passed"
-    frontend_coverage: "88.26-statements-80.82-branches; original-80-percent-gates-passed"
+    frontend_vitest: "231-passed"
+    frontend_coverage: "88.64-statements-81.44-branches; original-80-percent-gates-passed"
     synthetic_http_sites: "8-passed"
     synthetic_connector_fixture: "4-passed"
     rust_fmt_clippy: "passed"
@@ -192,6 +192,6 @@ cumulative_round:
     measurement_needed: "2-5-10-account-WebView-resource-hot-pool-capacity-and-safe-eviction"
     user_acceptance_needed: "real-Muse-A-B-login-switch-restart-recovery; live-quota-source; real-proxy-exit-and-DNS; real-generation-download-restore; MSI-install-start"
   repository:
-    remote: "prior-PR6-head-only-until-current-cumulative-round-commit-and-push"
+    remote: "cumulative-feature-commit-d0a5ab0-pushed-to-draft-PR6; not-merged"
     main_worktree: "preserved-untouched"
     release: "not-merged-not-published"
