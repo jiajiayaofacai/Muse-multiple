@@ -28,6 +28,21 @@ async function mount() {
 async function waitForQueue(count: number) {
   await vi.waitFor(() => expect(host.querySelectorAll('[data-queue-item]')).toHaveLength(count));
 }
+async function seedQueue(states: string[], runAt = 1): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('muse-multiple-local-task-queue', 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('queue', 'readwrite');
+      states.forEach((status, i) => tx.objectStore('queue').put({ id: `row-${i}`, mode: 'image', prompt: '本机测试', option: '1024x1024', runAt, status, taskId: null, createdAt: 1, updatedAt: 1, safeMessage: null }));
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
 
 beforeEach(() => {
   vi.resetModules();
@@ -187,5 +202,71 @@ describe('本机一次性创意队列', () => {
     host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
     await vi.waitFor(() => expect(host.textContent).toContain('无法查询'));
     expect(bridge.generateImage).toHaveBeenCalledOnce();
+  });
+
+  it('满队列可取消错过的计划并仅移除选定的本机记录', async () => {
+    (await mount()).dispose();
+    await seedQueue(['scheduled', 'failed', 'unknown', ...Array<string>(17).fill('completed')]);
+    const page = await mount();
+    expect(host.querySelector<HTMLButtonElement>('[data-queue-add]')!.disabled).toBe(true);
+    host.querySelector<HTMLButtonElement>('[data-queue-cancel="row-0"]')!.click();
+    await waitForQueue(19);
+    expect(host.querySelector<HTMLButtonElement>('[data-queue-add]')!.disabled).toBe(false);
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    host.querySelector<HTMLButtonElement>('[data-queue-remove="row-2"]')!.click();
+    expect(host.querySelector('[data-queue-item="row-2"]')).not.toBeNull();
+    for (const [i, remaining] of [[1, 18], [2, 17], [3, 16]]) {
+      host.querySelector<HTMLButtonElement>(`[data-queue-remove="row-${i}"]`)!.click();
+      await waitForQueue(remaining);
+    }
+    page.dispose();
+    await mount();
+    await waitForQueue(16);
+    expect(bridge.generateImage).not.toHaveBeenCalled();
+    expect(bridge.creativeTask).not.toHaveBeenCalled();
+  });
+
+  it('领取计划期间关闭控制器不会发起生成请求', async () => {
+    const page = await mount();
+    fillForm('关闭前未发送', localTime(Date.now() + 180_000));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitForQueue(1);
+    host.querySelector<HTMLButtonElement>('[data-queue-run]')!.click();
+    page.dispose();
+    await mount();
+    expect(host.querySelector('[data-queue-item]')?.textContent).toMatch(/错过时间|结果未知/);
+    expect(bridge.generateImage).not.toHaveBeenCalled();
+  });
+
+  it('两个控制器同时触发同一计划时只有一次提交', async () => {
+    const first = await mount();
+    fillForm('仅一次', localTime(Date.now() + 180_000));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitForQueue(1);
+    const second = await mount();
+    first.element.querySelector<HTMLButtonElement>('[data-queue-run]')!.click();
+    second.element.querySelector<HTMLButtonElement>('[data-queue-run]')!.click();
+    await vi.waitFor(() => expect(first.element.querySelector('[data-queue-query]') || second.element.querySelector('[data-queue-query]')).not.toBeNull());
+    expect(bridge.generateImage).toHaveBeenCalledOnce();
+  });
+
+  it('两个控制器同时申请最后一个名额，持久队列仍最多 20 项', async () => {
+    (await mount()).dispose();
+    await seedQueue(Array<string>(19).fill('completed'));
+    const first = await mount();
+    const when = localTime(Date.now() + 180_000);
+    fillForm('抢占名额 A', when);
+    const second = await mount();
+    fillForm('抢占名额 B', when);
+    first.element.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    second.element.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect([first, second].every(p => !p.element.querySelector('[data-queue-status]')!.textContent!.includes('已载入'))).toBe(true));
+    const saved = [first, second].filter(p => p.element.querySelector('[data-queue-status]')!.textContent!.includes('已持久保存'));
+    expect(saved).toHaveLength(1);
+    first.dispose();
+    second.dispose();
+    await mount();
+    await waitForQueue(20);
+    expect(bridge.generateImage).not.toHaveBeenCalled();
   });
 });
