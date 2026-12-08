@@ -105,6 +105,7 @@ connector_flow:
   tests_and_builds: frontend-55-http-8-edge-4-rust-test-31-clippy-fmt-debug-release-and-msi-bundle-passed
   real_authentication: user-reported-single-account-only; A-B-isolation-and-recovery-unverified
   remaining: installer-install-start; real-user-authentication-and-connector-acceptance
+# scope_update 保留历史需求；最新范围决定见 cumulative_round.scope_decision。
 scope_update:
   recorded_at: "2026-12-02"
   user_direction: "include-first-second-third-and-previously-not-recommended-feature-groups"
@@ -162,7 +163,7 @@ current_additional_features:
   repository_status: "remote branch feat/quota-proxy-collab-canvas is pushed; draft PR #6 targets feat/m0-desktop; not merged/released; external CI checks pending; pre-existing main-worktree app edits preserved and not modified by feature implementation"
 cumulative_round:
   recorded_at: "2026-12-02"
-  status: "safe-local-subset-implemented; sensitive-and-real-environment-criteria-remain-open"
+  status: "existing-local-features-retained; external-integrations-deferred-by-user; real-environment-acceptance-pending"
   worktree: "scratch/four-feature-expansion"
   branch: "feat/quota-proxy-collab-canvas"
   implementation:
@@ -187,8 +188,15 @@ cumulative_round:
     windows_debug_build: "passed-current-tree"
     edge_e2e: "studio-composer-1-and-settings-menu-1-passed-current-tree"
     installer_msi_install_start: "not-run-user-acceptance-pending"
+  scope_decision:
+    user_statement: "外部供应商暂不做，保持当前本机功能。"
+    current_scope: "keep-existing-local-features"
+    external_integrations: "deferred-by-user; resume-only-on-explicit-request"
+    supplier_details_required_now: false
+    changes: "documentation-only; no-code-or-permission-change; no-new-test-or-real-account-evidence"
   unimplemented_or_unverified:
-    sensitive_specification_needed: "multi-provider-A2A-external-agents; cookie-CDP-session-sync-key-device-revocation-policy; concrete-auto-approval-and-lawful-verification-code-sources"
+    external_integrations: "multi-provider-A2A-external-agents-deferred-by-user; not-current-delivery-blocker"
+    sensitive_specification_needed: "cookie-CDP-session-sync-key-device-revocation-policy; concrete-auto-approval-and-lawful-verification-code-sources"
     measurement_needed: "2-5-10-account-WebView-resource-hot-pool-capacity-and-safe-eviction"
     user_acceptance_needed: "real-Muse-A-B-login-switch-restart-recovery; live-quota-source; real-proxy-exit-and-DNS; real-generation-download-restore; MSI-install-start"
   repository:
