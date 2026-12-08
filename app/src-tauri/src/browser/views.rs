@@ -209,9 +209,52 @@ fn build_with_features(
     let builder = WebviewBuilder::new(label(tab), WebviewUrl::External(target))
         .data_directory(directory)
         .focused(false)
-        .disable_drag_drop_handler()
-        .on_download(|_, _| false)
+        .disable_drag_drop_handler();
+    let account_proxy = crate::feature_store::proxy_url_for_account(app, account, Some(tab))?;
+    let has_account_proxy = account_proxy.is_some();
+    let builder = match account_proxy {
+        Some(proxy) => builder.proxy_url(proxy),
+        None => builder,
+    };
+    #[cfg(windows)]
+    let builder = builder.on_download(super::downloads::handler(
+        account.to_owned(),
+        tab.to_owned(),
+    ));
+    #[cfg(not(windows))]
+    let builder = builder.on_download(|_, _| false);
+    let builder = builder
         .on_navigation(move |target| {
+            if target.scheme() == "muse-status" {
+                let completed =
+                    logic::parse_session_probe_url(target.as_str()).is_some_and(|result| {
+                        registry::lock(&navigation_app).is_ok_and(|mut state| {
+                            state.complete_session_probe(
+                                &navigation_account,
+                                &navigation_tab,
+                                result,
+                            )
+                        })
+                    });
+                if completed {
+                    let _ = emit(&navigation_app);
+                }
+                return false;
+            }
+            if target.scheme() == "muse-quota" {
+                let completed = registry::lock(&navigation_app).is_ok_and(|mut state| {
+                    super::quota::complete(
+                        &mut state,
+                        &navigation_account,
+                        &navigation_tab,
+                        target.as_str(),
+                    )
+                });
+                if completed {
+                    let _ = emit(&navigation_app);
+                }
+                return false;
+            }
             let allowed = url(target.as_str()).is_ok();
             let exists = registry::lock(&navigation_app)
                 .is_ok_and(|r| r.tab(&navigation_account, &navigation_tab).is_ok());
@@ -224,6 +267,7 @@ fn build_with_features(
                 &navigation_tab,
                 |r, i| {
                     if allowed {
+                        r.cancel_probes(&navigation_account, &navigation_tab);
                         r.snapshot.tabs[i].display_url = display_url(target);
                         r.snapshot.tabs[i].load_state = LoadState::Loading;
                     } else {
@@ -273,9 +317,13 @@ fn build_with_features(
     let builder = {
         let debug =
             cfg!(debug_assertions) && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1");
-        match logic::browser_args(&state.startup_proxy, debug) {
-            Some(args) => builder.additional_browser_args(&args),
-            None => builder,
+        if has_account_proxy {
+            builder
+        } else {
+            match logic::browser_args(&state.startup_proxy, debug) {
+                Some(args) => builder.additional_browser_args(&args),
+                None => builder,
+            }
         }
     };
     let builder = {

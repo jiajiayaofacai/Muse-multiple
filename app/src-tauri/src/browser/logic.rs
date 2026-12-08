@@ -142,16 +142,26 @@ pub(crate) fn valid_settings(settings: &super::model::Settings) -> bool {
         && (50..=200).contains(&settings.web_zoom_percent)
         && settings.web_zoom_percent.is_multiple_of(5)
         && matches!(settings.auto_sleep_minutes, 0 | 5 | 15 | 30)
+        && match settings.download_directory {
+            super::model::DownloadDirectory::Downloads
+            | super::model::DownloadDirectory::Documents => {
+                settings.custom_download_folder.is_none()
+            }
+            super::model::DownloadDirectory::Custom => settings
+                .custom_download_folder
+                .as_ref()
+                .is_some_and(|path| path.is_absolute()),
+        }
         && ((!settings.proxy.enabled
             && settings.proxy.host.is_empty()
             && settings.proxy.port == 0
-            && matches!(settings.proxy.scheme.as_str(), "http" | "socks5"))
+            && matches!(settings.proxy.scheme.as_str(), "http" | "https" | "socks5"))
             || proxy_server(&settings.proxy).is_some())
 }
 
 pub(crate) fn proxy_server(proxy: &super::model::ProxySettings) -> Option<String> {
     use std::net::IpAddr;
-    if !matches!(proxy.scheme.as_str(), "http" | "socks5") || proxy.port == 0 {
+    if !matches!(proxy.scheme.as_str(), "http" | "https" | "socks5") || proxy.port == 0 {
         return None;
     }
     let host = if let Ok(address) = proxy.host.parse::<IpAddr>() {
@@ -180,11 +190,163 @@ pub(crate) fn proxy_server(proxy: &super::model::ProxySettings) -> Option<String
     Some(format!("{}://{}:{}", proxy.scheme, host, proxy.port))
 }
 
+pub(super) struct SessionProbeResult {
+    pub nonce: String,
+    pub session_status: &'static str,
+    pub workspace_status: &'static str,
+    pub vm_state: &'static str,
+    pub profile: Option<super::model::MuseProfile>,
+    pub quota: super::model::AccountQuota,
+}
+
+pub(super) fn probe_fields(
+    input: &str,
+    scheme: &str,
+    count: usize,
+) -> Option<(String, std::collections::HashMap<String, String>)> {
+    if input.len() > 32_768 {
+        return None;
+    }
+    let url = tauri::Url::parse(input).ok()?;
+    if url.scheme() != scheme
+        || url.host_str() != Some("result")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let nonce = url.path().strip_prefix('/')?;
+    if !canonical_id(nonce) {
+        return None;
+    }
+    let mut values = std::collections::HashMap::new();
+    for (key, value) in url.query_pairs() {
+        if values.len() >= count
+            || values
+                .insert(key.into_owned(), value.into_owned())
+                .is_some()
+        {
+            return None;
+        }
+    }
+    (values.len() == count).then(|| (nonce.to_owned(), values))
+}
+
+pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
+    let (nonce, values) = probe_fields(input, "muse-status", 8)?;
+    let session_status = match values.get("auth")?.as_str() {
+        "confirmed" => "confirmed",
+        "reauthRequired" => "reauthRequired",
+        "unavailable" => "unavailable",
+        "error" => "error",
+        _ => return None,
+    };
+    let workspace_status = match values.get("workspace")?.as_str() {
+        "assigned" => "assigned",
+        "notAssigned" => "notAssigned",
+        "unknown" => "unknown",
+        _ => return None,
+    };
+    let vm_state = match values.get("vm")?.as_str() {
+        "RUNNING" => "RUNNING",
+        "STOPPED" => "STOPPED",
+        "DISABLED" => "DISABLED",
+        "unknown" => "unknown",
+        _ => return None,
+    };
+    let display_name = account_name(values.get("name")?)
+        .ok()
+        .filter(|name| !name.contains('@'));
+    let avatar_data_url = validated_avatar(values.get("avatar")?);
+    let profile = (session_status != "reauthRequired"
+        && (display_name.is_some() || avatar_data_url.is_some()))
+    .then_some(super::model::MuseProfile {
+        display_name,
+        avatar_data_url,
+    });
+    let mut quota = super::quota::parse_fields(
+        values.get("state")?,
+        values.get("remaining")?,
+        values.get("code")?,
+    )
+    .unwrap_or_else(|| super::quota::unknown("unsupported"));
+    if session_status == "reauthRequired" {
+        quota = super::quota::unknown("reauth");
+    }
+    Some(SessionProbeResult {
+        nonce,
+        session_status,
+        workspace_status,
+        vm_state,
+        profile,
+        quota,
+    })
+}
+
+fn validated_avatar(input: &str) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    if input.len() > 10_000 {
+        return None;
+    }
+    let png = STANDARD
+        .decode(input.strip_prefix("data:image/png;base64,")?)
+        .ok()?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        || !png.ends_with(b"\0\0\0\0IEND\xaeB`\x82")
+    {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    ((1..=64).contains(&width) && (1..=64).contains(&height)).then(|| input.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const A: &str = "6ee7080e-e0ba-4a70-bd01-df306c2d351f";
     const B: &str = "194b5aa2-c1f4-45c3-9e00-ab0637999e4e";
+
+    #[test]
+    fn combined_probe_rejects_remote_avatars_and_keeps_valid_fields() {
+        let make = |auth: &str, name: &str, avatar: &str, amount: &str| {
+            let mut url = tauri::Url::parse(&format!("muse-status://result/{A}")).unwrap();
+            url.query_pairs_mut().extend_pairs([
+                ("auth", auth),
+                ("workspace", "assigned"),
+                ("vm", "RUNNING"),
+                ("name", name),
+                ("avatar", avatar),
+                ("state", "available"),
+                ("remaining", amount),
+                ("code", ""),
+            ]);
+            parse_session_probe_url(url.as_str()).unwrap()
+        };
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        let valid = make("confirmed", "  测试账号  ", png, "37");
+        assert_eq!(valid.quota.remaining_percent, Some(37));
+        let profile = valid.profile.unwrap();
+        assert_eq!(profile.display_name.as_deref(), Some("测试账号"));
+        assert_eq!(profile.avatar_data_url.as_deref(), Some(png));
+        let unsafe_data = make(
+            "confirmed",
+            "fixture@example.test",
+            "https://muse.ai/avatar.png",
+            "101",
+        );
+        assert!(unsafe_data.profile.is_none());
+        assert_eq!(unsafe_data.quota.state, "unknown");
+        let logged_out = make("reauthRequired", "测试账号", png, "37");
+        assert!(logged_out.profile.is_none());
+        assert_eq!(logged_out.quota.remaining_percent, None);
+        assert!(
+            parse_session_probe_url(&format!("muse-status://result/{A}?{}", "a".repeat(33_000)))
+                .is_none()
+        );
+    }
 
     #[test]
     fn name_trim_and_unicode() {
@@ -398,8 +560,28 @@ mod proxy_tests {
         }
         assert!(proxy_server(&proxy("host.test", 0)).is_none());
         assert!(proxy_server(&proxy("host.test", 65535)).is_some());
-
         let args = browser_args(&proxy("proxy.example", 80), true).unwrap();
+        assert_eq!(
+            proxy_server(&ProxySettings {
+                scheme: "https".into(),
+                ..proxy("secure-proxy.example", 7161)
+            })
+            .as_deref(),
+            Some("https://secure-proxy.example:7161")
+        );
+        assert_eq!(
+            browser_args(
+                &ProxySettings {
+                    scheme: "https".into(),
+                    ..proxy("secure-proxy.example", 7161)
+                },
+                false
+            )
+            .as_deref(),
+            Some(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=https://secure-proxy.example:7161"
+            )
+        );
         assert_eq!(
             args,
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=http://proxy.example:80 --remote-debugging-port=0"

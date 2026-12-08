@@ -1,8 +1,11 @@
-export interface AccountDto { id: string; name: string; note: string; lastUsedAt: number }
+export interface AccountDto { id: string; name: string; note: string; lastUsedAt: number; tags?: string[]; groupName?: string | null; pinned?: boolean; sortOrder?: number }
 export interface TabDto { id: string; accountId: string; openerTabId: string | null; purpose: 'normal' | 'authentication'; title: string; displayUrl: string; loadState: 'loading' | 'ready' | 'error'; canGoBack: boolean; canGoForward: boolean }
-export interface RuntimeDto { accountId: string; lifecycle: 'unopened' | 'active' | 'background' | 'sleeping'; sessionStatus: 'unknown' | 'authenticating' | 'reauthRequired'; activeTabId: string | null; protectionReasons: string[] }
-export interface ProxySettingsDto { enabled: boolean; scheme: 'http' | 'socks5'; host: string; port: number }
-export interface SettingsDto { closeBehavior: 'exit' | 'tray'; theme: 'system' | 'light' | 'dark'; uiZoomPercent: number; webZoomPercent: number; autoSleepMinutes: number; proxy: ProxySettingsDto }
+export interface RuntimeDto { accountId: string; lifecycle: 'unopened' | 'active' | 'background' | 'sleeping'; sessionStatus: 'unknown' | 'authenticating' | 'checking' | 'confirmed' | 'reauthRequired' | 'unavailable' | 'error'; sessionSource?: string | null; sessionCheckedAt?: number | null; workspaceStatus?: 'unknown' | 'assigned' | 'notAssigned'; vmState?: 'unknown' | 'RUNNING' | 'STOPPED' | 'DISABLED'; activeTabId: string | null; protectionReasons: string[]; quota?: AccountQuotaDto | null; museProfile?: MuseProfileDto }
+export interface MuseProfileDto { displayName: string | null; avatarDataUrl: string | null }
+export interface ProxySettingsDto { enabled: boolean; scheme: 'http' | 'https' | 'socks5'; host: string; port: number }
+export interface AccountQuotaDto { state: 'unknown' | 'checking' | 'available' | 'unlimited' | 'depleted'; remainingPercent: number | null; checkedAt: number | null; safeMessage: string | null }
+export type DownloadDirectoryDto = 'downloads' | 'documents' | 'custom';
+export interface SettingsDto { closeBehavior: 'exit' | 'tray'; theme: 'system' | 'light' | 'dark'; uiZoomPercent: number; webZoomPercent: number; autoSleepMinutes: number; downloadDirectory?: DownloadDirectoryDto; readonly customDownloadFolder?: string; proxy: ProxySettingsDto }
 export interface DiagnosticDto { id: number; timestamp: number; level: 'info' | 'warn' | 'error'; accountId: string | null; code: string; safeMessage: string }
 export interface WorkspaceSnapshot { revision: number; accounts: AccountDto[]; tabs: TabDto[]; runtimes: RuntimeDto[]; settings: SettingsDto; diagnostics: DiagnosticDto[]; activeAccountId: string | null; gateStatus: string }
 export interface CommandError { code: string; safeMessage: string; retryable: boolean }
@@ -14,12 +17,16 @@ export type WorkspaceAction =
   | { type: 'createTab'; accountId: string; url: string }
   | { type: 'deleteAccount'; accountId: string }
   | { type: 'closeAllTabs'; accountId: string }
-  | { type: 'updateSettings'; settings: SettingsDto }
+  | { type: 'updateSettings'; settings: Omit<SettingsDto, 'customDownloadFolder'>; chooseFolder?: boolean }
   | { type: 'retryProfileCleanup' }
   | { type: 'sleepAccount'; accountId: string; automatic?: boolean }
   | { type: 'activateTab' | 'closeTab' | 'back' | 'forward' | 'reload' | 'stop'; accountId: string; tabId: string }
   | { type: 'navigate'; accountId: string; tabId: string; url: string }
-  | { type: 'openProjectLink'; kind: 'github' | 'docs' | 'releases' };
+  | { type: 'checkAccountSession'; accountId: string; tabId: string }
+  | { type: 'refreshQuota'; accountId: string; tabId: string }
+  | { type: 'switchHighestQuotaAccount' }
+  | { type: 'openProjectLink'; kind: 'github' | 'docs' | 'releases' }
+  | { type: 'updateAccountOrganization'; entries: { accountId: string; tags: string[]; groupName: string | null; pinned: boolean; sortOrder: number }[] };
 // Commands: workspace_layout_begin() returns the last layoutSeq after hiding old views;
 // workspace_snapshot(), workspace_action({action}), workspace_layout({bounds}).
 // Events: workspace_changed carries a full WorkspaceSnapshot. Never log navigation URL parameters.

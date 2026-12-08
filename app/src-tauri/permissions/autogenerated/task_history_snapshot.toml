@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-history-snapshot"
+description = "Enables the task_history_snapshot command without any pre-configured scope."
+commands.allow = ["task_history_snapshot"]
+
+[[permission]]
+identifier = "deny-task-history-snapshot"
+description = "Denies the task_history_snapshot command without any pre-configured scope."
+commands.deny = ["task_history_snapshot"]

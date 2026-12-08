@@ -31,3 +31,26 @@ describe('布局启动握手', () => {
     expect(native.invoke).not.toHaveBeenCalled();
   });
 });
+
+describe('新增本机功能桥接', () => {
+  it('额度刷新与按额度切换都通过工作区 action 显式触发', async () => {
+    const bridge = new NativeBridge();
+    native.invoke.mockResolvedValue({});
+    const refresh = { type: 'refreshQuota' as const, accountId: 'account-a', tabId: 'tab-a' };
+    await bridge.action(refresh);
+    expect(native.invoke).toHaveBeenLastCalledWith('workspace_action', { action: refresh });
+    const switchHighest = { type: 'switchHighestQuotaAccount' as const };
+    await bridge.action(switchHighest);
+    expect(native.invoke).toHaveBeenLastCalledWith('workspace_action', { action: switchHighest });
+  });
+
+  it('代理路由刷新与协作提示准备使用本机命令，不自动发送消息', async () => {
+    const bridge = new NativeBridge();
+    native.invoke.mockResolvedValue([]);
+    await bridge.refreshProxyRoute('account-a');
+    expect(native.invoke).toHaveBeenLastCalledWith('proxy_pool_refresh_route', { accountId: 'account-a' });
+    await bridge.prepareGroupMessages('group-a', '合成问题', ['account-a']);
+    expect(native.invoke).toHaveBeenLastCalledWith('group_prepare_messages', { groupId: 'group-a', message: '合成问题', recipients: ['account-a'] });
+    expect(native.invoke).toHaveBeenCalledTimes(2);
+  });
+});

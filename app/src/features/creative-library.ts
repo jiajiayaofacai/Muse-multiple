@@ -1,0 +1,430 @@
+import { escapeHtml as esc } from '../ui/markup';
+import './creative-library.css';
+
+export type LibraryAssetKind = 'prompt' | 'image' | 'video';
+export interface LibraryRecord {
+  id: string;
+  kind: LibraryAssetKind;
+  title: string;
+  prompt: string;
+  tags: string[];
+  fileName: string | null;
+  mime: string | null;
+  blobSize: number;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface CreativeLibraryCallbacks {
+  onUsePrompt(prompt: string): void;
+  onUseAsset?(file: File, prompt: string): void;
+}
+export interface CreativeLibraryController {
+  element: HTMLElement;
+  show(): Promise<void>;
+  dispose(): void;
+}
+
+const DB_NAME = 'muse-multiple-creative-library';
+const ITEMS = 'items';
+const BLOBS = 'blobs';
+const MAX_ITEMS = 500;
+const MAX_PROMPT = 4000;
+const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const VIDEO_MAX_BYTES = 32 * 1024 * 1024;
+const MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'video/mp4']);
+let database: IDBDatabase | null = null;
+let opening: Promise<IDBDatabase> | null = null;
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') return Promise.reject(new Error('本机素材库不可用'));
+  if (database) return Promise.resolve(database);
+  if (opening) return opening;
+  opening = new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(ITEMS)) db.createObjectStore(ITEMS, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(BLOBS)) db.createObjectStore(BLOBS);
+    };
+    request.onsuccess = () => {
+      database = request.result;
+      database.onversionchange = () => {
+        database?.close();
+        database = null;
+        opening = null;
+      };
+      opening = null;
+      resolve(database);
+    };
+    request.onerror = () => {
+      opening = null;
+      reject(request.error ?? new Error('本机素材库无法打开'));
+    };
+  });
+  return opening;
+}
+
+function validRecord(value: unknown): value is LibraryRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  const kind = item.kind;
+  const size = item.blobSize;
+  if (Object.keys(item).sort().join(',') !== 'blobSize,createdAt,fileName,id,kind,mime,prompt,tags,title,updatedAt'
+    || typeof item.id !== 'string' || item.id.length > 64
+    || (kind !== 'prompt' && kind !== 'image' && kind !== 'video')
+    || typeof item.title !== 'string' || !item.title.trim() || item.title.length > 120
+    || typeof item.prompt !== 'string' || item.prompt.length > MAX_PROMPT
+    || !Array.isArray(item.tags) || !item.tags.every(tag => typeof tag === 'string')
+    || !Number.isSafeInteger(item.createdAt) || !Number.isSafeInteger(item.updatedAt)
+    || typeof size !== 'number' || !Number.isSafeInteger(size)) return false;
+  const tags = item.tags as string[];
+  if (tags.length > 20 || tags.some(tag => !tag || tag.trim() !== tag || [...tag].length > 32 || /[\u0000-\u001f\u007f]/.test(tag))
+    || new Set(tags).size !== tags.length) return false;
+  if (kind === 'prompt') return item.fileName === null && item.mime === null && size === 0;
+  const mime = item.mime;
+  if (typeof item.fileName !== 'string' || !item.fileName || item.fileName.length > 255
+    || /[\\/:\u0000-\u001f\u007f]/.test(item.fileName) || typeof mime !== 'string' || !MIME_TYPES.has(mime)) return false;
+  return kind === 'image'
+    ? mime.startsWith('image/') && size > 0 && size <= IMAGE_MAX_BYTES
+    : mime === 'video/mp4' && size > 0 && size <= VIDEO_MAX_BYTES;
+}
+
+function listItems(db: IDBDatabase): Promise<unknown[]> {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(ITEMS).objectStore(ITEMS).getAll();
+    request.onsuccess = () => resolve(request.result as unknown[]);
+    request.onerror = () => reject(request.error ?? new Error('读取素材库失败'));
+  });
+}
+function readBytes(db: IDBDatabase, id: string): Promise<ArrayBuffer | null> {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(BLOBS).objectStore(BLOBS).get(id);
+    request.onsuccess = () => {
+      const value: unknown = request.result;
+      if (value instanceof ArrayBuffer) resolve(value);
+      else if (ArrayBuffer.isView(value)) resolve(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer);
+      else resolve(null);
+    };
+    request.onerror = () => reject(request.error ?? new Error('读取本机素材失败'));
+  });
+}
+function writeRecord(db: IDBDatabase, item: LibraryRecord, bytes?: ArrayBuffer): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stores = bytes ? [ITEMS, BLOBS] : [ITEMS];
+    const transaction = db.transaction(stores, 'readwrite');
+    transaction.objectStore(ITEMS).put(item);
+    if (bytes) transaction.objectStore(BLOBS).put(bytes.slice(0), item.id);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('写入素材失败'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('写入素材失败'));
+  });
+}
+function deleteRecord(db: IDBDatabase, item: LibraryRecord): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([ITEMS, BLOBS], 'readwrite');
+    transaction.objectStore(ITEMS).delete(item.id);
+    if (item.blobSize) transaction.objectStore(BLOBS).delete(item.id);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('删除收藏项失败'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('删除收藏项失败'));
+  });
+}
+
+async function validMedia(file: File): Promise<boolean> {
+  if (!file.size || !MIME_TYPES.has(file.type)) return false;
+  if (file.type.startsWith('image/') && file.size > IMAGE_MAX_BYTES) return false;
+  if (file.type === 'video/mp4' && file.size > VIDEO_MAX_BYTES) return false;
+  const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  if (file.type === 'image/png') return bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte);
+  if (file.type === 'image/jpeg') return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (file.type === 'image/webp') return bytes.length >= 12 && String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
+  return file.type === 'video/mp4' && bytes.length >= 12 && String.fromCharCode(...bytes.slice(4, 8)) === 'ftyp';
+}
+function emptyBlob(item: LibraryRecord): boolean {
+  return item.blobSize > 0 && (item.kind === 'image' || item.kind === 'video');
+}
+function safeTags(value: string): string[] | null {
+  const tags = value.split(',').map(tag => tag.trim()).filter(Boolean);
+  if (tags.length > 20 || tags.some(tag => [...tag].length > 32 || /[\u0000-\u001f\u007f]/.test(tag))) return null;
+  return [...new Set(tags)];
+}
+
+export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibraryCallbacks): CreativeLibraryController {
+  const element = document.createElement('section');
+  element.className = 'creative-library-page';
+  element.innerHTML = `<header><div><span class="eyebrow">LOCAL CREATIVE LIBRARY</span><h1>提示词与作品库</h1><p>只保存你手动收藏的提示词和本机素材；不会读取 Muse 聊天或自动分享。</p></div><span data-library-status role="status" aria-live="polite"></span></header>
+    <form data-library-form><label>标题<input name="title" maxlength="120" required></label><label>提示词/作品说明<textarea name="prompt" maxlength="4000" rows="3"></textarea></label><label>标签<input name="tags" maxlength="700" placeholder="以逗号分隔"></label><div class="library-form-actions"><button type="submit" data-library-save>收藏提示词</button><button type="button" data-library-cancel-edit hidden>取消编辑</button></div></form>
+    <div class="library-import"><label>收藏本机图片或视频<input type="file" data-library-file accept="image/png,image/jpeg,image/webp,video/mp4"></label><small>PNG/JPEG/WebP ≤ 8 MiB；MP4 ≤ 32 MiB；总空间 ≤ 256 MiB。</small></div>
+    <label class="library-search">筛选<input type="search" data-library-search placeholder="标题、提示词或标签"></label><div data-library-items></div>`;
+
+  const status = element.querySelector<HTMLElement>('[data-library-status]')!;
+  const list = element.querySelector<HTMLElement>('[data-library-items]')!;
+  const search = element.querySelector<HTMLInputElement>('[data-library-search]')!;
+  const form = element.querySelector<HTMLFormElement>('[data-library-form]')!;
+  const fileInput = element.querySelector<HTMLInputElement>('[data-library-file]')!;
+  const saveButton = element.querySelector<HTMLButtonElement>('[data-library-save]')!;
+  const cancelEdit = element.querySelector<HTMLButtonElement>('[data-library-cancel-edit]')!;
+  let items: LibraryRecord[] = [];
+  let urls = new Map<string, string>();
+  let ready = false;
+  let busy = false;
+  let disposed = false;
+  let loadSequence = 0;
+  let editingId: string | null = null;
+
+  function formValue(name: string): HTMLInputElement | HTMLTextAreaElement {
+    return form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement;
+  }
+
+  function render(): void {
+    if (disposed) return;
+    const query = search.value.trim().toLocaleLowerCase();
+    const shown = items.filter(item => !query || `${item.title} ${item.prompt} ${item.tags.join(' ')}`.toLocaleLowerCase().includes(query));
+    list.innerHTML = shown.length ? shown.map(item => {
+      const media = item.kind === 'prompt' ? '' : item.kind === 'image'
+        ? `<img src="${esc(urls.get(item.id) ?? '')}" alt="${esc(item.title)}">`
+        : `<video src="${esc(urls.get(item.id) ?? '')}" controls preload="metadata" aria-label="${esc(item.title)}"></video>`;
+      return `<article data-library-id="${esc(item.id)}"><div class="library-media">${media}</div><div class="library-item-copy"><strong>${esc(item.title)}</strong><p>${esc(item.prompt)}</p><small>${esc(item.tags.join(' · '))}</small>${item.fileName ? `<small>${esc(item.fileName)}</small>` : ''}</div><div class="library-item-actions"><button type="button" data-use="${esc(item.id)}">${item.kind === 'prompt' ? '应用提示词' : '用于创作'}</button><button type="button" data-edit="${esc(item.id)}">编辑</button><button type="button" data-copy="${esc(item.id)}">复制</button><button type="button" data-delete="${esc(item.id)}">删除</button></div></article>`;
+    }).join('') : '<p class="library-empty">素材库为空。你可以手动收藏提示词或选择本机素材。</p>';
+    saveButton.disabled = busy || !ready;
+    saveButton.textContent = editingId ? '保存修改' : '收藏提示词';
+    cancelEdit.hidden = !editingId;
+    fileInput.disabled = busy || !ready;
+  }
+
+  async function refresh(): Promise<void> {
+    const request = ++loadSequence;
+    const db = await openDatabase();
+    const records = (await listItems(db)).filter(validRecord).sort((a, b) => b.updatedAt - a.updatedAt);
+    const nextUrls = new Map<string, string>();
+    for (const item of records) {
+      if (!emptyBlob(item)) continue;
+      const bytes = await readBytes(db, item.id);
+      if (disposed || request !== loadSequence) break;
+      if (bytes && bytes.byteLength === item.blobSize) {
+        const blob = new Blob([bytes], { type: item.mime ?? '' });
+        nextUrls.set(item.id, URL.createObjectURL(blob));
+      }
+    }
+    if (disposed || request !== loadSequence) {
+      for (const url of nextUrls.values()) URL.revokeObjectURL(url);
+      return;
+    }
+    for (const url of urls.values()) URL.revokeObjectURL(url);
+    urls = nextUrls;
+    items = records;
+    render();
+  }
+
+  function parseForm(): { title: string; prompt: string; tags: string[] } | null {
+    const title = formValue('title').value.trim();
+    const prompt = formValue('prompt').value.trim();
+    const tags = safeTags(formValue('tags').value);
+    if (!title || [...title].length > 120 || prompt.length > MAX_PROMPT || !tags) return null;
+    return { title, prompt, tags };
+  }
+
+  async function savePrompt(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!ready || busy || disposed) return;
+    const values = parseForm();
+    if (!values) {
+      status.textContent = '请检查标题、提示词和标签限制。';
+      return;
+    }
+    busy = true;
+    render();
+    try {
+      const db = await openDatabase();
+      const current = editingId ? items.find(item => item.id === editingId) : undefined;
+      if (editingId && !current) throw new Error('收藏项不存在');
+      const currentBytes = items.reduce((sum, item) => sum + item.blobSize, 0);
+      if (!current && items.length >= MAX_ITEMS) throw new Error('素材库最多 500 项');
+      if (currentBytes > MAX_TOTAL_BYTES) throw new Error('素材库已超过容量上限');
+      const now = Date.now();
+      const item: LibraryRecord = current ? {
+        ...current,
+        ...values,
+        updatedAt: now,
+      } : {
+        id: crypto.randomUUID(),
+        kind: 'prompt',
+        ...values,
+        fileName: null,
+        mime: null,
+        blobSize: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await writeRecord(db, item);
+      if (disposed) return;
+      form.reset();
+      editingId = null;
+      await refresh();
+      if (!disposed) status.textContent = current ? '收藏项已更新。' : '提示词已收藏到本机。';
+    } catch (error) {
+      if (!disposed) status.textContent = error instanceof Error ? error.message : '收藏失败；原有数据保持不变。';
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  async function addFile(): Promise<void> {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file || !ready || busy || disposed) return;
+    busy = true;
+    render();
+    try {
+      if (!(await validMedia(file))) throw new Error('文件类型或媒体签名无效；未保存素材。');
+      const db = await openDatabase();
+      const currentBytes = items.reduce((sum, item) => sum + item.blobSize, 0);
+      if (items.length >= MAX_ITEMS) throw new Error('素材库最多 500 项。');
+      if (currentBytes + file.size > MAX_TOTAL_BYTES) throw new Error('素材库总容量不能超过 256 MiB。');
+      const title = file.name.trim();
+      if (!title || [...title].length > 255 || /[\\/:\u0000-\u001f\u007f]/.test(title)) throw new Error('本机文件名无效。');
+      const now = Date.now();
+      const item: LibraryRecord = {
+        id: crypto.randomUUID(),
+        kind: file.type.startsWith('image/') ? 'image' : 'video',
+        title: [...title].length > 120 ? [...title].slice(0, 120).join('') : title,
+        prompt: formValue('prompt').value.trim().slice(0, MAX_PROMPT),
+        tags: safeTags(formValue('tags').value) ?? [],
+        fileName: title,
+        mime: file.type,
+        blobSize: file.size,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const bytes = await file.slice(0, file.size, file.type).arrayBuffer();
+      await writeRecord(db, item, bytes);
+      if (disposed) return;
+      await refresh();
+      if (!disposed) status.textContent = '本机素材已收藏。';
+    } catch (error) {
+      if (!disposed) status.textContent = error instanceof Error ? error.message : '无法保存素材；原有数据保持不变。';
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  async function copyItem(item: LibraryRecord): Promise<void> {
+    busy = true;
+    render();
+    try {
+      const db = await openDatabase();
+      if (items.length >= MAX_ITEMS) throw new Error('素材库最多 500 项。');
+      const now = Date.now();
+      const copy: LibraryRecord = { ...item, id: crypto.randomUUID(), title: `${item.title}（副本）`.slice(0, 120), createdAt: now, updatedAt: now, tags: [...item.tags] };
+      const bytes = item.blobSize ? await readBytes(db, item.id) : null;
+      if (item.blobSize && (!bytes || bytes.byteLength !== item.blobSize)) throw new Error('本机素材数据不完整；未复制。');
+      const total = items.reduce((sum, current) => sum + current.blobSize, 0);
+      if (total + (bytes?.byteLength ?? 0) > MAX_TOTAL_BYTES) throw new Error('素材库总容量不能超过 256 MiB。');
+      await writeRecord(db, copy, bytes ?? undefined);
+      await refresh();
+      if (!disposed) status.textContent = '收藏项已复制。';
+    } catch (error) {
+      if (!disposed) status.textContent = error instanceof Error ? error.message : '复制失败。';
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  async function deleteItem(item: LibraryRecord): Promise<void> {
+    busy = true;
+    render();
+    try {
+      await deleteRecord(await openDatabase(), item);
+      if (disposed) return;
+      await refresh();
+      if (!disposed) status.textContent = '收藏项已删除。';
+    } catch {
+      if (!disposed) status.textContent = '删除失败；原有收藏项已保留。';
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  function cancelEditForm(): void {
+    editingId = null;
+    form.reset();
+    status.textContent = '已取消编辑。';
+    render();
+  }
+
+  const submitHandler = (event: Event) => { void savePrompt(event as SubmitEvent); };
+  const fileChangeHandler = () => { void addFile(); };
+  form.addEventListener('submit', submitHandler);
+  search.addEventListener('input', render);
+  fileInput.addEventListener('change', fileChangeHandler);
+  cancelEdit.addEventListener('click', cancelEditForm);
+  element.addEventListener('click', event => {
+    if (busy || disposed) return;
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+    if (!button) return;
+    const id = button.dataset.use ?? button.dataset.edit ?? button.dataset.copy ?? button.dataset.delete;
+    const item = items.find(record => record.id === id);
+    if (!item) return;
+    if (button.dataset.use) {
+      if (item.kind === 'prompt') callbacks.onUsePrompt(item.prompt);
+      else void (async () => {
+        try {
+          const bytes = await readBytes(await openDatabase(), item.id);
+          if (!bytes || bytes.byteLength !== item.blobSize) throw new Error('本机素材数据不完整。');
+          if (!disposed) callbacks.onUseAsset?.(new File([bytes], item.fileName!, { type: item.mime! }), item.prompt);
+        } catch {
+          if (!disposed) status.textContent = '无法读取本机素材；未应用到创意台。';
+        }
+      })();
+    } else if (button.dataset.edit) {
+      editingId = item.id;
+      formValue('title').value = item.title;
+      formValue('prompt').value = item.prompt;
+      formValue('tags').value = item.tags.join(', ');
+      status.textContent = '正在编辑收藏项；保存后仍仅保存在本机。';
+      render();
+      formValue('title').focus();
+    } else if (button.dataset.copy) {
+      void copyItem(item);
+    } else if (button.dataset.delete) {
+      void deleteItem(item);
+    }
+  });
+
+  return {
+    element,
+    async show(): Promise<void> {
+      if (disposed) return;
+      host.replaceChildren(element);
+      try {
+        await openDatabase();
+        if (disposed) return;
+        ready = true;
+        await refresh();
+        if (!disposed) status.textContent = '已载入本机素材库。';
+      } catch {
+        if (!disposed) {
+          ready = false;
+          status.textContent = '本机素材库不可用；已禁用写入。';
+          render();
+        }
+      }
+    },
+    dispose(): void {
+      disposed = true;
+      loadSequence += 1;
+      form.removeEventListener('submit', submitHandler);
+      search.removeEventListener('input', render);
+      fileInput.removeEventListener('change', fileChangeHandler);
+      cancelEdit.removeEventListener('click', cancelEditForm);
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      urls.clear();
+      element.replaceChildren();
+    },
+  };
+}

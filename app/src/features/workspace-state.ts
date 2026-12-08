@@ -1,4 +1,4 @@
-import type { DiagnosticDto, WorkspaceSnapshot } from '../../contracts/workspace';
+import type { AccountQuotaDto, DiagnosticDto, TabDto, WorkspaceSnapshot } from '../../contracts/workspace';
 
 type InputResult = { ok: true; value: string } | { ok: false; message: string };
 
@@ -56,4 +56,17 @@ export function workspaceCounts(snapshot: WorkspaceSnapshot | null) {
 }
 
 export const lifecycleLabels = { unopened: '未打开', active: '活跃', background: '后台', sleeping: '休眠' };
-export const sessionLabels = { unknown: '登录状态未验证', authenticating: '认证进行中', reauthRequired: '需要重新认证' };
+export const sessionLabels = { unknown: '登录状态未检查', authenticating: '认证进行中', checking: '正在检查', confirmed: 'API 报告会话有效', reauthRequired: 'Muse 会话 API 返回 401', unavailable: '会话/工作区暂不可用，不代表登录失效', error: '检查失败，不代表登录失效' };
+
+export function quotaBalance(quota: AccountQuotaDto | null | undefined, now = Date.now()): string {
+  if (!quota) return '尚未查询';
+  if (quota.state === 'checking') return '查询中';
+  if (quota.checkedAt == null || quota.checkedAt > now || now - quota.checkedAt > 5 * 60_000) return '已过期';
+  if (quota.state === 'unlimited') return '无限';
+  if (quota.state === 'depleted') return '0%';
+  return quota.remainingPercent == null ? '未知' : `${quota.remainingPercent}%`;
+}
+
+export function isMuseTab(tab: TabDto | null | undefined): boolean {
+  return tab?.displayUrl === 'https://muse.ai' || tab?.displayUrl === 'https://muse.ai/';
+}

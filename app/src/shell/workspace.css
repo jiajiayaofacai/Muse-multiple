@@ -47,9 +47,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .account-row.active { background: var(--soft); }
 .account-row.active::before { content: ""; position: absolute; left: 0; height: 23px; width: 3px; background: var(--accent); border-radius: 3px; }
 .avatar { display: inline-grid; place-items: center; width: 29px; height: 29px; background: #eaf0ff; color: #5e77c9; font-size: 12px; font-weight: 600; border-radius: 9px; flex-shrink: 0; }
+.avatar { position: relative; overflow: hidden; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.overview-account { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .account-copy { min-width: 0; flex: 1; }
 .account-name { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-copy small { display: block; color: #7f8cab; margin-top: 4px; font-size: 9px; }
+.account-probe-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .current-label { color: var(--accent); font-size: 9px; white-space: nowrap; }
 .sidebar-empty { margin: 12px 13px; font-size: 11px; color: #98a3b4; }
 .add-nav { color: #7d8ba0; margin-top: 14px; flex-shrink: 0; }
@@ -311,3 +315,32 @@ td { padding: 17px 20px; border-top: 1px solid var(--line); overflow-wrap: anywh
 .update-status { display: block; margin-top: 6px; color: var(--muted); font-size: 10px; line-height: 1.7; }
 .workspace-shell[data-theme="dark"] .proxy-controls input { border-color: var(--line); background: #252d3b; color: #dbe3f2; }
 @media (max-width: 800px) { .proxy-controls, .update-actions { justify-content: flex-start; flex-wrap: wrap; } }
+.group-collaboration-page, .proxy-pool-page { display: flex; flex-direction: column; gap: 14px; }
+.group-collaboration-page .page-heading, .proxy-pool-page .page-heading { margin: 0; }
+.group-card, .proxy-pool-editor, .proxy-pool-page > .settings-card { padding: 18px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.group-card h2, .proxy-pool-page h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
+.group-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.group-toolbar label, .group-edit-form > label, .group-message-form > label, .proxy-pool-form > label { display: grid; gap: 7px; color: #65738a; font-size: 11px; }
+.group-toolbar select, .group-edit-form input, .group-edit-form textarea, .group-message-form textarea, .proxy-pool-form input, .proxy-pool-form select, .proxy-pool-form textarea, .proxy-account-row select { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 7px; background: #fbfcff; padding: 9px 10px; color: #44536b; font: inherit; font-size: 11px; }
+.group-edit-form, .group-message-form, .proxy-pool-form { display: grid; gap: 13px; }
+.group-member-list { display: grid; gap: 8px; }
+.group-member-list h2 { margin: 4px 0; }
+.group-member-editor { display: grid; grid-template-columns: minmax(130px, .75fr) minmax(180px, 1.25fr); align-items: center; gap: 10px; }
+.group-member-editor > label, .group-recipient-list label { display: flex; align-items: center; gap: 8px; color: #57667d; font-size: 11px; }
+.group-member-editor input[type="checkbox"], .group-recipient-list input[type="checkbox"] { width: auto; }
+.group-recipient-list { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.group-note, .group-mention-status { margin: 0; color: #8895a9; font-size: 10px; line-height: 1.7; }
+.group-previews { display: grid; gap: 10px; margin-top: 13px; }
+.group-preview { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: #fbfcff; }
+.group-preview header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.group-preview header strong { margin-right: auto; font-size: 11px; }
+.group-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #59677d; font: inherit; font-size: 11px; line-height: 1.7; }
+.proxy-pool-form textarea, .group-edit-form textarea, .group-message-form textarea { resize: vertical; line-height: 1.6; }
+.proxy-account-row { display: grid; grid-template-columns: minmax(100px, .7fr) minmax(150px, 1fr) minmax(180px, 1.4fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); color: #53627a; font-size: 11px; }
+.proxy-account-row small { color: #8592a6; line-height: 1.5; overflow-wrap: anywhere; }
+.proxy-account-row button, .proxy-test-results li { color: #697dad; font-size: 10px; }
+.proxy-test-results ul { margin: 5px 0; padding-left: 20px; }
+.proxy-test-results .unavailable { color: #a95757; }
+.proxy-test-results .available { color: #4c8367; }
+.feature-notice { margin: 0; color: #7e8ca1; font-size: 10px; line-height: 1.7; }
+@media(max-width:760px) { .group-member-editor, .proxy-account-row { grid-template-columns: 1fr; } .group-toolbar { align-items: stretch; flex-direction: column; } }

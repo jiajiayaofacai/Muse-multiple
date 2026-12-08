@@ -18,6 +18,7 @@ pub(super) struct BrowserState {
     pub registry: Mutex<Registry>,
     // Never hold the registry mutex while entering a native API (callbacks may reenter).
     pub operation: Mutex<()>,
+    pub feature_store: Mutex<()>,
 }
 
 pub(super) struct Registry {
@@ -25,6 +26,8 @@ pub(super) struct Registry {
     pub opened: HashSet<String>,
     pub bounds: Option<ContentBounds>,
     pending_popups: HashSet<String>,
+    pending_session_probes: HashMap<String, (String, String)>,
+    pending_quota_probes: HashMap<String, (String, String)>,
     closing: HashSet<String>,
     diagnostic_seq: u64,
     background_since: HashMap<String, u64>,
@@ -62,8 +65,14 @@ impl Registry {
                 account_id: a.id.clone(),
                 lifecycle: "unopened",
                 session_status: "unknown",
+                session_source: None,
+                session_checked_at: None,
+                workspace_status: "unknown",
+                vm_state: "unknown",
                 active_tab_id: None,
                 protection_reasons: Vec::new(),
+                quota: None,
+                muse_profile: None,
             })
             .collect();
         let mut registry = Self {
@@ -80,6 +89,8 @@ impl Registry {
             opened: HashSet::new(),
             bounds: None,
             pending_popups: HashSet::new(),
+            pending_session_probes: HashMap::new(),
+            pending_quota_probes: HashMap::new(),
             closing: HashSet::new(),
             diagnostic_seq: 0,
             background_since: HashMap::new(),
@@ -114,6 +125,221 @@ impl Registry {
             return Err(AppError::new("tab_closing", "标签正在关闭"));
         }
         Ok(index)
+    }
+
+    pub fn begin_session_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+    ) -> Result<(), AppError> {
+        self.tab(account, tab)?;
+        if !logic::canonical_id(nonce) || self.probing(account) {
+            return Err(AppError::new(
+                "session_probe_busy",
+                "此账号已有会话检查进行中",
+            ));
+        }
+        let runtime = self
+            .snapshot
+            .runtimes
+            .iter_mut()
+            .find(|runtime| runtime.account_id == account)
+            .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))?;
+        runtime.session_status = "checking";
+        runtime.session_source = None;
+        runtime.session_checked_at = None;
+        runtime.workspace_status = "unknown";
+        runtime.vm_state = "unknown";
+        runtime.muse_profile = None;
+        runtime.quota = Some(super::quota::checking());
+        self.pending_session_probes
+            .insert(nonce.to_owned(), (account.to_owned(), tab.to_owned()));
+        self.changed();
+        Ok(())
+    }
+
+    pub fn complete_session_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        result: logic::SessionProbeResult,
+    ) -> bool {
+        if self
+            .pending_session_probes
+            .get(&result.nonce)
+            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
+            || self.tab(account, tab).is_err()
+        {
+            return false;
+        }
+        self.pending_session_probes.remove(&result.nonce);
+        if let Some(runtime) = self
+            .snapshot
+            .runtimes
+            .iter_mut()
+            .find(|runtime| runtime.account_id == account)
+        {
+            runtime.session_status = result.session_status;
+            runtime.session_source = Some("Muse /api/session（参考项目接口，非官方文档）");
+            runtime.session_checked_at = Some(now());
+            runtime.workspace_status = result.workspace_status;
+            runtime.vm_state = result.vm_state;
+            runtime.quota = Some(result.quota);
+            runtime.muse_profile = result.profile;
+            self.changed();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn fail_session_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+        code: &str,
+    ) -> bool {
+        if self
+            .pending_session_probes
+            .get(nonce)
+            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
+        {
+            return false;
+        }
+        self.pending_session_probes.remove(nonce);
+        if let Some(runtime) = self
+            .snapshot
+            .runtimes
+            .iter_mut()
+            .find(|runtime| runtime.account_id == account)
+        {
+            runtime.session_status = "error";
+            runtime.session_source = Some("Muse /api/session（参考项目接口，非官方文档）");
+            runtime.session_checked_at = Some(now());
+            runtime.workspace_status = "unknown";
+            runtime.vm_state = "unknown";
+            runtime.quota = Some(super::quota::unknown(code));
+            self.changed();
+            true
+        } else {
+            false
+        }
+    }
+    fn probing(&self, account: &str) -> bool {
+        self.pending_session_probes
+            .values()
+            .chain(self.pending_quota_probes.values())
+            .any(|owner| owner.0 == account)
+    }
+
+    pub fn cancel_probes(&mut self, account: &str, tab: &str) {
+        if let Some(nonce) = self
+            .pending_session_probes
+            .iter()
+            .find(|(_, owner)| owner.0 == account && owner.1 == tab)
+            .map(|(nonce, _)| nonce.clone())
+        {
+            self.fail_session_probe(account, tab, &nonce, "network");
+        }
+        if let Some(nonce) = self
+            .pending_quota_probes
+            .iter()
+            .find(|(_, owner)| owner.0 == account && owner.1 == tab)
+            .map(|(nonce, _)| nonce.clone())
+        {
+            self.fail_quota_probe(account, tab, &nonce, "network");
+        }
+    }
+
+    pub fn begin_quota_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+    ) -> Result<(), AppError> {
+        self.tab(account, tab)?;
+        if !logic::canonical_id(nonce) || self.probing(account) {
+            return Err(AppError::new(
+                "quota_probe_busy",
+                "此账号已有额度刷新正在进行",
+            ));
+        }
+        let runtime = self
+            .snapshot
+            .runtimes
+            .iter_mut()
+            .find(|runtime| runtime.account_id == account)
+            .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))?;
+        runtime.quota = Some(super::quota::checking());
+        self.pending_quota_probes
+            .insert(nonce.to_owned(), (account.to_owned(), tab.to_owned()));
+        self.changed();
+        Ok(())
+    }
+
+    pub fn complete_quota_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        result: super::quota::QuotaProbeResult,
+    ) -> bool {
+        if self
+            .pending_quota_probes
+            .get(&result.nonce)
+            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
+            || self.tab(account, tab).is_err()
+        {
+            return false;
+        }
+        self.pending_quota_probes.remove(&result.nonce);
+        if let Some(runtime) = self
+            .snapshot
+            .runtimes
+            .iter_mut()
+            .find(|runtime| runtime.account_id == account)
+        {
+            runtime.quota = Some(AccountQuota {
+                state: result.state,
+                remaining_percent: result.remaining_percent,
+                checked_at: Some(now()),
+                safe_message: result.safe_message,
+            });
+            self.changed();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn fail_quota_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+        message: &str,
+    ) -> bool {
+        if self
+            .pending_quota_probes
+            .get(nonce)
+            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
+        {
+            return false;
+        }
+        self.pending_quota_probes.remove(nonce);
+        if let Some(runtime) = self
+            .snapshot
+            .runtimes
+            .iter_mut()
+            .find(|runtime| runtime.account_id == account)
+        {
+            runtime.quota = Some(super::quota::unknown(message));
+            self.changed();
+            true
+        } else {
+            false
+        }
     }
 
     fn owned_tab(&self, account: &str, tab: &str) -> Result<usize, AppError> {
@@ -216,6 +442,7 @@ impl Registry {
         };
         let removed = self.snapshot.tabs.remove(index);
         self.pending_popups.remove(tab);
+        self.cancel_probes(account, tab);
         self.closing.remove(tab);
         let replacement = removed
             .opener_tab_id
@@ -260,6 +487,10 @@ impl Registry {
                 "账号仍有网页标签，未删除资料",
             ));
         }
+        self.pending_session_probes
+            .retain(|_, owner| owner.0 != account);
+        self.pending_quota_probes
+            .retain(|_, owner| owner.0 != account);
         self.snapshot.accounts.remove(index);
         self.snapshot
             .runtimes
@@ -399,6 +630,10 @@ mod tests {
                     name: "合成账号".into(),
                     note: String::new(),
                     last_used_at: 0,
+                    tags: Vec::new(),
+                    group_name: None,
+                    pinned: false,
+                    sort_order: 0,
                 })
                 .collect(),
         );
@@ -421,12 +656,153 @@ mod tests {
     }
 
     #[test]
+    fn quota_probe_is_account_tab_scoped_and_closed_tabs_ignore_late_callbacks() {
+        let mut registry = two_accounts_with_tabs();
+        registry.begin_quota_probe(A, T, U).unwrap();
+        assert_eq!(
+            registry
+                .snapshot
+                .runtimes
+                .iter()
+                .find(|runtime| runtime.account_id == A)
+                .unwrap()
+                .quota
+                .as_ref()
+                .unwrap()
+                .state,
+            "checking"
+        );
+        assert!(
+            registry
+                .snapshot
+                .runtimes
+                .iter()
+                .find(|runtime| runtime.account_id == B)
+                .unwrap()
+                .quota
+                .is_none()
+        );
+        let result = || crate::browser::quota::QuotaProbeResult {
+            nonce: U.into(),
+            state: "available",
+            remaining_percent: Some(37),
+            safe_message: None,
+        };
+        assert!(!registry.complete_quota_probe(B, U, result()));
+        assert!(registry.complete_quota_probe(A, T, result()));
+        assert_eq!(
+            registry
+                .snapshot
+                .runtimes
+                .iter()
+                .find(|runtime| runtime.account_id == A)
+                .unwrap()
+                .quota
+                .as_ref()
+                .unwrap()
+                .remaining_percent,
+            Some(37)
+        );
+        assert!(!registry.complete_quota_probe(A, T, result()));
+
+        registry.begin_quota_probe(A, T, U).unwrap();
+        assert!(registry.forget_tab(A, T));
+        assert!(!registry.complete_quota_probe(A, T, result()));
+        assert_eq!(
+            registry
+                .snapshot
+                .runtimes
+                .iter()
+                .find(|runtime| runtime.account_id == A)
+                .unwrap()
+                .quota
+                .as_ref()
+                .unwrap()
+                .state,
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn session_probe_is_account_tab_scoped_and_stale_callbacks_are_ignored() {
+        let mut registry = two_accounts_with_tabs();
+        registry.begin_session_probe(A, T, U).unwrap();
+        assert_eq!(registry.snapshot.runtimes[0].session_status, "checking");
+        assert!(registry.begin_session_probe(A, T, B).is_err());
+        let result = logic::parse_session_probe_url(&format!(
+            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=&avatar=&state=unknown&remaining=&code=unsupported"
+        ))
+        .unwrap();
+        assert!(registry.complete_session_probe(A, T, result));
+        assert_eq!(registry.snapshot.runtimes[0].session_status, "confirmed");
+        assert_eq!(registry.snapshot.runtimes[0].workspace_status, "assigned");
+        assert_eq!(registry.snapshot.runtimes[0].vm_state, "RUNNING");
+        assert_eq!(registry.snapshot.runtimes[1].session_status, "unknown");
+        let stale = logic::parse_session_probe_url(&format!(
+            "muse-status://result/{U}?auth=reauthRequired&workspace=unknown&vm=unknown&name=&avatar=&state=unknown&remaining=&code=reauth"
+        ))
+        .unwrap();
+        assert!(!registry.complete_session_probe(A, T, stale));
+    }
+
+    #[test]
+    fn account_probe_reports_quota_for_the_owning_tab_without_renaming_the_account() {
+        let mut registry = two_accounts_with_tabs();
+        let alias = registry.snapshot.accounts[0].name.clone();
+        registry.begin_session_probe(A, T, U).unwrap();
+        let result = || {
+            logic::parse_session_probe_url(&format!(
+            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
+        )).expect("valid combined probe result")
+        };
+        assert!(!registry.complete_session_probe(B, U, result()));
+        assert!(registry.complete_session_probe(A, T, result()));
+        let data = serde_json::to_value(&registry.snapshot).unwrap();
+        assert_eq!(data["runtimes"][0]["quota"]["remainingPercent"], 37);
+        assert_eq!(
+            data["runtimes"][0]["museProfile"]["displayName"],
+            "Muse User"
+        );
+        assert!(data["runtimes"][1].get("museProfile").is_none());
+        assert!(data["runtimes"][1].get("quota").is_none());
+        assert_eq!(registry.snapshot.accounts[0].name, alias);
+        assert!(!registry.complete_session_probe(A, T, result()));
+    }
+
+    #[test]
+    fn a_tab_cancelled_or_closed_mid_probe_cannot_apply_a_delayed_result() {
+        let mut registry = two_accounts_with_tabs();
+        registry.begin_session_probe(A, T, U).unwrap();
+        assert!(registry.begin_quota_probe(A, T, T).is_err());
+        registry.cancel_probes(B, T);
+        assert_eq!(registry.snapshot.runtimes[0].session_status, "checking");
+        registry.cancel_probes(A, T);
+        assert_eq!(registry.snapshot.runtimes[0].session_status, "error");
+        let stale = logic::parse_session_probe_url(&format!(
+            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
+        )).unwrap();
+        assert!(!registry.complete_session_probe(A, T, stale));
+        assert!(registry.snapshot.runtimes[0].muse_profile.is_none());
+        registry.begin_session_probe(A, T, U).unwrap();
+        assert!(registry.forget_tab(A, T));
+        assert!(!registry.fail_session_probe(A, T, U, "timeout"));
+        assert_eq!(
+            registry.snapshot.runtimes[0].quota.as_ref().unwrap().state,
+            "unknown"
+        );
+    }
+
+    #[test]
     fn startup_reports_pending_in_page_login_without_claiming_an_outcome() {
         let r = Registry::new(vec![Account {
             id: A.into(),
             name: "合成账号".into(),
             note: String::new(),
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         }]);
         assert_eq!(r.snapshot.runtimes[0].session_status, "unknown");
         assert!(r.snapshot.active_account_id.is_none());
@@ -781,6 +1157,10 @@ mod tests {
             name: "合成账号".into(),
             note: String::new(),
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         }]);
         assert!(r.snapshot.tabs.is_empty());
         assert!(r.snapshot.active_account_id.is_none());
@@ -815,6 +1195,10 @@ mod tests {
                     name: "合成账号".into(),
                     note: String::new(),
                     last_used_at: 0,
+                    tags: Vec::new(),
+                    group_name: None,
+                    pinned: false,
+                    sort_order: 0,
                 })
                 .collect(),
         );

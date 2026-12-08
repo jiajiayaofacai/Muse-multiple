@@ -32,6 +32,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   const results = [];
   const passed = label => { results.push(label); console.log(`PASS ${label}`); };
   const initial = await snapshot();
+  assert.equal(initial.accounts.length, 0, 'Use a new empty scratch profile for this probe');
   assert(initial.diagnostics.some(entry => entry.code === 'login_verification_pending'));
   assert(!initial.diagnostics.some(entry => entry.code === 'authentication_gate_blocked'));
   assert.doesNotMatch(initial.gateStatus, /^BLOCKED/);
@@ -333,6 +334,56 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   assert(!(await fs.readdir(dataRoot)).some(name => name.startsWith(`pending-profile-delete-${c.id}-`)));
   assert((await snapshot()).accounts.some(account => account.id === b.id));
   passed('manual sleep/wake, close-all retention, cleanup retry, and UUID-scoped deletion preserve unrelated B');
+  const probeTab = second;
+  await act({ type: 'activateTab', accountId: b.id, tabId: probeTab.tab.id });
+  const source = 'https://muse.ai';
+  const chunk = '/_next/static/chunks/subscription-fixture.js';
+  const actionId = 'fedcba9876543210fedcba9876543210';
+  const name = '原生合成昵称';
+  let signedIn = true;
+  let quotaReads = 0;
+  const png = Buffer.from(await probeTab.page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]), 'base64');
+  // All page requests in this test are fulfilled locally or rejected. No Muse traffic or login.
+  await probeTab.page.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== source) return route.abort();
+    if (url.pathname === '/api/session') return route.fulfill(signedIn
+      ? { json: { status: 'assigned', vm_state: 'RUNNING', muse_profile: { name, profile_picture_url: '/fixture.png' } } }
+      : { status: 401, body: '' });
+    if (url.pathname === '/fixture.png') return route.fulfill({ contentType: 'image/png', body: png });
+    if (url.pathname === chunk) return route.fulfill({ contentType: 'application/javascript', body: `/* createServerReference("${actionId}",a,void 0,b,"fetchSubscriptionAction") */` });
+    if (url.pathname === '/' && request.method() === 'GET') return route.fulfill({ contentType: 'text/html', body: `<title>Synthetic profile</title><script src="${chunk}"></script>` });
+    if (url.pathname === '/' && request.headers()['next-action'] === actionId) {
+      ++quotaReads;
+      return route.fulfill({ contentType: 'text/x-component', body: '1:{"usage":{"percentUsed":63}}' });
+    }
+    return route.abort();
+  });
+  await probeTab.page.goto(source);
+  await waitFor(async () => (await snapshot()).tabs.find(tab => tab.id === probeTab.tab.id)?.displayUrl === source, 'synthetic Muse tab registered');
+  const rowA = shell.locator(`.account-row[data-id="${a.id}"]`);
+  const rowB = shell.locator(`.account-row[data-id="${b.id}"]`);
+  const probeFromMenu = async () => {
+    shell.once('dialog', dialog => dialog.message().includes('余额') ? dialog.accept() : dialog.dismiss());
+    await shell.getByRole('button', { name: `${b.name} 的账号操作` }).click();
+    await shell.getByRole('menuitem', { name: '探测账号' }).click();
+  };
+  await probeFromMenu();
+  await waitFor(async () => (await rowB.textContent()).includes('余额：37%'), 'combined native result shown');
+  assert.equal(await rowB.locator('.account-name').textContent(), b.name);
+  assert((await rowB.textContent()).includes(`Muse：${name}`));
+  await waitFor(() => rowB.evaluate(row => row.querySelector('img')?.naturalWidth === 40), 'native PNG thumbnail decoded');
+  assert.doesNotMatch(await rowA.textContent(), /37%|原生合成昵称/);
+  assert.equal(quotaReads, 1);
+  passed('account menu shows scoped quota, Muse name and decoded thumbnail without renaming B or changing A');
+  signedIn = false;
+  await probeFromMenu();
+  await waitFor(async () => (await snapshot()).runtimes.find(item => item.accountId === b.id)?.sessionStatus === 'reauthRequired', 'synthetic 401 applied');
+  await waitFor(async () => (await rowB.textContent()).includes('余额：未知'), '401 clears prior balance');
+  assert.doesNotMatch(await rowB.textContent(), /37%|原生合成昵称/);
+  assert.equal(await rowB.locator('img').count(), 0);
+  passed('a subsequent session 401 clears stale quota and avatar/name in the native shell');
   console.log(JSON.stringify({ results, inlineLogin: 'pending-real-user-verification', connectorNewWindows: 'native-synthetic-verified', realMuseAuthentication: 'not-tested', realConnector: 'not-tested' }, null, 2));
   for (const accountBrowser of accountBrowsers.values()) await accountBrowser.close();
   await browser.close();
