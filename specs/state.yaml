@@ -203,3 +203,12 @@ cumulative_round:
     remote: "cumulative-feature-commit-d0a5ab0-pushed-to-draft-PR6; not-merged"
     main_worktree: "preserved-untouched"
     release: "not-merged-not-published"
+account_probe_round:
+  red_regression_commit: "8dc1071"
+  behavior: "confirmed account menu probe combines session, remaining subscription quota and optional current Muse name/avatar; dashboard quota-only refresh preserved"
+  account_boundary: "account UUID + source tab + one-time request; cancel stale replies; no persistent profile fields, alias changes or new IPC permissions"
+  verification:
+    frontend: "typecheck, lint, production build; 232 Vitest, 88.67% statements and 81.40% branches; original 80% thresholds"
+    fixtures: "12 site/script tests, 4 connector tests, 2 Edge E2Es passed"
+    native: "fmt, clippy, 65 Rust tests, debug build; 21 fresh-profile WebView2 checks passed, including menu-to-thumbnail result and 401 clearing"
+  not_verified: "actual Muse subscription and identity field availability; real A/B sessions and restart recovery; installer testing"

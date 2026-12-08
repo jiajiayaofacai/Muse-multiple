@@ -190,17 +190,25 @@ pub(crate) fn proxy_server(proxy: &super::model::ProxySettings) -> Option<String
     Some(format!("{}://{}:{}", proxy.scheme, host, proxy.port))
 }
 
-pub(crate) struct SessionProbeResult {
+pub(super) struct SessionProbeResult {
     pub nonce: String,
     pub session_status: &'static str,
     pub workspace_status: &'static str,
     pub vm_state: &'static str,
+    pub profile: Option<super::model::MuseProfile>,
+    pub quota: super::model::AccountQuota,
 }
 
-pub(crate) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
-    use std::collections::HashMap;
+pub(super) fn probe_fields(
+    input: &str,
+    scheme: &str,
+    count: usize,
+) -> Option<(String, std::collections::HashMap<String, String>)> {
+    if input.len() > 32_768 {
+        return None;
+    }
     let url = tauri::Url::parse(input).ok()?;
-    if url.scheme() != "muse-status"
+    if url.scheme() != scheme
         || url.host_str() != Some("result")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -209,23 +217,25 @@ pub(crate) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
     {
         return None;
     }
-    let segments = url.path_segments()?.collect::<Vec<_>>();
-    if segments.len() != 1 || !canonical_id(segments[0]) {
+    let nonce = url.path().strip_prefix('/')?;
+    if !canonical_id(nonce) {
         return None;
     }
-    let pairs = url.query_pairs().collect::<Vec<_>>();
-    if pairs.len() != 3 {
-        return None;
-    }
-    let mut values = HashMap::new();
-    for (key, value) in pairs {
-        if values
-            .insert(key.into_owned(), value.into_owned())
-            .is_some()
+    let mut values = std::collections::HashMap::new();
+    for (key, value) in url.query_pairs() {
+        if values.len() >= count
+            || values
+                .insert(key.into_owned(), value.into_owned())
+                .is_some()
         {
             return None;
         }
     }
+    (values.len() == count).then(|| (nonce.to_owned(), values))
+}
+
+pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
+    let (nonce, values) = probe_fields(input, "muse-status", 8)?;
     let session_status = match values.get("auth")?.as_str() {
         "confirmed" => "confirmed",
         "reauthRequired" => "reauthRequired",
@@ -246,12 +256,51 @@ pub(crate) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
         "unknown" => "unknown",
         _ => return None,
     };
+    let display_name = account_name(values.get("name")?)
+        .ok()
+        .filter(|name| !name.contains('@'));
+    let avatar_data_url = validated_avatar(values.get("avatar")?);
+    let profile = (session_status != "reauthRequired"
+        && (display_name.is_some() || avatar_data_url.is_some()))
+    .then_some(super::model::MuseProfile {
+        display_name,
+        avatar_data_url,
+    });
+    let mut quota = super::quota::parse_fields(
+        values.get("state")?,
+        values.get("remaining")?,
+        values.get("code")?,
+    )
+    .unwrap_or_else(|| super::quota::unknown("unsupported"));
+    if session_status == "reauthRequired" {
+        quota = super::quota::unknown("reauth");
+    }
     Some(SessionProbeResult {
-        nonce: segments[0].to_owned(),
+        nonce,
         session_status,
         workspace_status,
         vm_state,
+        profile,
+        quota,
     })
+}
+
+fn validated_avatar(input: &str) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    if input.len() > 10_000 {
+        return None;
+    }
+    let png = STANDARD
+        .decode(input.strip_prefix("data:image/png;base64,")?)
+        .ok()?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        || !png.ends_with(b"\0\0\0\0IEND\xaeB`\x82")
+    {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    ((1..=64).contains(&width) && (1..=64).contains(&height)).then(|| input.to_owned())
 }
 
 #[cfg(test)]
@@ -259,6 +308,45 @@ mod tests {
     use super::*;
     const A: &str = "6ee7080e-e0ba-4a70-bd01-df306c2d351f";
     const B: &str = "194b5aa2-c1f4-45c3-9e00-ab0637999e4e";
+
+    #[test]
+    fn combined_probe_rejects_remote_avatars_and_keeps_valid_fields() {
+        let make = |auth: &str, name: &str, avatar: &str, amount: &str| {
+            let mut url = tauri::Url::parse(&format!("muse-status://result/{A}")).unwrap();
+            url.query_pairs_mut().extend_pairs([
+                ("auth", auth),
+                ("workspace", "assigned"),
+                ("vm", "RUNNING"),
+                ("name", name),
+                ("avatar", avatar),
+                ("state", "available"),
+                ("remaining", amount),
+                ("code", ""),
+            ]);
+            parse_session_probe_url(url.as_str()).unwrap()
+        };
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        let valid = make("confirmed", "  测试账号  ", png, "37");
+        assert_eq!(valid.quota.remaining_percent, Some(37));
+        let profile = valid.profile.unwrap();
+        assert_eq!(profile.display_name.as_deref(), Some("测试账号"));
+        assert_eq!(profile.avatar_data_url.as_deref(), Some(png));
+        let unsafe_data = make(
+            "confirmed",
+            "fixture@example.test",
+            "https://muse.ai/avatar.png",
+            "101",
+        );
+        assert!(unsafe_data.profile.is_none());
+        assert_eq!(unsafe_data.quota.state, "unknown");
+        let logged_out = make("reauthRequired", "测试账号", png, "37");
+        assert!(logged_out.profile.is_none());
+        assert_eq!(logged_out.quota.remaining_percent, None);
+        assert!(
+            parse_session_probe_url(&format!("muse-status://result/{A}?{}", "a".repeat(33_000)))
+                .is_none()
+        );
+    }
 
     #[test]
     fn name_trim_and_unicode() {

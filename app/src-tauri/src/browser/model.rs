@@ -50,6 +50,13 @@ pub struct AccountQuota {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MuseProfile {
+    pub display_name: Option<String>,
+    pub avatar_data_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Runtime {
     pub account_id: String,
     pub lifecycle: &'static str,
@@ -62,6 +69,8 @@ pub struct Runtime {
     pub protection_reasons: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota: Option<AccountQuota>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muse_profile: Option<MuseProfile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

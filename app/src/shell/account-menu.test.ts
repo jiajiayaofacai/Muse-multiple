@@ -36,10 +36,11 @@ describe('账号菜单操作模型', () => {
   });
   it('不存在的账号不生成菜单', () => expect(accountMenuModel(snapshot, 'missing')).toBeNull());
 });
-  it('菜单只提供会话检查操作，不显示状态或接口来源', () => {
+  it('探测进行时不重复发起，同一入口也受独立额度刷新的约束', () => {
     const checking = { ...snapshot, runtimes: snapshot.runtimes.map(runtime => ({ ...runtime, sessionStatus: 'checking' as const })) };
     const item = accountMenuModel(checking, 'a')?.items.find(candidate => candidate.action === 'check-account-session');
-    expect(item?.label).toBe('检查 Muse 会话状态');
-    expect(item?.short).toBe('检查');
-    expect(`${item?.label} ${item?.short}`).not.toMatch(/登录状态|参考接口|非官方/);
+    expect(item?.label).toBe('探测账号');
+    expect(item?.enabled).toBe(false);
+    const quotaChecking = { ...snapshot, runtimes: snapshot.runtimes.map(runtime => ({ ...runtime, quota: { state: 'checking' as const, remainingPercent: null, checkedAt: null, safeMessage: null } })) };
+    expect(accountMenuModel(quotaChecking, 'a')?.items.find(candidate => candidate.action === 'check-account-session')?.enabled).toBe(false);
   });

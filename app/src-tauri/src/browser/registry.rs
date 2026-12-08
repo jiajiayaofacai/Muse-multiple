@@ -72,6 +72,7 @@ impl Registry {
                 active_tab_id: None,
                 protection_reasons: Vec::new(),
                 quota: None,
+                muse_profile: None,
             })
             .collect();
         let mut registry = Self {
@@ -133,12 +134,7 @@ impl Registry {
         nonce: &str,
     ) -> Result<(), AppError> {
         self.tab(account, tab)?;
-        if !logic::canonical_id(nonce)
-            || self
-                .pending_session_probes
-                .values()
-                .any(|owner| owner.0 == account)
-        {
+        if !logic::canonical_id(nonce) || self.probing(account) {
             return Err(AppError::new(
                 "session_probe_busy",
                 "此账号已有会话检查进行中",
@@ -155,6 +151,8 @@ impl Registry {
         runtime.session_checked_at = None;
         runtime.workspace_status = "unknown";
         runtime.vm_state = "unknown";
+        runtime.muse_profile = None;
+        runtime.quota = Some(super::quota::checking());
         self.pending_session_probes
             .insert(nonce.to_owned(), (account.to_owned(), tab.to_owned()));
         self.changed();
@@ -187,6 +185,8 @@ impl Registry {
             runtime.session_checked_at = Some(now());
             runtime.workspace_status = result.workspace_status;
             runtime.vm_state = result.vm_state;
+            runtime.quota = Some(result.quota);
+            runtime.muse_profile = result.profile;
             self.changed();
             true
         } else {
@@ -194,7 +194,13 @@ impl Registry {
         }
     }
 
-    pub fn fail_session_probe(&mut self, account: &str, tab: &str, nonce: &str) -> bool {
+    pub fn fail_session_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+        code: &str,
+    ) -> bool {
         if self
             .pending_session_probes
             .get(nonce)
@@ -214,12 +220,39 @@ impl Registry {
             runtime.session_checked_at = Some(now());
             runtime.workspace_status = "unknown";
             runtime.vm_state = "unknown";
+            runtime.quota = Some(super::quota::unknown(code));
             self.changed();
             true
         } else {
             false
         }
     }
+    fn probing(&self, account: &str) -> bool {
+        self.pending_session_probes
+            .values()
+            .chain(self.pending_quota_probes.values())
+            .any(|owner| owner.0 == account)
+    }
+
+    pub fn cancel_probes(&mut self, account: &str, tab: &str) {
+        if let Some(nonce) = self
+            .pending_session_probes
+            .iter()
+            .find(|(_, owner)| owner.0 == account && owner.1 == tab)
+            .map(|(nonce, _)| nonce.clone())
+        {
+            self.fail_session_probe(account, tab, &nonce, "network");
+        }
+        if let Some(nonce) = self
+            .pending_quota_probes
+            .iter()
+            .find(|(_, owner)| owner.0 == account && owner.1 == tab)
+            .map(|(nonce, _)| nonce.clone())
+        {
+            self.fail_quota_probe(account, tab, &nonce, "network");
+        }
+    }
+
     pub fn begin_quota_probe(
         &mut self,
         account: &str,
@@ -227,12 +260,7 @@ impl Registry {
         nonce: &str,
     ) -> Result<(), AppError> {
         self.tab(account, tab)?;
-        if !logic::canonical_id(nonce)
-            || self
-                .pending_quota_probes
-                .values()
-                .any(|owner| owner.0 == account)
-        {
+        if !logic::canonical_id(nonce) || self.probing(account) {
             return Err(AppError::new(
                 "quota_probe_busy",
                 "此账号已有额度刷新正在进行",
@@ -244,12 +272,7 @@ impl Registry {
             .iter_mut()
             .find(|runtime| runtime.account_id == account)
             .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))?;
-        runtime.quota = Some(AccountQuota {
-            state: "checking",
-            remaining_percent: None,
-            checked_at: None,
-            safe_message: None,
-        });
+        runtime.quota = Some(super::quota::checking());
         self.pending_quota_probes
             .insert(nonce.to_owned(), (account.to_owned(), tab.to_owned()));
         self.changed();
@@ -419,27 +442,7 @@ impl Registry {
         };
         let removed = self.snapshot.tabs.remove(index);
         self.pending_popups.remove(tab);
-        self.pending_session_probes
-            .retain(|_, owner| owner.0 != account || owner.1 != tab);
-        let cancelled_quota = self
-            .pending_quota_probes
-            .values()
-            .any(|owner| owner.0 == account && owner.1 == tab);
-        self.pending_quota_probes
-            .retain(|_, owner| owner.0 != account || owner.1 != tab);
-        if cancelled_quota
-            && let Some(runtime) = self
-                .snapshot
-                .runtimes
-                .iter_mut()
-                .find(|runtime| runtime.account_id == account)
-            && runtime
-                .quota
-                .as_ref()
-                .is_some_and(|quota| quota.state == "checking")
-        {
-            runtime.quota = Some(super::quota::unknown("network"));
-        }
+        self.cancel_probes(account, tab);
         self.closing.remove(tab);
         let replacement = removed
             .opener_tab_id
@@ -727,7 +730,7 @@ mod tests {
         assert_eq!(registry.snapshot.runtimes[0].session_status, "checking");
         assert!(registry.begin_session_probe(A, T, B).is_err());
         let result = logic::parse_session_probe_url(&format!(
-            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING"
+            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=&avatar=&state=unknown&remaining=&code=unsupported"
         ))
         .unwrap();
         assert!(registry.complete_session_probe(A, T, result));
@@ -736,7 +739,7 @@ mod tests {
         assert_eq!(registry.snapshot.runtimes[0].vm_state, "RUNNING");
         assert_eq!(registry.snapshot.runtimes[1].session_status, "unknown");
         let stale = logic::parse_session_probe_url(&format!(
-            "muse-status://result/{U}?auth=reauthRequired&workspace=unknown&vm=unknown"
+            "muse-status://result/{U}?auth=reauthRequired&workspace=unknown&vm=unknown&name=&avatar=&state=unknown&remaining=&code=reauth"
         ))
         .unwrap();
         assert!(!registry.complete_session_probe(A, T, stale));
@@ -747,18 +750,46 @@ mod tests {
         let mut registry = two_accounts_with_tabs();
         let alias = registry.snapshot.accounts[0].name.clone();
         registry.begin_session_probe(A, T, U).unwrap();
-        let result = || logic::parse_session_probe_url(&format!(
+        let result = || {
+            logic::parse_session_probe_url(&format!(
             "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
-        )).expect("valid combined probe result");
+        )).expect("valid combined probe result")
+        };
         assert!(!registry.complete_session_probe(B, U, result()));
         assert!(registry.complete_session_probe(A, T, result()));
         let data = serde_json::to_value(&registry.snapshot).unwrap();
         assert_eq!(data["runtimes"][0]["quota"]["remainingPercent"], 37);
-        assert_eq!(data["runtimes"][0]["museProfile"]["displayName"], "Muse User");
+        assert_eq!(
+            data["runtimes"][0]["museProfile"]["displayName"],
+            "Muse User"
+        );
         assert!(data["runtimes"][1].get("museProfile").is_none());
         assert!(data["runtimes"][1].get("quota").is_none());
         assert_eq!(registry.snapshot.accounts[0].name, alias);
         assert!(!registry.complete_session_probe(A, T, result()));
+    }
+
+    #[test]
+    fn a_tab_cancelled_or_closed_mid_probe_cannot_apply_a_delayed_result() {
+        let mut registry = two_accounts_with_tabs();
+        registry.begin_session_probe(A, T, U).unwrap();
+        assert!(registry.begin_quota_probe(A, T, T).is_err());
+        registry.cancel_probes(B, T);
+        assert_eq!(registry.snapshot.runtimes[0].session_status, "checking");
+        registry.cancel_probes(A, T);
+        assert_eq!(registry.snapshot.runtimes[0].session_status, "error");
+        let stale = logic::parse_session_probe_url(&format!(
+            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
+        )).unwrap();
+        assert!(!registry.complete_session_probe(A, T, stale));
+        assert!(registry.snapshot.runtimes[0].muse_profile.is_none());
+        registry.begin_session_probe(A, T, U).unwrap();
+        assert!(registry.forget_tab(A, T));
+        assert!(!registry.fail_session_probe(A, T, U, "timeout"));
+        assert_eq!(
+            registry.snapshot.runtimes[0].quota.as_ref().unwrap().state,
+            "unknown"
+        );
     }
 
     #[test]

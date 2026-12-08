@@ -4,7 +4,7 @@ use super::{
     registry::{self, Registry},
     views,
 };
-use std::{collections::HashMap, thread, time::Duration};
+use std::{thread, time::Duration};
 use tauri::AppHandle;
 use uuid::Uuid;
 
@@ -17,35 +17,58 @@ pub(super) struct QuotaProbeResult {
     pub safe_message: Option<String>,
 }
 
-const SCRIPT: &str = r#"(()=>{const nonce='__NONCE__';let done=false;let timer;const report=(state,remaining='',code='')=>{if(done)return;done=true;clearTimeout(timer);location.href='muse-quota://result/'+nonce+'?'+new URLSearchParams({state,remaining,code})};timer=setTimeout(()=>report('unknown','','timeout'),12000);const parse=(body)=>{for(const line of body.split(/\n/)){const at=line.search(/[\[{]/);if(at<0)continue;try{const root=JSON.parse(line.slice(at));const visit=(v,d=0)=>{if(!v||d>5)return null;if(Array.isArray(v)){for(const x of v){const r=visit(x,d+1);if(r)return r}return null}if(typeof v==='object'){const s=v.subscription&&v.subscription.usage?v.subscription:v;const u=s.usage;if(u&&typeof u==='object'&&('percentUsed'in u||'percent_used'in u||'state'in u||'quotaStatus'in u||'quota_status'in u)){const state=String(u.state||'');const status=String(u.quotaStatus||u.quota_status||'');if(state==='UNLIMITED')return {state:'unlimited',remaining:''};const raw=u.percentUsed??u.percent_used;if(raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(Number(raw)))return {state:Number(raw)>=100||status==='DEPLETED'?'depleted':'available',remaining:String(Math.max(0,Math.min(100,Math.round(100-Number(raw)))))};if(status==='DEPLETED')return {state:'depleted',remaining:'0'};if(status==='LOW'||status==='NORMAL')return {state:'available',remaining:''}}for(const x of Object.values(v)){const r=visit(x,d+1);if(r)return r}}return null};const found=visit(root);if(found)return found}catch(_){}}return null};(async()=>{try{const home=await fetch('/',{credentials:'include',cache:'no-store',redirect:'error'});if(home.status===401){report('unknown','','reauth');return}if(!home.ok)throw Error();const html=await home.text();const paths=[...new Set(html.match(/\/_next\/static\/[^"' ]+\.js/g)||[])].slice(0,12);let action=null;for(const path of paths){const r=await fetch(path,{credentials:'include',cache:'force-cache',redirect:'error'});if(!r.ok)continue;const js=await r.text();const pos=js.indexOf('fetchSubscriptionAction');if(pos<0)continue;const chunk=js.slice(Math.max(0,pos-260),pos);const maker=chunk.lastIndexOf('createServerReference');if(maker<0)continue;const ids=chunk.slice(maker).match(/["']([a-f0-9]{32,64})["']/g);if(ids?.length){action=ids[ids.length-1].slice(1,-1);break}}if(!action){report('unknown','','unsupported');return}const response=await fetch('/',{method:'POST',credentials:'include',redirect:'error',headers:{'Accept':'text/x-component','Content-Type':'text/plain;charset=UTF-8','Next-Action':action},body:'[{"includeAgreement":true}]'});if(response.status===401){report('unknown','','reauth');return}if(!response.ok)throw Error();const found=parse(await response.text());if(!found){report('unknown','','unsupported');return}report(found.state,found.remaining)}catch(_){report('unknown','','network')}})()})();"#;
+const SCRIPT: &str = include_str!("account-probe.js");
 
-pub(super) fn refresh(app: &AppHandle, account: &str, tab: &str) -> Result<(), AppError> {
+pub(super) enum Probe {
+    Account,
+    Quota,
+}
+
+pub(super) fn probe(
+    app: &AppHandle,
+    account: &str,
+    tab: &str,
+    kind: Probe,
+) -> Result<(), AppError> {
     let view = views::get(app, account, tab)?;
     let current = view.url().map_err(AppError::native)?;
-    if current.scheme() != "https" || current.host_str() != Some("muse.ai") {
+    if current.origin().ascii_serialization() != "https://muse.ai"
+        || !current.username().is_empty()
+        || current.password().is_some()
+    {
         return Err(AppError::new(
-            "quota_probe_wrong_page",
-            "额度检查仅支持当前 Muse 主站标签",
+            "probe_wrong_page",
+            "请先在该账号打开 Muse 主站标签",
         ));
     }
     let nonce = Uuid::new_v4().to_string();
-    registry::lock(app)?.begin_quota_probe(account, tab, &nonce)?;
-    if let Err(error) = view.eval(SCRIPT.replace("__NONCE__", &nonce)) {
+    let full = matches!(kind, Probe::Account);
+    {
+        let mut registry = registry::lock(app)?;
+        if full {
+            registry.begin_session_probe(account, tab, &nonce)?;
+        } else {
+            registry.begin_quota_probe(account, tab, &nonce)?;
+        }
+    }
+    let fail = move |r: &mut Registry, account: &str, tab: &str, nonce: &str, code| {
+        if full {
+            r.fail_session_probe(account, tab, nonce, code)
+        } else {
+            r.fail_quota_probe(account, tab, nonce, code)
+        }
+    };
+    if let Err(error) = view.eval(format!("{SCRIPT}('{nonce}', {full});")) {
         if let Ok(mut registry) = registry::lock(app) {
-            registry.fail_quota_probe(account, tab, &nonce, "network");
+            fail(&mut registry, account, tab, &nonce, "network");
         }
         return Err(AppError::native(error));
     }
-    let timeout_app = app.clone();
-    let timeout_account = account.to_owned();
-    let timeout_tab = tab.to_owned();
+    let (app, account, tab) = (app.clone(), account.to_owned(), tab.to_owned());
     thread::spawn(move || {
         thread::sleep(PROBE_TIMEOUT);
-        let completed = registry::lock(&timeout_app).is_ok_and(|mut registry| {
-            registry.fail_quota_probe(&timeout_account, &timeout_tab, &nonce, "timeout")
-        });
-        if completed {
-            let _ = views::emit(&timeout_app);
+        if registry::lock(&app).is_ok_and(|mut r| fail(&mut r, &account, &tab, &nonce, "timeout")) {
+            let _ = views::emit(&app);
         }
     });
     Ok(())
@@ -58,46 +81,36 @@ pub(super) fn complete(registry: &mut Registry, account: &str, tab: &str, input:
 }
 
 fn parse(input: &str) -> Option<QuotaProbeResult> {
-    let url = tauri::Url::parse(input).ok()?;
-    if url.scheme() != "muse-quota"
-        || url.host_str() != Some("result")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
-    }
-    let nonce = url.path_segments()?.collect::<Vec<_>>();
-    if nonce.len() != 1 || !super::logic::canonical_id(nonce[0]) {
-        return None;
-    }
-    let pairs = url.query_pairs().collect::<Vec<_>>();
-    if pairs.len() != 3 {
-        return None;
-    }
-    let mut values = HashMap::new();
-    for (key, value) in pairs {
-        if values
-            .insert(key.into_owned(), value.into_owned())
-            .is_some()
-        {
-            return None;
-        }
-    }
-    let state = match values.get("state")?.as_str() {
+    let (nonce, fields) = super::logic::probe_fields(input, "muse-quota", 3)?;
+    let quota = parse_fields(
+        fields.get("state")?,
+        fields.get("remaining")?,
+        fields.get("code")?,
+    )?;
+    Some(QuotaProbeResult {
+        nonce,
+        state: quota.state,
+        remaining_percent: quota.remaining_percent,
+        safe_message: quota.safe_message,
+    })
+}
+
+pub(super) fn parse_fields(state: &str, remaining: &str, code: &str) -> Option<AccountQuota> {
+    let state = match state {
         "available" => "available",
         "unlimited" => "unlimited",
         "depleted" => "depleted",
         "unknown" => "unknown",
         _ => return None,
     };
-    let raw_remaining = values.get("remaining")?;
-    let remaining_percent = if raw_remaining.is_empty() {
+    let remaining_percent = if remaining.is_empty() {
         None
     } else {
-        let value = raw_remaining.parse::<u8>().ok()?;
-        (value <= 100).then_some(value)
+        let value = remaining.parse::<u8>().ok()?;
+        if value > 100 {
+            return None;
+        }
+        Some(value)
     };
     if state == "available" && remaining_percent == Some(0)
         || state == "depleted" && remaining_percent != Some(0)
@@ -106,27 +119,42 @@ fn parse(input: &str) -> Option<QuotaProbeResult> {
     {
         return None;
     }
-    let safe_message = match values.get("code")?.as_str() {
-        "" => None,
-        "timeout" => Some("额度查询超时；不会据此判断账号已退出".to_owned()),
-        "reauth" => Some("Muse 要求重新认证；请在该账号页面完成登录".to_owned()),
-        "unsupported" => Some("当前 Muse 页面没有可识别的额度数据".to_owned()),
-        "network" | "quota" => Some("额度查询失败；网络错误不代表账号已退出".to_owned()),
-        _ => return None,
+    if !code.is_empty() && state != "unknown" {
+        return None;
+    }
+    let safe_message = if code.is_empty() {
+        None
+    } else {
+        if !matches!(
+            code,
+            "timeout" | "reauth" | "unsupported" | "network" | "quota"
+        ) {
+            return None;
+        }
+        unknown(code).safe_message
     };
-    Some(QuotaProbeResult {
-        nonce: nonce[0].to_owned(),
+    Some(AccountQuota {
         state,
         remaining_percent,
+        checked_at: Some(registry::now()),
         safe_message,
     })
+}
+
+pub(super) fn checking() -> AccountQuota {
+    AccountQuota {
+        state: "checking",
+        remaining_percent: None,
+        checked_at: None,
+        safe_message: None,
+    }
 }
 
 fn known_remaining(quota: &AccountQuota, now: u64) -> Option<u8> {
     if quota.state == "checking"
         || quota
             .checked_at
-            .is_none_or(|checked| now.saturating_sub(checked) > QUOTA_MAX_AGE_MS)
+            .is_none_or(|checked| checked > now || now - checked > QUOTA_MAX_AGE_MS)
     {
         return None;
     }

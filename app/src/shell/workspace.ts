@@ -1,8 +1,8 @@
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountMetadata, acceptSnapshot, navigationUrl } from '../features/workspace-state';
-import { dashboardPage, homePage, settingsPage } from '../features/pages';
+import { accountMetadata, acceptSnapshot, isMuseTab, navigationUrl, quotaBalance } from '../features/workspace-state';
+import { accountAvatar, dashboardPage, homePage, settingsPage } from '../features/pages';
 import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
 import { createVideoCanvas } from '../features/video-canvas';
@@ -183,7 +183,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       const isSelected = account.id === selected;
       const organization = [...(account.groupName ? [account.groupName] : []), ...(account.tags ?? []).map(tag => `#${tag}`)].join(' · ');
       const note = [account.note, organization].filter(Boolean).join(' · ');
-      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" title="${esc(account.name)}${isSelected ? ' · 当前账号' : ''}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}><span class="avatar">${esc(Array.from(account.name)[0] ?? 'M')}</span><span class="account-copy"><span class="account-name">${esc(account.name)}${account.pinned ? ' · 置顶' : ''}</span>${note ? `<small class="account-note">${esc(note)}</small>` : ''}</span>${isSelected ? '<span class="current-label">当前</span>' : ''}</button><button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${esc(account.name)} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="更多账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
+      const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
+      const { quota, museProfile } = runtime ?? {};
+      const summary = quota ? `余额：${quotaBalance(quota)}` : '';
+      const museName = museProfile?.displayName ? `Muse：${museProfile.displayName}` : '';
+      const details = [summary, museName, quota?.safeMessage].filter(Boolean).join(' · ');
+      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" title="${esc([account.name, isSelected ? '当前账号' : '', details].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>${accountAvatar(account.name, museProfile?.avatarDataUrl)}<span class="account-copy"><span class="account-name">${esc(account.name)}${account.pinned ? ' · 置顶' : ''}</span>${summary || museName ? `<small class="account-probe-summary">${esc([summary, museName].filter(Boolean).join(' · '))}</small>` : ''}${note ? `<small class="account-note">${esc(note)}</small>` : ''}</span>${isSelected ? '<span class="current-label">当前</span>' : ''}</button><button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${esc(account.name)} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="更多账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
     }).join('')}${accounts.length && !visibleAccounts.length ? '<p class="sidebar-empty">没有匹配的账号</p>' : ''}${!accounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : ''}`;
   }
 
@@ -397,7 +402,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       const accountId = button.dataset.id;
       const runtime = accountId ? snapshot?.runtimes.find(item => item.accountId === accountId) : null;
       const tab = runtime?.activeTabId ? snapshot?.tabs.find(item => item.id === runtime.activeTabId && item.accountId === accountId) : null;
-      if (!accountId || tab?.displayUrl !== 'https://muse.ai') {
+      if (!accountId || !tab || !isMuseTab(tab)) {
         showError({ safeMessage: '请先在此账号打开 Muse 主站标签，再手动刷新额度。' });
         return;
       }
@@ -425,7 +430,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         return;
       }
       if (action === 'check-account-session' && model.tab) {
-        if (!window.confirm('将使用此账号当前 Muse 网页会话请求 muse.ai/api/session。工作台不会读取或显示 Cookie；当前会话 Cookie 会随请求发送给 Muse。网络或接口错误不会判定为登录失效。继续？')) return;
+        if (!window.confirm('使用此账号当前的 Muse 会话查询登录状态、余额和资料？查询仅在该账号的网页中进行，不读取或导出 Cookie。')) return;
         await perform({ type: 'checkAccountSession', accountId: id, tabId: model.tab.id });
         return;
       }
@@ -608,6 +613,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       find('.accounts').innerHTML = accountRowsMarkup();
     }
   };
+  const avatarErrorHandler = (event: Event) => {
+    if (event.target instanceof HTMLImageElement && event.target.hasAttribute('data-account-avatar')) event.target.remove();
+  };
+  root.addEventListener('error', avatarErrorHandler, true);
   root.addEventListener('click', clickHandler);
   root.addEventListener('submit', submitHandler);
   find<HTMLSelectElement>('.console select').addEventListener('change', consoleChangeHandler);
@@ -648,6 +657,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    root.removeEventListener('error', avatarErrorHandler, true);
     root.removeEventListener('click', clickHandler);
     root.removeEventListener('submit', submitHandler);
     root.removeEventListener('input', inputHandler);

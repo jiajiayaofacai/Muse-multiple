@@ -35,12 +35,20 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
-        if (command === 'workspace_snapshot') return snapshot;
+        if (command === 'workspace_snapshot') return structuredClone(snapshot);
         if (command === 'workspace_layout_begin') return 0;
         if (command === 'workspace_action') {
           window.testActions.push(args.action);
           if (args.action.type === 'updateSettings') snapshot.settings = args.action.settings;
-          return { ...snapshot, revision: ++snapshot.revision };
+          if (args.action.type === 'checkAccountSession') {
+            Object.assign(snapshot.runtimes.find(item => item.accountId === args.action.accountId), {
+              sessionStatus: 'confirmed', sessionCheckedAt: Date.now(),
+              museProfile: { displayName: '测试昵称', avatarDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=' },
+              quota: { state: 'available', remainingPercent: 37, checkedAt: Date.now(), safeMessage: null },
+            });
+          }
+          ++snapshot.revision;
+          return structuredClone(snapshot);
         }
       },
     };
@@ -59,9 +67,17 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   const museGear = page.getByRole('button', { name: 'A 的账号操作' });
   await museGear.click();
   const museMenu = page.getByRole('menu', { name: 'A 的账号操作' });
-  await museMenu.getByRole('menuitem', { name: '检查 Muse 会话状态' }).click();
+  await museMenu.getByRole('menuitem', { name: '探测账号' }).click();
   const probeAction = (await page.evaluate(() => window.testActions)).find(action => action.type === 'checkAccountSession');
   assert.deepEqual(probeAction, { type: 'checkAccountSession', accountId: 'A', tabId: 'tab-a' });
+  const rowA = page.locator('.account-row[data-id="A"]');
+  const rowB = page.locator('.account-row[data-id="B"]');
+  await expect(rowA.locator('.account-name')).toHaveText('A');
+  await expect(rowA).toContainText('余额：37%');
+  await expect(rowA).toContainText('Muse：测试昵称');
+  await expect.poll(() => rowA.locator('img').evaluate(img => img.naturalWidth)).toBe(1);
+  await expect(rowB).not.toContainText(/37%|测试昵称/);
+  await expect(page.locator('.overview-table')).toContainText('余量 37%');
   await expect(page.locator('dialog')).not.toHaveAttribute('open', '');
   const gear = page.getByRole('button', { name: 'B 的账号操作' });
   await gear.click();

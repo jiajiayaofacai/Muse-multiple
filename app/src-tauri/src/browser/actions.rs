@@ -65,9 +65,11 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             .eval("history.forward();")
             .map_err(AppError::native),
         Action::CheckAccountSession { account_id, tab_id } => {
-            views::check_account_session(app, &account_id, &tab_id)
+            quota::probe(app, &account_id, &tab_id, quota::Probe::Account)
         }
-        Action::RefreshQuota { account_id, tab_id } => quota::refresh(app, &account_id, &tab_id),
+        Action::RefreshQuota { account_id, tab_id } => {
+            quota::probe(app, &account_id, &tab_id, quota::Probe::Quota)
+        }
         Action::SwitchHighestQuotaAccount => quota::switch_highest(app),
         Action::OpenProjectLink { kind } => open_project_link(kind),
     }
@@ -302,6 +304,7 @@ fn create_account(app: &AppHandle, name: String, note: String) -> Result<(), App
         protection_reasons: Vec::new(),
         active_tab_id: None,
         quota: None,
+        muse_profile: None,
     });
     if duplicate {
         r.diagnostic(

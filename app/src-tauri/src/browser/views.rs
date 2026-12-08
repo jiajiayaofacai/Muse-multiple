@@ -267,6 +267,7 @@ fn build_with_features(
                 &navigation_tab,
                 |r, i| {
                     if allowed {
+                        r.cancel_probes(&navigation_account, &navigation_tab);
                         r.snapshot.tabs[i].display_url = display_url(target);
                         r.snapshot.tabs[i].load_state = LoadState::Loading;
                     } else {
@@ -369,33 +370,6 @@ fn build_with_features(
         return Err(AppError::new("tab_not_found", "标签已关闭；未重新打开页面"));
     }
     Ok(view)
-}
-
-pub(super) fn check_account_session(
-    app: &AppHandle,
-    account: &str,
-    tab: &str,
-) -> Result<(), AppError> {
-    let view = get(app, account, tab)?;
-    let current = view.url().map_err(AppError::native)?;
-    if current.scheme() != "https" || current.host_str() != Some("muse.ai") {
-        return Err(AppError::new(
-            "session_probe_wrong_page",
-            "会话检查仅支持当前 Muse 主站标签",
-        ));
-    }
-    let nonce = uuid::Uuid::new_v4().to_string();
-    registry::lock(app)?.begin_session_probe(account, tab, &nonce)?;
-    let script = format!(
-        r#"(()=>{{const nonce='{nonce}';let sent=false;let timer;const controller=new AbortController();function report(auth,workspace,vm){{if(sent)return;sent=true;clearTimeout(timer);const q=new URLSearchParams({{auth,workspace,vm}});location.href='muse-status://result/'+nonce+'?'+q.toString();}}timer=setTimeout(()=>{{controller.abort();report('error','unknown','unknown');}},12000);fetch('https://muse.ai/api/session',{{credentials:'include',cache:'no-store',redirect:'error',signal:controller.signal}}).then(async response=>{{if(response.status===401)return report('reauthRequired','unknown','unknown');if(!response.ok)return report('unavailable','unknown','unknown');const data=await response.json();if(!data||data.status!=='assigned')return report('unavailable','unknown','unknown');const vm=['RUNNING','STOPPED','DISABLED'].includes(data.vm_state)?data.vm_state:'unknown';report('confirmed','assigned',vm);}}).catch(()=>report('error','unknown','unknown'));}})();"#
-    );
-    if let Err(error) = view.eval(&script) {
-        if let Ok(mut state) = registry::lock(app) {
-            state.fail_session_probe(account, tab, &nonce);
-        }
-        return Err(AppError::native(error));
-    }
-    Ok(())
 }
 
 pub(super) fn get(app: &AppHandle, account: &str, tab: &str) -> Result<Webview, AppError> {

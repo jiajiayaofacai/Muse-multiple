@@ -1,8 +1,14 @@
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import { escapeHtml as esc, icon } from '../ui/markup';
-import { lifecycleLabels, sessionLabels, workspaceCounts } from './workspace-state';
+import { isMuseTab, lifecycleLabels, quotaBalance, sessionLabels, workspaceCounts } from './workspace-state';
 
 const heading = (eyebrow: string, title: string, note: string) => `<header class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1></div><span class="quiet-pill">${icon('shield')}${note}</span></header>`;
+
+export function accountAvatar(alias: string, avatar: string | null | undefined): string {
+  const image = avatar && avatar.length <= 10000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar)
+    ? `<img src="${esc(avatar)}" alt="" width="29" height="29" data-account-avatar>` : '';
+  return `<span class="avatar" aria-hidden="true">${esc(Array.from(alias)[0] ?? 'M')}${image}</span>`;
+}
 
 export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): string {
   const accounts = [...(snapshot?.accounts ?? [])].sort((a, b) => b.lastUsedAt - a.lastUsedAt).slice(0, 6);
@@ -11,7 +17,7 @@ export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): st
     <div class="section-heading"><h2>最近使用</h2><span>不会在启动时自动加载网页</span></div>
     ${accounts.length ? `<div class="card-grid">${accounts.map(account => {
       const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
-      return `<button class="recent-card" data-action="select-account" data-id="${esc(account.id)}" ${ready ? '' : 'disabled'}><span class="card-top"><span class="avatar">${esc(Array.from(account.name)[0] ?? 'M')}</span><small>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</small></span><strong>${esc(account.name)}</strong><span class="card-footer">打开工作空间 ${icon('forward')}</span></button>`;
+      return `<button class="recent-card" data-action="select-account" data-id="${esc(account.id)}" ${ready ? '' : 'disabled'}><span class="card-top">${accountAvatar(account.name, runtime?.museProfile?.avatarDataUrl)}<small>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</small></span><strong>${esc(account.name)}</strong><span class="card-footer">打开工作空间 ${icon('forward')}</span></button>`;
     }).join('')}</div>` : `<div class="home-empty">${icon('plus')}<strong>${snapshot ? '还没有账号档案' : '等待原生工作区连接'}</strong><p>${snapshot ? '点击上方按钮，为第一个账号填写名称。此处没有预置演示账号。' : '普通浏览器只展示应用壳；请通过 Tauri 桌面应用管理账号。'}</p></div>`}
     <div class="section-heading"><h2>工作台说明</h2></div>
     <div class="notice-row"><span class="notice-icon">${icon('shield')}</span><div><strong>原页登录与外部授权分开验证</strong><p>Muse 电话/邮箱 → 验证码 → 可选两步验证，在该账号原标签完成；页面就绪不等于已登录。连接第三方应用的外部授权使用来源账号内的新标签；授权后标签可能自动关闭，结果以 Muse 原页为准，标签关闭不代表连接成功。普通外链也在来源账号内打开标签，不自动转到系统浏览器。新窗口能力不是普通登录的前置条件，真实登录、第三方授权、账号隔离与重启恢复仍需实测。</p></div><button class="text-button" data-action="dashboard">查看仪表盘 ${icon('forward')}</button></div>
@@ -26,7 +32,6 @@ export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true):
     ['休眠账号', counts?.sleeping, '仅依据原生生命周期'],
     ['网页标签', counts?.tabs, '原生快照中的账号内标签，不推断用途'],
   ];
-  const quotaLabels = { unknown: '未知', checking: '查询中', available: '可用', unlimited: '无限', depleted: '已耗尽' } as const;
   return `<div class="page">${heading('WORKSPACE OVERVIEW', '仪表盘', '真实状态 · 不推断登录')}
     <p class="page-intro">${snapshot ? `来自原生完整快照 · revision ${esc(snapshot.revision)}。` : '未连接原生快照，计数未知。'} 不虚构在线状态、额度或内存测量。Muse 电话/邮箱、验证码与可选两步验证仍在原标签完成，不以弹窗能力为前置条件。第三方应用外部授权仅在实际发生时使用来源账号内的新标签；授权后标签可能自动关闭，但页面就绪或标签关闭都不代表连接成功，结果以 Muse 原页为准。普通外链也在来源账号内打开标签，不自动转到系统浏览器。额度只读取账号当前 Muse 标签可见的数据；未知或过期额度不参与切号，且不会自动切号或重发生成任务。真实登录、授权和重启恢复仍需单独验收。</p>
     <div class="metric-grid">${metrics.map(([label, value, detail]) => `<article class="metric-card"><span>${label}</span><strong>${value ?? '—'}</strong><small>${detail}</small></article>`).join('')}</div>
@@ -35,11 +40,12 @@ export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true):
       const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
       const quota = runtime?.quota;
       const activeTab = snapshot.tabs.find(tab => tab.accountId === account.id && tab.id === runtime?.activeTabId);
-      const fresh = quota?.checkedAt != null && Date.now() - quota.checkedAt <= 5 * 60_000;
-      const quotaText = !quota ? '尚未查询' : !fresh && quota.state !== 'checking' ? '已过期' : quota.state === 'available' && quota.remainingPercent === null ? '可用 · 余量未知' : quota.remainingPercent === null ? quotaLabels[quota.state] : `${quotaLabels[quota.state]} · 余量 ${quota.remainingPercent}%`;
+      const balance = quotaBalance(quota);
+      const quotaText = balance.endsWith('%') ? `余量 ${balance}` : balance;
       const quotaDetail = quota?.safeMessage ?? (quota?.checkedAt ? new Date(quota.checkedAt).toLocaleString('zh-CN') : '');
-      const canRefresh = activeTab?.displayUrl === 'https://muse.ai';
-      return `<tr><td>${esc(account.name)}</td><td>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</td><td>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}</td><td>${esc(quotaText)}${quotaDetail ? `<small>${esc(quotaDetail)}</small>` : ''}</td><td>${snapshot.tabs.filter(tab => tab.accountId === account.id).length}</td><td><button type="button" class="text-button" data-action="refresh-quota" data-id="${esc(account.id)}" ${ready && canRefresh ? '' : 'disabled'} title="${canRefresh ? '使用此账号当前 Muse 标签刷新额度' : '请先在此账号打开 Muse 主站标签'}">刷新额度</button></td></tr>`;
+      const canRefresh = isMuseTab(activeTab);
+      const profile = runtime?.museProfile;
+      return `<tr><td><div class="overview-account">${accountAvatar(account.name, profile?.avatarDataUrl)}<div>${esc(account.name)}${profile?.displayName ? `<small>Muse：${esc(profile.displayName)}</small>` : ''}</div></div></td><td>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</td><td>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}</td><td>${esc(quotaText)}${quotaDetail ? `<small>${esc(quotaDetail)}</small>` : ''}</td><td>${snapshot.tabs.filter(tab => tab.accountId === account.id).length}</td><td><button type="button" class="text-button" data-action="refresh-quota" data-id="${esc(account.id)}" ${ready && canRefresh && quota?.state !== 'checking' ? '' : 'disabled'} title="${canRefresh ? '使用此账号当前 Muse 标签刷新额度' : '请先在此账号打开 Muse 主站标签'}">刷新额度</button></td></tr>`;
     }).join('') : '<tr><td colspan="6" class="table-empty">暂无可显示的账号状态</td></tr>'}</tbody></table></div>
     <div class="notice-row gate-status"><span class="notice-icon">${icon('shield')}</span><div><strong>原生状态</strong><p>${snapshot ? esc(snapshot.gateStatus) : '尚未收到原生状态。'} · 不代表真实 Muse 认证与免重复登录已验证。</p></div></div></div>`;
 }

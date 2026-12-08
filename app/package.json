@@ -11,7 +11,7 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 1421 --strictPort",
     "tauri": "tauri",
-    "test:sites": "node --test tests/sites/server.test.cjs",
+    "test:sites": "node --test tests/sites/*.test.cjs",
     "test:connectors": "node --test tests/e2e/connector-fixture.test.cjs",
     "test:sites:start": "node tests/sites/server.cjs",
     "test:coverage": "vitest run src --coverage --coverage.thresholds.statements=80 --coverage.thresholds.branches=80"

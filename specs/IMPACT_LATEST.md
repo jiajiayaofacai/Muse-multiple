@@ -93,3 +93,13 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 - `node --test tests/e2e/studio-composer.test.cjs` 与 `settings-menu.test.cjs`：各 1 passed。以上为当前树合成/本机证据。
 - 本轮实现代理因隔离路径写权限失败未交付文件；产品实现由主代理串行完成，不能将代理状态当作代码交付。
 - 真实 Muse A/B 隔离与恢复、额度源、代理最终出口/DNS、真实生成/下载恢复、MSI 安装启动仍未验收；上一轮 19 项 scratch native probe 不替代这些验收。
+
+## 账号探测：会话、余额与 Muse 资料
+
+- 根因：账号菜单的 `checkAccountSession` 与仪表盘的 `refreshQuota` 是分开的；原先会话响应只携带登录、工作区与虚拟机状态。
+- 「探测账号」现在在菜单所属账号的 Muse 标签内一次返回会话、订阅剩余额度及可用的名字/头像。仪表盘仍可单独刷新额度；余额是订阅百分比，不是货币或充值余额。两个入口使用同一份有时间戳的额度，未知和用尽分别显示。
+- 回执同时绑定账号、标签和一次性请求标识；导航、关闭或超时后的旧结果不能覆盖新状态。资料仅进运行态快照，不写入别名、持久化账号数据或导入导出文件。头像只回传有大小/尺寸限制的 PNG 缩略图，不回传图片地址。未更改 IPC 权限或依赖。
+- `8dc1071` 先复现旧回执不能包含资料和余额、账号行不呈现 Muse 名字。`node --test tests/sites/account-probe.test.cjs` 4/4：包括正常结果、401、无资料、超时仅报告一次、头像请求失败或输入超过 1 MiB、仅查额度时不查资料、0%/无限/未知。
+- 前端：`npm run typecheck`、`npm run lint`、`npm run test:coverage`（232/232，语句 88.67%、分支 81.40%，原门槛各 80%）、`npm run test:sites`（12/12）、`npm run test:connectors`（4/4）、`npm run build` 通过。Edge settings/studio 用例 2/2 通过；settings 检查实际解码的头像、仪表盘与侧栏读数一致以及另一账号不变。
+- Windows：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（65/65）、`cargo build --locked` 通过。`tests/e2e/native-probe.cjs` 在全新账号和外壳资料目录执行，21 项通过；其中两项从实际菜单验证合成 B 的 37%、昵称及解码宽度为 40 的 PNG，不覆盖 B 的别名或改动 A；再次探测遇到会话 401 后清除旧余额和资料。
+- 原生测试中用于账号探测的 Muse 页面、会话、订阅和图片均由本地夹具应答。该结果不证明真实 Muse 返回这些字段，不代表真实 A/B 登录、重启恢复或安装测试已通过。

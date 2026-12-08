@@ -134,6 +134,10 @@ pub fn run() {
                 && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1")
             {
                 window = window.additional_browser_args("--remote-debugging-port=9224");
+                if let Some(root) = std::env::var_os("MUSE_MULTIPLE_M0_DATA_DIR") {
+                    window =
+                        window.data_directory(std::path::PathBuf::from(root).join("shell-webview"));
+                }
             }
             if let Some(icon) = app.default_window_icon() {
                 window = window.icon(icon.clone())?;
