@@ -743,6 +743,25 @@ mod tests {
     }
 
     #[test]
+    fn account_probe_reports_quota_for_the_owning_tab_without_renaming_the_account() {
+        let mut registry = two_accounts_with_tabs();
+        let alias = registry.snapshot.accounts[0].name.clone();
+        registry.begin_session_probe(A, T, U).unwrap();
+        let result = || logic::parse_session_probe_url(&format!(
+            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
+        )).expect("valid combined probe result");
+        assert!(!registry.complete_session_probe(B, U, result()));
+        assert!(registry.complete_session_probe(A, T, result()));
+        let data = serde_json::to_value(&registry.snapshot).unwrap();
+        assert_eq!(data["runtimes"][0]["quota"]["remainingPercent"], 37);
+        assert_eq!(data["runtimes"][0]["museProfile"]["displayName"], "Muse User");
+        assert!(data["runtimes"][1].get("museProfile").is_none());
+        assert!(data["runtimes"][1].get("quota").is_none());
+        assert_eq!(registry.snapshot.accounts[0].name, alias);
+        assert!(!registry.complete_session_probe(A, T, result()));
+    }
+
+    #[test]
     fn startup_reports_pending_in_page_login_without_claiming_an_outcome() {
         let r = Registry::new(vec![Account {
             id: A.into(),

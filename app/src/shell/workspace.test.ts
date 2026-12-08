@@ -317,6 +317,34 @@ describe('工作台活动标签与账号菜单', () => {
     expect(runtime.actions.at(-1)).toEqual({ type: 'closeAllTabs', accountId: 'a' });
   });
 
+  it('从账号菜单探测，并仅在该账号显示 Muse 名字、头像与余额', async () => {
+    await mount(true);
+    runtime.snapshot = { ...snapshotWithActiveTab(), revision: 2 };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '.account-menu-trigger[data-id="a"]');
+    click(root, '#account-menu [data-action="check-account-session"]');
+    await settle();
+    expect(runtime.actions).toEqual([{ type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' }]);
+
+    const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==';
+    const accountRuntime = {
+      ...runtime.snapshot.runtimes[0], sessionStatus: 'confirmed' as const,
+      quota: { state: 'available' as const, remainingPercent: 37, checkedAt: Date.now(), safeMessage: null },
+      museProfile: { displayName: 'Muse <蓝>', avatarDataUrl: avatar },
+    };
+    runtime.snapshot = { ...runtime.snapshot, revision: runtime.snapshot.revision + 1, runtimes: [accountRuntime, runtime.snapshot.runtimes[1]] };
+    runtime.receive?.(runtime.snapshot);
+    const row = root.querySelector('.account-row[data-id="a"]');
+    expect(row?.querySelector('.account-name')?.textContent).toBe('A');
+    expect(row?.textContent).toContain('Muse <蓝>');
+    expect(row?.textContent).toContain('余额：37%');
+    expect(row?.querySelector('img')?.getAttribute('src')).toBe(avatar);
+    expect(row?.querySelector('img')?.getAttribute('alt')).toBe('');
+    const otherRow = root.querySelector('.account-row[data-id="b"]');
+    expect(otherRow?.textContent).not.toContain('37%');
+    expect(otherRow?.querySelector('img')).toBeNull();
+  });
+
   it('搜索和中文输入法组合期间不重建账号列表，组合结束后应用过滤', async () => {
     await mount(true);
     const search = root.querySelector<HTMLInputElement>('.account-search')!;
