@@ -368,6 +368,25 @@ describe('工作台活动标签与账号菜单', () => {
   });
 });
 describe('工作台错误与确认分支', () => {
+  it('单标签关闭先确认，取消不分派；确认只关闭所属标签', async () => {
+    await mount(true);
+    runtime.snapshot = { ...snapshotWithActiveTab(), revision: 2 };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '.account-row[data-id="a"]');
+    await settle();
+    const confirmation = vi.fn(() => false);
+    window.confirm = confirmation;
+    click(root, '[data-action="close-tab"][data-id="tab-a"]');
+    await settle();
+    expect(confirmation).toHaveBeenCalledOnce();
+    expect(runtime.actions.filter(action => action.type === 'closeTab')).toEqual([]);
+    expect(root.querySelector('[data-action="activate-tab"][data-id="tab-a"]')).not.toBeNull();
+    confirmation.mockReturnValue(true);
+    click(root, '[data-action="close-tab"][data-id="tab-a"]');
+    await settle();
+    expect(runtime.actions.filter(action => action.type === 'closeTab')).toEqual([{ type: 'closeTab', accountId: 'a', tabId: 'tab-a' }]);
+  });
+
   it('invalid_layout 写入控制台；普通布局错误显示横幅', async () => {
     await mount(true);
     runtime.layoutError = { code: 'invalid_layout' };
