@@ -1,3 +1,4 @@
+import { MAX_WORKDATA_PAYLOAD_BYTES } from '../../contracts/workdata-transfer';
 import { escapeHtml as esc } from '../ui/markup';
 import './creative-library.css';
 
@@ -427,4 +428,87 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
       element.replaceChildren();
     },
   };
+}
+
+export interface CreativeLibraryTransferItem { record: LibraryRecord; blobBase64: string | null }
+const MAX_TRANSFER_LIBRARY_BYTES = MAX_WORKDATA_PAYLOAD_BYTES;
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+}
+
+function decodeBase64(value: string, expected: number): Uint8Array {
+  if (!value || value.length % 4 !== 0 || value.length > 4 * Math.ceil(expected / 3) || /[^A-Za-z0-9+/=]/.test(value)) throw new Error('迁移素材编码无效。');
+  const binary = atob(value);
+  if (binary.length !== expected || btoa(binary) !== value) throw new Error('迁移素材长度无效。');
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+/** Export only this app's explicit creative-library records, never browser/site storage. */
+export async function exportLibraryForTransfer(): Promise<CreativeLibraryTransferItem[]> {
+  const db = await openDatabase();
+  const records = (await listItems(db)).filter(validRecord).slice(0, MAX_ITEMS);
+  let total = 2; // JSON array brackets; budget includes Base64 and metadata, not raw media bytes.
+  const exported: CreativeLibraryTransferItem[] = [];
+  for (const record of records) {
+    total += new TextEncoder().encode(JSON.stringify({ record, blobBase64: record.blobSize ? '' : null })).byteLength
+      + (record.blobSize ? 4 * Math.ceil(record.blobSize / 3) : 0) + (exported.length ? 1 : 0);
+    if (total > MAX_TRANSFER_LIBRARY_BYTES) throw new Error('workdata-payload-too-large');
+    if (!record.blobSize) { exported.push({ record, blobBase64: null }); continue; }
+    const bytes = await readBytes(db, record.id);
+    if (!bytes || bytes.byteLength !== record.blobSize) throw new Error('本机收藏素材不完整，未生成迁移包。');
+    exported.push({ record, blobBase64: encodeBase64(new Uint8Array(bytes)) });
+  }
+  return exported;
+}
+
+/** Merge allowlisted items in one IndexedDB transaction; never clears or replaces local favorites. */
+export async function importLibraryFromTransfer(input: unknown, preserveIds = false): Promise<number> {
+  if (!Array.isArray(input) || input.length > MAX_ITEMS) throw new Error('迁移收藏数量无效。');
+  const ids = new Set<string>();
+  let importedBytes = 0;
+  const records: Array<{ record: LibraryRecord; bytes: Uint8Array | null }> = [];
+  for (const value of input) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'blobBase64,record') throw new Error('迁移收藏字段无效。');
+    const item = value as { record?: unknown; blobBase64?: unknown };
+    if (!validRecord(item.record)) throw new Error('迁移收藏格式无效。');
+    const record = item.record;
+    if (ids.has(record.id)) throw new Error('迁移收藏含有重复 ID。');
+    ids.add(record.id);
+    let bytes: Uint8Array | null = null;
+    if (record.blobSize === 0) {
+      if (item.blobBase64 !== null) throw new Error('迁移提示词包含不应有的媒体。');
+    } else {
+      if (typeof item.blobBase64 !== 'string') throw new Error('迁移媒体缺失。');
+      bytes = decodeBase64(item.blobBase64, record.blobSize);
+      importedBytes += bytes.byteLength;
+      if (importedBytes > MAX_TRANSFER_LIBRARY_BYTES) throw new Error('迁移收藏媒体超过 12 MiB。');
+      const fileBytes = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const file = new File([fileBytes], record.fileName!, { type: record.mime! });
+      if (!await validMedia(file)) throw new Error('迁移媒体签名无效。');
+    }
+    records.push({ record: { ...record, id: preserveIds ? record.id : crypto.randomUUID(), tags: [...record.tags] }, bytes });
+  }
+  const db = await openDatabase();
+  const existing = (await listItems(db)).filter(validRecord);
+  const existingIds = new Set(existing.map(item => item.id));
+  const additions = records.filter(item => !existingIds.has(item.record.id));
+  const newBytes = additions.reduce((sum, item) => sum + (item.bytes?.byteLength ?? 0), 0);
+  if (existing.length + additions.length > MAX_ITEMS
+    || existing.reduce((sum, item) => sum + item.blobSize, 0) + newBytes > MAX_TOTAL_BYTES) throw new Error('本机素材库剩余容量不足；未导入收藏。');
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([ITEMS, BLOBS], 'readwrite');
+    const metadata = tx.objectStore(ITEMS);
+    const blobs = tx.objectStore(BLOBS);
+    for (const item of additions) {
+      metadata.add(item.record);
+      if (item.bytes) blobs.add(item.bytes.buffer, item.record.id);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('迁移收藏未写入。'));
+    tx.onabort = () => reject(tx.error ?? new Error('迁移收藏未写入。'));
+  });
+  return additions.length;
 }

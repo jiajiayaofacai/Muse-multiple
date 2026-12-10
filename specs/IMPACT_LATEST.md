@@ -103,3 +103,14 @@ context: User-approved formal integration of pinned Windows connector-tab runtim
 - 前端：`npm run typecheck`、`npm run lint`、`npm run test:coverage`（232/232，语句 88.67%、分支 81.40%，原门槛各 80%）、`npm run test:sites`（12/12）、`npm run test:connectors`（4/4）、`npm run build` 通过。Edge settings/studio 用例 2/2 通过；settings 检查实际解码的头像、仪表盘与侧栏读数一致以及另一账号不变。
 - Windows：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（65/65）、`cargo build --locked` 通过。`tests/e2e/native-probe.cjs` 在全新账号和外壳资料目录执行，21 项通过；其中两项从实际菜单验证合成 B 的 37%、昵称及解码宽度为 40 的 PNG，不覆盖 B 的别名或改动 A；再次探测遇到会话 401 后清除旧余额和资料。
 - 原生测试中用于账号探测的 Muse 页面、会话、订阅和图片均由本地夹具应答。该结果不证明真实 Muse 返回这些字段，不代表真实 A/B 登录、重启恢复或安装测试已通过。
+
+## e16 本机补全 · 影响范围
+
+- Target：工作区标签关闭/休眠、原任务恢复、协作确认投递和加密设备迁移。
+- Dependents：workspace.ts 的菜单与标签栏、account-menu.ts、native.ts、model/actions/registry/views、creative worker/历史/队列/画布、feature_store、原生命令注册和最小权限。
+- Test Coverage：workspace.test.ts、registry/actions/creative tests、站点脚本测试、Edge shell、scratch WebView2。基线 232/232，88.67%/81.40%；新增项必须单独复测。
+- Risk: High — 账号归属、页面销毁和认证资料跨设备边界不可由 UI 隐藏代替原生校验。先取消/拒绝/错误用例，再实现；敏感内容不进日志/夹具，默认关闭。
+- 用户补充授权：加密登录资料迁移；验证码手动输入，自动批准仅限明确预授权的本机任务。配对撤销不等于远端退出登录。
+- 原 Bash 通道 host RPC 超时，备用 Windows CLI 仅允许项目内路径，因此从 c6e0e34 新建 target/worktrees/local-completion，保留原树与运行中的界面。
+- 本轮结果：已接入关闭/活动保护、保持活动、逐任务预授权、单成员确认投递、持久化只读原任务恢复、双槽预热及签名加密工作数据迁移。Cookie-only 草稿未接线且已移除；完整跨设备认证迁移仍未实现，验证码手动。运行期队列不改为后台服务。
+- 最终合成门禁：266 Vitest（87.27%/80.50%，原门槛各 80%）、46 站点、4 连接器、2 Edge、98 Rust、fmt/Clippy/typecheck/lint/build/Debug；原生 scratch 23、工作数据同机双档案 5 以及 0/2/5/10 预热复测通过。移除只被自身测试引用的 TypeScript 加密试验；正式加密在 Rust。一轮只读审查的两项 P2 均先红灯复现、修复后全套复测。详见 `specs/verifications/e16-local-completion.md`。

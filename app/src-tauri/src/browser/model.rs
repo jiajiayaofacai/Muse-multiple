@@ -220,6 +220,9 @@ pub enum Action {
     ActivateAccount {
         account_id: String,
     },
+    PrewarmAccount {
+        account_id: String,
+    },
     CreateTab {
         account_id: String,
         url: String,
@@ -244,6 +247,10 @@ pub enum Action {
         account_id: String,
         #[serde(default)]
         automatic: bool,
+    },
+    SetKeepAwake {
+        account_id: String,
+        enabled: bool,
     },
     Back {
         account_id: String,

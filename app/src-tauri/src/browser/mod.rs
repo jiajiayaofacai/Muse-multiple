@@ -1,5 +1,7 @@
 //! Windows-first M0 browser verification. Real authentication remains unverified.
 mod actions;
+mod activity;
+pub(crate) mod collaboration;
 mod download_folder;
 #[cfg(windows)]
 mod downloads;
@@ -11,6 +13,7 @@ mod registry;
 mod storage;
 pub(crate) mod studio;
 mod views;
+pub(crate) mod workdata_transfer;
 
 pub(crate) use download_folder::{download_folder, prepare_download_picker};
 pub use model::{Action, AppError, ContentBounds, Snapshot};

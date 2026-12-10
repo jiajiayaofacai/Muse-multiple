@@ -28,6 +28,7 @@ pub(super) struct Registry {
     pending_popups: HashSet<String>,
     pending_session_probes: HashMap<String, (String, String)>,
     pending_quota_probes: HashMap<String, (String, String)>,
+    navigation_versions: HashMap<String, u64>,
     closing: HashSet<String>,
     diagnostic_seq: u64,
     background_since: HashMap<String, u64>,
@@ -91,6 +92,7 @@ impl Registry {
             pending_popups: HashSet::new(),
             pending_session_probes: HashMap::new(),
             pending_quota_probes: HashMap::new(),
+            navigation_versions: HashMap::new(),
             closing: HashSet::new(),
             diagnostic_seq: 0,
             background_since: HashMap::new(),
@@ -234,6 +236,15 @@ impl Registry {
             .any(|owner| owner.0 == account)
     }
 
+    pub(super) fn navigation_version(&self, tab: &str) -> u64 {
+        self.navigation_versions.get(tab).copied().unwrap_or(0)
+    }
+
+    pub(super) fn navigated(&mut self, tab: &str) {
+        let version = self.navigation_versions.entry(tab.into()).or_default();
+        *version = version.saturating_add(1);
+    }
+
     pub fn cancel_probes(&mut self, account: &str, tab: &str) {
         if let Some(nonce) = self
             .pending_session_probes
@@ -351,6 +362,24 @@ impl Registry {
             .ok_or_else(|| AppError::new("tab_not_found", "标签不存在或不属于此账号"))
     }
 
+    pub fn set_keep_awake(&mut self, account: &str, enabled: bool) -> Result<(), AppError> {
+        self.account(account)?;
+        let runtime = self
+            .snapshot
+            .runtimes
+            .iter_mut()
+            .find(|r| r.account_id == account)
+            .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))?;
+        runtime
+            .protection_reasons
+            .retain(|reason| reason != "manual");
+        if enabled {
+            runtime.protection_reasons.push("manual".into());
+        }
+        self.changed();
+        Ok(())
+    }
+
     pub fn can_auto_sleep(&self, account: &str, now: u64) -> bool {
         if self.account(account).is_err() {
             return false;
@@ -367,6 +396,7 @@ impl Registry {
         runtime.lifecycle == "background"
             && self.snapshot.active_account_id.as_deref() != Some(account)
             && minutes > 0
+            && runtime.protection_reasons.is_empty()
             && self
                 .background_since
                 .get(account)
@@ -443,6 +473,7 @@ impl Registry {
         let removed = self.snapshot.tabs.remove(index);
         self.pending_popups.remove(tab);
         self.cancel_probes(account, tab);
+        self.navigation_versions.remove(tab);
         self.closing.remove(tab);
         let replacement = removed
             .opener_tab_id
@@ -653,6 +684,24 @@ mod tests {
             r.select(account, Some(tab.into()));
         }
         r
+    }
+
+    #[test]
+    fn manual_protection_is_account_scoped_and_blocks_automatic_sleep_until_released() {
+        let mut r = two_accounts_with_tabs();
+        r.snapshot.tabs.clear();
+        r.select(B, None);
+        r.background_since.insert(A.into(), 1);
+        assert!(r.can_auto_sleep(A, 20 * 60_000));
+        r.set_keep_awake(A, true).unwrap();
+        assert!(!r.can_auto_sleep(A, 20 * 60_000));
+        assert_eq!(r.snapshot.runtimes[0].protection_reasons, ["manual"]);
+        assert!(r.snapshot.runtimes[1].protection_reasons.is_empty());
+        assert!(r.set_keep_awake("invalid", false).is_err());
+        r.set_keep_awake(A, true).unwrap();
+        assert_eq!(r.snapshot.runtimes[0].protection_reasons.len(), 1);
+        r.set_keep_awake(A, false).unwrap();
+        assert!(r.can_auto_sleep(A, 20 * 60_000));
     }
 
     #[test]

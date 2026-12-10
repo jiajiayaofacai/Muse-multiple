@@ -918,6 +918,52 @@ pub async fn group_prepare_messages(
         .collect();
     prepare_group_messages(group, &account_names, &message, &recipients)
 }
+// Caller holds both browser feature-change locks. Rebuild from saved data, not the UI preview.
+pub(crate) fn checked_group_message(
+    app: &AppHandle,
+    group_id: &str,
+    account_id: &str,
+    message: &str,
+    expected_prompt: &str,
+) -> Result<GroupMessagePreview, AppError> {
+    if !browser::valid_uuid(group_id)
+        || !browser::valid_uuid(account_id)
+        || !valid_text(message, 4000)
+        || message
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err(error(
+            "group_message_invalid",
+            "消息或接收账号无效；没有投递。",
+            false,
+        ));
+    }
+    let store = load(app)?;
+    let group = store
+        .groups
+        .iter()
+        .find(|item| item.id == group_id)
+        .ok_or_else(|| error("group_not_found", "协作组不存在。", false))?;
+    let names = browser::snapshot(app)?
+        .accounts
+        .into_iter()
+        .map(|account| (account.id, account.name))
+        .collect();
+    let mut messages = prepare_group_messages(group, &names, message, &[account_id.into()])?;
+    let preview = messages
+        .pop()
+        .ok_or_else(|| error("group_recipient_invalid", "接收成员不存在。", false))?;
+    if preview.prompt != expected_prompt {
+        return Err(error(
+            "group_preview_changed",
+            "协作组内容已变化；请重新预览，没有投递。",
+            false,
+        ));
+    }
+    Ok(preview)
+}
+
 pub(crate) fn remove_account_references(app: &AppHandle, account_id: &str) -> Result<(), AppError> {
     if !browser::valid_uuid(account_id) {
         return Err(error("account_not_found", "账号 ID 无效。", false));

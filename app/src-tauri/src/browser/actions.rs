@@ -1,16 +1,20 @@
 use super::{
+    activity,
     model::*,
     quota,
     registry::{self, BrowserState},
     storage, views,
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Instant};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
+pub(super) const PREWARM_PURPOSE: &str = "prewarm";
+// 2/5/10-account WebView2 measurements showed near-linear private-memory growth.
+const MAX_IDLE_PREWARMS: usize = 2;
 
 pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
     match action {
-        Action::CreateAccount { name, note } => create_account(app, name, note),
+        Action::CreateAccount { name, note } => create_account(app, name, note).map(|_| ()),
         Action::UpdateAccount {
             account_id,
             name,
@@ -20,9 +24,17 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
         Action::UpdateSettings { settings, .. } => update_settings(app, settings),
         Action::DeleteAccount { account_id } => delete_account(app, &account_id),
         Action::ActivateAccount { account_id } => activate_account(app, &account_id),
+        Action::PrewarmAccount { account_id } => prewarm_account(app, &account_id),
         Action::CreateTab { account_id, url } => create_tab(app, &account_id, &url),
         Action::RetryProfileCleanup => retry_profile_cleanup(app),
         Action::ActivateTab { account_id, tab_id } => {
+            let is_prewarm = {
+                let r = registry::lock(app)?;
+                r.snapshot.tabs[r.tab(&account_id, &tab_id)?].purpose == PREWARM_PURPOSE
+            };
+            if is_prewarm {
+                return activate_account(app, &account_id);
+            }
             views::get(app, &account_id, &tab_id)?;
             registry::lock(app)?.select(&account_id, Some(tab_id));
             Ok(())
@@ -31,6 +43,10 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             account_id,
             automatic,
         } => sleep_account(app, &account_id, automatic),
+        Action::SetKeepAwake {
+            account_id,
+            enabled,
+        } => registry::lock(app)?.set_keep_awake(&account_id, enabled),
         Action::CloseAllTabs { account_id } => close_all_tabs(app, &account_id),
         Action::CloseTab { account_id, tab_id } => views::close(app, &account_id, &tab_id),
         Action::Navigate {
@@ -74,45 +90,37 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
         Action::OpenProjectLink { kind } => open_project_link(kind),
     }
 }
-fn active_task_sleep_result(busy: bool, automatic: bool) -> Result<bool, AppError> {
-    if !busy {
-        return Ok(true);
+
+fn sleep_result<T>(
+    checked: Result<T, activity::Blocked>,
+    automatic: bool,
+) -> Result<Option<T>, AppError> {
+    match checked {
+        Ok(tabs) => Ok(Some(tabs)),
+        Err(_) if automatic => Ok(None),
+        Err(reason) => Err(reason.error()),
     }
-    if automatic {
-        return Ok(false);
-    }
-    Err(AppError::new(
-        "sleep_creative_task_active",
-        "账号仍有创意任务运行；任务结束或状态确认前不会休眠",
-    ))
 }
 
 fn sleep_account(app: &AppHandle, account: &str, automatic: bool) -> Result<(), AppError> {
-    if !active_task_sleep_result(crate::creative::account_busy(app, account)?, automatic)? {
-        return Ok(());
-    }
-    let allowed = {
-        let registry = registry::lock(app)?;
-        if automatic {
-            registry.can_auto_sleep(account, registry::now())
-        } else {
-            registry.snapshot.active_account_id.as_deref() != Some(account)
-                && registry.snapshot.runtimes.iter().any(|runtime| {
-                    runtime.account_id == account && runtime.lifecycle == "background"
-                })
+    let deadline = Instant::now() + activity::BUDGET;
+    {
+        let r = registry::lock(app)?;
+        r.account(account)?;
+        if automatic && !r.can_auto_sleep(account, registry::now()) {
+            return Ok(());
         }
-    };
-    if !allowed {
-        return if automatic {
-            Ok(())
-        } else {
-            Err(AppError::new(
-                "sleep_unavailable",
-                "只有后台账号可休眠；请先切换到其他账号",
-            ))
-        };
     }
-    close_all_tabs(app, account)?;
+    let checked = activity::check(app, account, deadline, |r, tabs| {
+        if automatic && !r.can_auto_sleep(account, registry::now()) {
+            return Err(activity::Blocked::Unknown);
+        }
+        views::ReservedTabs::new(r, account, tabs)
+    });
+    let Some(tabs) = sleep_result(checked, automatic)? else {
+        return Ok(());
+    };
+    tabs.close(app, deadline)?;
     if !registry::lock(app)?.mark_sleeping(account) {
         return Err(AppError::new(
             "sleep_cancelled",
@@ -268,7 +276,11 @@ fn open_project_link(_kind: ProjectLink) -> Result<(), AppError> {
     ))
 }
 
-fn create_account(app: &AppHandle, name: String, note: String) -> Result<(), AppError> {
+pub(super) fn create_account(
+    app: &AppHandle,
+    name: String,
+    note: String,
+) -> Result<String, AppError> {
     let name = super::logic::account_name(&name)
         .map_err(|message| AppError::new("invalid_name", message))?;
     let note = super::logic::account_note(&note)
@@ -294,7 +306,7 @@ fn create_account(app: &AppHandle, name: String, note: String) -> Result<(), App
     let mut r = registry::lock(app)?;
     r.snapshot.accounts = accounts;
     r.snapshot.runtimes.push(Runtime {
-        account_id: id,
+        account_id: id.clone(),
         lifecycle: "unopened",
         session_status: "unknown",
         session_source: None,
@@ -314,7 +326,7 @@ fn create_account(app: &AppHandle, name: String, note: String) -> Result<(), App
         );
     }
     // Creation saves metadata only. The user explicitly activates the account to load Muse.
-    Ok(())
+    Ok(id)
 }
 fn update_account(
     app: &AppHandle,
@@ -432,7 +444,11 @@ fn activate_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
             .find(|runtime| runtime.account_id == account);
         let selected = runtime.and_then(|runtime| runtime.active_tab_id.clone());
         let needs_initial_tab = !r.opened.contains(account)
-            || runtime.is_some_and(|runtime| runtime.lifecycle == "sleeping");
+            || runtime.is_some_and(|runtime| runtime.lifecycle == "sleeping")
+            || r.snapshot
+                .tabs
+                .iter()
+                .any(|tab| tab.account_id == account && tab.purpose == PREWARM_PURPOSE);
         (needs_initial_tab, selected, r.snapshot.accounts.clone())
     };
     if let Some(a) = accounts.iter_mut().find(|a| a.id == account) {
@@ -450,6 +466,102 @@ fn activate_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
 
 fn create_tab(app: &AppHandle, account: &str, input: &str) -> Result<(), AppError> {
     let url = views::url(input)?;
+    let warm = {
+        let r = registry::lock(app)?;
+        r.snapshot
+            .tabs
+            .iter()
+            .find(|tab| tab.account_id == account && tab.purpose == PREWARM_PURPOSE)
+            .map(|tab| tab.id.clone())
+    };
+    if let Some(id) = warm {
+        let view = views::get(app, account, &id)?;
+        {
+            let mut r = registry::lock(app)?;
+            let index = r.tab(account, &id)?;
+            r.snapshot.tabs[index].purpose = "normal";
+            r.snapshot.tabs[index].load_state = LoadState::Loading;
+            r.opened.insert(account.into());
+            r.select(account, Some(id.clone()));
+        }
+        if let Err(error) = view.navigate(url) {
+            loading(app, account, &id, LoadState::Error)?;
+            return Err(AppError::native(error));
+        }
+        return Ok(());
+    }
+    open_tab(app, account, url, "normal")
+}
+
+fn prewarm_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
+    let candidates = {
+        let r = registry::lock(app)?;
+        r.account(account)?;
+        if r.snapshot.active_account_id.as_deref() == Some(account) {
+            return Err(AppError::new(
+                "prewarm_unavailable",
+                "只为尚未打开的其他账号预热。",
+            ));
+        }
+        if let Some(existing) = r.snapshot.tabs.iter().find(|tab| tab.account_id == account) {
+            return if existing.purpose == PREWARM_PURPOSE {
+                Ok(())
+            } else {
+                Err(AppError::new(
+                    "prewarm_unavailable",
+                    "此账号已经有打开的网页。",
+                ))
+            };
+        }
+        let is_spare = |tab: &&Tab| tab.purpose == PREWARM_PURPOSE;
+        (r.snapshot.tabs.iter().filter(is_spare).count() >= MAX_IDLE_PREWARMS).then(|| {
+            // Insertion order is oldest first. Only unclaimed blank tabs can be reclaimed.
+            r.snapshot
+                .tabs
+                .iter()
+                .filter(is_spare)
+                .filter(|tab| {
+                    tab.display_url == "about:blank"
+                        && tab.opener_tab_id.is_none()
+                        && r.tab(&tab.account_id, &tab.id).is_ok()
+                        && r.snapshot.active_account_id.as_deref() != Some(&tab.account_id)
+                        && r.snapshot.runtimes.iter().any(|rt| {
+                            rt.account_id == tab.account_id && rt.protection_reasons.is_empty()
+                        })
+                })
+                .map(|tab| (tab.account_id.clone(), tab.id.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    if let Some(candidates) = candidates {
+        let deadline = Instant::now() + activity::BUDGET;
+        let mut reclaim = None;
+        for (owner, tab) in candidates {
+            if !crate::creative::account_busy(app, &owner)?
+                && views::get(app, &owner, &tab)
+                    .is_ok_and(|view| activity::confirms_blank(&view, deadline))
+            {
+                reclaim = Some((owner, tab));
+                break;
+            }
+        }
+        let (owner, tab) = reclaim.ok_or_else(|| {
+            AppError::new(
+                "prewarm_capacity_protected",
+                "两个预热槽都无法安全回收。可关闭一个空白预热标签后再试；不会关闭工作页。",
+            )
+        })?;
+        views::close(app, &owner, &tab)?;
+    }
+    open_tab(app, account, views::url("about:blank")?, PREWARM_PURPOSE)
+}
+
+fn open_tab(
+    app: &AppHandle,
+    account: &str,
+    url: tauri::Url,
+    purpose: &'static str,
+) -> Result<(), AppError> {
     let id = Uuid::new_v4().to_string();
     {
         let mut r = registry::lock(app)?;
@@ -461,7 +573,7 @@ fn create_tab(app: &AppHandle, account: &str, input: &str) -> Result<(), AppErro
             id: id.clone(),
             account_id: account.into(),
             opener_tab_id: None,
-            purpose: "normal",
+            purpose,
             title: String::new(),
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,
@@ -476,8 +588,10 @@ fn create_tab(app: &AppHandle, account: &str, input: &str) -> Result<(), AppErro
     }
     let mut r = registry::lock(app)?;
     r.tab(account, &id)?;
-    r.opened.insert(account.into());
-    r.select(account, Some(id));
+    if purpose != PREWARM_PURPOSE {
+        r.opened.insert(account.into());
+        r.select(account, Some(id));
+    }
     Ok(())
 }
 
@@ -490,6 +604,15 @@ fn loading(app: &AppHandle, account: &str, tab: &str, state: LoadState) -> Resul
 
 fn navigate(app: &AppHandle, account: &str, tab: &str, input: &str) -> Result<(), AppError> {
     let url = views::url(input)?;
+    {
+        let r = registry::lock(app)?;
+        if r.snapshot.tabs[r.tab(account, tab)?].purpose == PREWARM_PURPOSE {
+            return Err(AppError::new(
+                "prewarm_not_active",
+                "请先打开账号，再导航预热视图。",
+            ));
+        }
+    }
     let view = views::get(app, account, tab)?;
     loading(app, account, tab, LoadState::Loading)?;
     if let Err(error) = view.navigate(url) {
@@ -504,12 +627,22 @@ mod sleep_tests {
     use super::*;
 
     #[test]
-    fn creative_activity_blocks_manual_sleep_and_skips_automatic_sleep() {
-        assert!(active_task_sleep_result(false, false).unwrap());
-        assert!(!active_task_sleep_result(true, true).unwrap());
-        assert_eq!(
-            active_task_sleep_result(true, false).unwrap_err().code,
-            "sleep_creative_task_active"
-        );
+    fn automatic_sleep_skips_and_manual_sleep_reports_each_protection() {
+        use activity::Blocked::*;
+        for (reason, code) in [
+            (Manual, "account_protected"),
+            (Studio, "sleep_creative_task_active"),
+            (NotBackground, "sleep_unavailable"),
+            (PageActive, "sleep_page_active"),
+            (Unknown, "sleep_activity_unknown"),
+        ] {
+            assert_eq!(sleep_result::<()>(Err(reason), true).unwrap(), None);
+            assert_eq!(
+                sleep_result::<()>(Err(reason), false).unwrap_err().code,
+                code
+            );
+        }
+        assert_eq!(sleep_result(Ok(7), false).unwrap(), Some(7));
+        assert_eq!(sleep_result(Ok(7), true).unwrap(), Some(7));
     }
 }

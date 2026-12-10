@@ -303,11 +303,42 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   assert.equal((await snapshot()).tabs.filter(tab => tab.accountId === a.id).length, 0);
   passed('closing the last native tab does not delete account or revive tabs');
   const c = (await act({ type: 'createAccount', name: 'M0 合成 C', note: '生命周期测试' })).accounts.at(-1);
-  await act({ type: 'createTab', accountId: c.id, url: 'about:blank' });
+  const guarded = await newTab(c);
   await act({ type: 'activateAccount', accountId: b.id });
+  const sleepAction = { type: 'sleepAccount', accountId: c.id, automatic: false };
+  const sleepError = () => shell.evaluate(async action => {
+    try { await window.__TAURI_INTERNALS__.invoke('workspace_action', { action }); return null; }
+    catch (error) { return error.code; }
+  }, sleepAction);
+  assert.equal(await sleepError(), 'sleep_activity_unknown', 'unrecognized local page must not be destroyed');
+  assert((await snapshot()).tabs.some(tab => tab.id === guarded.tab.id));
+  const activityRoute = 'https://muse.ai/thread/e16-activity';
+  await guarded.page.route('**/*', route => route.request().url() === activityRoute
+    ? route.fulfill({ contentType: 'text/html', body: '<title>Synthetic activity</title><form><textarea>synthetic draft</textarea><button type="button" data-testid="composer-send-button" disabled>Send</button></form>' })
+    : route.abort());
+  await guarded.page.goto(activityRoute);
+  await waitFor(async () => (await snapshot()).tabs.some(tab => tab.id === guarded.tab.id
+    && tab.displayUrl === 'https://muse.ai' && tab.loadState === 'ready'), 'synthetic background composer ready');
+  assert.equal(await sleepError(), 'sleep_page_active');
+  await guarded.page.evaluate(() => {
+    document.querySelector('textarea').value = '';
+    const marker = document.createElement('span');
+    marker.dataset.testid = 'composer-attachment';
+    document.querySelector('form').append(marker);
+  });
+  assert.equal(await sleepError(), 'sleep_page_active');
+  await guarded.page.evaluate(() => document.querySelector('[data-testid="composer-attachment"]').remove());
+  await act({ type: 'setKeepAwake', accountId: c.id, enabled: true });
+  assert.equal(await sleepError(), 'account_protected');
+  await act({ type: 'setKeepAwake', accountId: c.id, enabled: false });
+  assert((await snapshot()).tabs.some(tab => tab.id === guarded.tab.id));
+  passed('unknown pages, drafts, attachments and manual pins block native sleep without touching B');
   const asleep = await act({ type: 'sleepAccount', accountId: c.id, automatic: false });
   assert.equal(asleep.runtimes.find(runtime => runtime.accountId === c.id).lifecycle, 'sleeping');
+  assert(!asleep.tabs.some(tab => tab.id === guarded.tab.id));
   assert((await fs.stat(path.join(dataRoot, 'profiles', c.id))).isDirectory());
+  await accountBrowsers.get(c.id).close();
+  accountBrowsers.delete(c.id);
   const awake = await act({ type: 'createTab', accountId: c.id, url: 'about:blank' });
   assert.equal(awake.runtimes.find(runtime => runtime.accountId === c.id).lifecycle, 'active');
   await act({ type: 'closeAllTabs', accountId: c.id });
@@ -353,6 +384,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
       : { status: 401, body: '' });
     if (url.pathname === '/fixture.png') return route.fulfill({ contentType: 'image/png', body: png });
     if (url.pathname === chunk) return route.fulfill({ contentType: 'application/javascript', body: `/* createServerReference("${actionId}",a,void 0,b,"fetchSubscriptionAction") */` });
+    if (url.pathname === '/thread/group-synthetic') return route.fulfill({ contentType: 'text/html', body: '<title>Synthetic group receiver</title><form><textarea></textarea><button type="button" disabled data-testid="composer-send-button">Send</button></form><script>window.syntheticSends=0;document.querySelector("textarea").addEventListener("input",()=>{document.querySelector("button").disabled=false});document.querySelector("button").addEventListener("click",()=>{++window.syntheticSends;document.querySelector("textarea").value=""});</script>' });
     if (url.pathname === '/' && request.method() === 'GET') return route.fulfill({ contentType: 'text/html', body: `<title>Synthetic profile</title><script src="${chunk}"></script>` });
     if (url.pathname === '/' && request.headers()['next-action'] === actionId) {
       ++quotaReads;
@@ -377,6 +409,44 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   assert.doesNotMatch(await rowA.textContent(), /37%|原生合成昵称/);
   assert.equal(quotaReads, 1);
   passed('account menu shows scoped quota, Muse name and decoded thumbnail without renaming B or changing A');
+  const syntheticGroupId = await shell.evaluate(() => crypto.randomUUID());
+  await invoke('group_save', { group: { id: syntheticGroupId, name: 'Native synthetic delivery', sharedContext: 'Synthetic local context', members: [{ accountId: b.id, role: 'Synthetic receiver' }], createdAt: 0, updatedAt: 0 } });
+  const message = 'Synthetic explicit delivery';
+  const [groupPreview] = await invoke('group_prepare_messages', { groupId: syntheticGroupId, message, recipients: [b.id] });
+  await probeTab.page.goto(`${source}/thread/group-synthetic`);
+  const receiverReady = () => waitFor(async () => (await snapshot()).tabs.some(tab => tab.id === probeTab.tab.id && tab.loadState === 'ready'), 'synthetic group receiver ready');
+  await receiverReady();
+  const prepareDelivery = () => invoke('group_delivery_prepare', { groupId: syntheticGroupId, accountId: b.id, message, expectedPrompt: groupPreview.prompt });
+  const sendError = (deliveryId, confirmed = true) => shell.evaluate(async args => {
+    try { await window.__TAURI_INTERNALS__.invoke('group_delivery_send', args); return null; }
+    catch (error) { return error.code; }
+  }, { deliveryId, confirmed });
+  const pendingDelivery = await prepareDelivery();
+  assert.equal(pendingDelivery.accountId, b.id);
+  assert.equal(pendingDelivery.tabId, probeTab.tab.id);
+  assert.equal(pendingDelivery.prompt, groupPreview.prompt);
+  assert.equal(await sendError(pendingDelivery.id, false), 'group_delivery_stale');
+  assert.equal(await probeTab.page.evaluate(() => window.syntheticSends), 0);
+  assert.equal((await invoke('group_delivery_send', { deliveryId: pendingDelivery.id, confirmed: true })).status, 'dispatched');
+  assert.equal(await probeTab.page.evaluate(() => window.syntheticSends), 1);
+  assert.equal(await sendError(pendingDelivery.id), 'group_delivery_stale');
+  const beforeReload = await prepareDelivery();
+  await probeTab.page.reload();
+  await receiverReady();
+  assert.equal(await sendError(beforeReload.id), 'group_delivery_stale');
+  assert.equal(await probeTab.page.evaluate(() => window.syntheticSends), 0);
+  const beforeDraft = await prepareDelivery();
+  await probeTab.page.locator('textarea').fill('Synthetic unsaved user draft');
+  assert.equal((await invoke('group_delivery_send', { deliveryId: beforeDraft.id, confirmed: true })).status, 'blocked');
+  assert.equal(await probeTab.page.locator('textarea').inputValue(), 'Synthetic unsaved user draft');
+  assert.equal(await probeTab.page.evaluate(() => window.syntheticSends), 0);
+  assert.equal((await snapshot()).accounts.find(account => account.id === a.id).name, a.name);
+  const deliveryLedger = JSON.parse(await fs.readFile(path.join(dataRoot, 'collaboration-attempts.json'), 'utf8'));
+  assert.equal(deliveryLedger.attempts.length, 2);
+  assert(!JSON.stringify(deliveryLedger).includes(message));
+  passed('native explicit group delivery clicks only B once; cancel/replay/reload/draft fail closed and attempt log excludes prompt');
+  await probeTab.page.goto(source);
+  await receiverReady();
   signedIn = false;
   await probeFromMenu();
   await waitFor(async () => (await snapshot()).runtimes.find(item => item.accountId === b.id)?.sessionStatus === 'reauthRequired', 'synthetic 401 applied');

@@ -15,10 +15,11 @@ import { createTaskHistoryPage } from '../features/task-history';
 import { createCreativeLibrary } from '../features/creative-library';
 import { createLocalTaskQueue } from '../features/local-task-queue';
 import { accountMenuModel, attachAccountMenu } from './account-menu';
+import { createDeviceTransferPage } from '../features/device-transfer';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import './workspace.css';
 
-type Route = 'home' | 'dashboard' | 'settings' | 'account' | 'creative-image' | 'creative-video' | 'video-canvas' | 'proxy-pools' | 'groups' | 'account-organizer' | 'task-history' | 'creative-library' | 'local-queue';
+type Route = 'home' | 'dashboard' | 'settings' | 'account' | 'creative-image' | 'creative-video' | 'video-canvas' | 'proxy-pools' | 'groups' | 'account-organizer' | 'task-history' | 'creative-library' | 'local-queue' | 'device-transfer';
 
 export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const bridge = new NativeBridge();
@@ -114,6 +115,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     },
   });
   const localQueuePage = createLocalTaskQueue(page, bridge);
+  const deviceTransferPage = createDeviceTransferPage(page, bridge);
   const browser = find('.browser-view');
   const slot = find('.native-slot');
   const placeholder = find('.slot-placeholder');
@@ -159,6 +161,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const next = acceptSnapshot(snapshot, incoming);
     if (next === snapshot) return;
     snapshot = next;
+    localQueuePage.update(snapshot);
     if (selectedAccountId && !snapshot.accounts.some(account => account.id === selectedAccountId)) {
       selectedAccountId = null;
       route = 'home';
@@ -204,7 +207,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
       <button class="nav-button ${route === 'groups' ? 'active' : ''}" data-action="groups" aria-current="${route === 'groups' ? 'page' : 'false'}" title="共享知识与角色">${icon('groups')}<span class="nav-label">协作组</span></button>
       <button class="nav-button ${route === 'proxy-pools' ? 'active' : ''}" data-action="proxy-pools" aria-current="${route === 'proxy-pools' ? 'page' : 'false'}" title="代理池">${icon('proxy')}<span class="nav-label">代理池</span></button>
-      <div class="local-tools-group"><button class="group-toggle" data-action="toggle-local-tools" aria-expanded="${localToolsExpanded}" aria-controls="local-tools-list"><span class="group-chevron ${localToolsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">本机工具</span></button><div id="local-tools-list" class="creative-subnav" ${localToolsExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'account-organizer' ? 'active' : ''}" data-action="account-organizer" title="账号标签、分组、置顶与排序">账号整理</button><button class="nav-button ${route === 'task-history' ? 'active' : ''}" data-action="task-history" title="本机任务与下载历史">任务历史</button><button class="nav-button ${route === 'creative-library' ? 'active' : ''}" data-action="creative-library" title="本机提示词与素材收藏">创意素材库</button><button class="nav-button ${route === 'local-queue' ? 'active' : ''}" data-action="local-queue" title="应用运行期间的一次性队列">本机定时队列</button></div></div>
+      <div class="local-tools-group"><button class="group-toggle" data-action="toggle-local-tools" aria-expanded="${localToolsExpanded}" aria-controls="local-tools-list"><span class="group-chevron ${localToolsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">本机工具</span></button><div id="local-tools-list" class="creative-subnav" ${localToolsExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'account-organizer' ? 'active' : ''}" data-action="account-organizer" title="账号标签、分组、置顶与排序">账号整理</button><button class="nav-button ${route === 'task-history' ? 'active' : ''}" data-action="task-history" title="本机任务与下载历史">任务历史</button><button class="nav-button ${route === 'creative-library' ? 'active' : ''}" data-action="creative-library" title="本机提示词与素材收藏">创意素材库</button><button class="nav-button ${route === 'local-queue' ? 'active' : ''}" data-action="local-queue" title="应用运行期间的一次性队列">本机定时队列</button><button class="nav-button ${route === 'device-transfer' ? 'active' : ''}" data-action="device-transfer" title="手动配对并加密迁移所选本机工作数据，不迁移登录资料">设备迁移</button></div></div>
       <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-expanded="${!shell.classList.contains('compact')}">${icon('panel')}<span class="nav-label">收起侧栏</span></button></div>`;
     sidebar.append(menu);
     accountMenu.refresh();
@@ -244,6 +247,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
 
   function render(): void {
     if (disposed) return;
+    if (route !== 'device-transfer') deviceTransferPage.hide();
+    if (route !== 'groups') groupsPage.hide();
     renderSidebar();
     const preferences = snapshot?.settings;
     const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
@@ -259,6 +264,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       studio.show(null, ready, snapshot?.accounts.length ?? 0);
       if (route === 'video-canvas') videoCanvas.show(ready);
       else if (route === 'groups') groupsPage.show(snapshot?.accounts ?? []);
+      else if (route === 'device-transfer') {
+        if (page.firstElementChild !== deviceTransferPage.element) void deviceTransferPage.show(snapshot).catch(showError);
+        else deviceTransferPage.update(snapshot);
+      }
       else if (route === 'proxy-pools') proxyPoolsPage.show(snapshot?.accounts ?? []);
       else if (route === 'account-organizer') {
         if (page.firstElementChild !== accountOrganizer.element) void accountOrganizer.show(snapshot?.accounts ?? []).catch(showError);
@@ -393,9 +402,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (action === 'home' || action === 'dashboard' || action === 'settings') return navigatePage(action);
     if (action === 'toggle-creative') { creativeExpanded = !creativeExpanded; renderSidebar(); return; }
     if (action === 'toggle-local-tools') { localToolsExpanded = !localToolsExpanded; renderSidebar(); return; }
-    if (action && ['creative-image', 'creative-video', 'video-canvas', 'groups', 'proxy-pools', 'account-organizer', 'task-history', 'creative-library', 'local-queue'].includes(action)) {
+    if (action && ['creative-image', 'creative-video', 'video-canvas', 'groups', 'proxy-pools', 'account-organizer', 'task-history', 'creative-library', 'local-queue', 'device-transfer'].includes(action)) {
       if (action === 'creative-image' || action === 'creative-video' || action === 'video-canvas') creativeExpanded = true;
-      if (['account-organizer', 'task-history', 'creative-library', 'local-queue'].includes(action)) localToolsExpanded = true;
+      if (['account-organizer', 'task-history', 'creative-library', 'local-queue', 'device-transfer'].includes(action)) localToolsExpanded = true;
       return navigatePage(action as Route);
     }
     if (action === 'refresh-quota') {
@@ -425,6 +434,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (!model || !id) return;
       if (action === 'open-account') return selectAccount(id);
       if (action === 'edit-account') return openDialog('edit-account', id);
+      if (action === 'prewarm-account') { await perform({ type: 'prewarmAccount', accountId: id }); return; }
+      if (action === 'keep-account-awake') {
+        await perform({ type: 'setKeepAwake', accountId: id, enabled: !model.runtime?.protectionReasons.includes('manual') });
+        return;
+      }
       if (action === 'refresh-account' && model.tab) {
         await perform({ type: 'reload', accountId: id, tabId: model.tab.id });
         return;
@@ -497,6 +511,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (action === 'activate-tab' || action === 'close-tab') {
       const tabId = button.dataset.id;
       if (!snapshot?.tabs.some(tab => tab.id === tabId && tab.accountId === selectedAccountId)) return;
+      if (action === 'close-tab' && !window.confirm('关闭这个网页标签？未保存的草稿、上传或生成状态可能丢失。账号及登录资料会保留。')) return;
       await perform({ type: action === 'activate-tab' ? 'activateTab' : 'closeTab', accountId: selectedAccountId, tabId: tabId! });
       return;
     }
@@ -679,6 +694,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     taskHistoryPage.dispose();
     creativeLibraryPage.dispose();
     localQueuePage.dispose();
+    deviceTransferPage.dispose();
   };
   window.addEventListener('pagehide', dispose, { once: true });
   return dispose;

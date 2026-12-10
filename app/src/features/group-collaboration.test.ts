@@ -18,7 +18,7 @@ const preview: GroupMessagePreview = {
   accountId: 'account-a', accountName: 'Alpha', role: '审查风险', prompt: '共同背景：只用于本轮评审\n\n本轮分工：审查风险\n\n请按以上背景和分工回答：\n检查方案',
 };
 const genericError = '原生操作未完成。请查看控制台中的安全诊断，或重新启动应用后重试。';
-type GroupBridge = Pick<NativeBridge, 'groups' | 'saveGroup' | 'deleteGroup' | 'prepareGroupMessages'>;
+type GroupBridge = Pick<NativeBridge, 'groups' | 'saveGroup' | 'deleteGroup' | 'prepareGroupMessages' | 'prepareGroupDelivery' | 'sendGroupDelivery'>;
 const cleanups: (() => void)[] = [];
 const originalConfirm = Object.getOwnPropertyDescriptor(window, 'confirm');
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -56,6 +56,8 @@ function mount(overrides: Partial<GroupBridge> = {}, nextAccounts = accounts, op
     saveGroup: vi.fn().mockImplementation(async (saved: CollaborationGroup) => [saved]),
     deleteGroup: vi.fn().mockResolvedValue([]),
     prepareGroupMessages: vi.fn().mockResolvedValue([structuredClone(preview)]),
+    prepareGroupDelivery: vi.fn().mockResolvedValue({ id: 'delivery-1', accountId: preview.accountId, accountName: preview.accountName, tabId: 'tab-a', destination: 'https://muse.ai/thread/synthetic', prompt: preview.prompt, expiresAt: Date.now() + 60_000 }),
+    sendGroupDelivery: vi.fn().mockResolvedValue({ id: 'delivery-1', status: 'dispatched' }),
     ...overrides,
   };
   const host = document.createElement('div');
@@ -372,5 +374,53 @@ describe('协作组草稿与忙碌生命周期', () => {
     expect(page.element.isConnected).toBe(false);
     expect(host.childElementCount).toBe(0);
     expect(operation).toHaveBeenCalledOnce();
+  });
+});
+
+describe('逐成员一次确认投递', () => {
+  async function withPreview(overrides: Partial<GroupBridge> = {}) {
+    const result = await pageFor(overrides);
+    setValue(result.host, 'message', '检查方案 @{Alpha}');
+    submit(result.host, '.group-message-form');
+    await vi.waitFor(() => expect(result.host.querySelector('[data-group-deliver]')).not.toBeNull());
+    return result;
+  }
+  it('取消确认不发送，确认精确账号、标签、目的页和完整提示后只发送一次', async () => {
+    const { host, bridge } = await withPreview();
+    query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').click();
+    await vi.waitFor(() => expect(bridge.prepareGroupDelivery).toHaveBeenCalledOnce());
+    expect(bridge.prepareGroupDelivery).toHaveBeenCalledWith(group.id, preview.accountId, '检查方案 @{Alpha}', preview.prompt);
+    await vi.waitFor(() => expect(window.confirm).toHaveBeenCalled());
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining(preview.prompt));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('https://muse.ai/thread/synthetic'));
+    expect(bridge.sendGroupDelivery).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').disabled).toBe(false));
+    vi.mocked(window.confirm).mockReturnValueOnce(true);
+    query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').click();
+    await vi.waitFor(() => expect(bridge.sendGroupDelivery).toHaveBeenCalledExactlyOnceWith('delivery-1', true));
+    await vi.waitFor(() => expect(host.textContent).toContain('服务器是否接收仍需核对'));
+    expect(query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').disabled).toBe(true);
+  });
+  it('结果未知不在原预览上重试，也不投给另一个成员', async () => {
+    const sendGroupDelivery = vi.fn().mockRejectedValue({ safeMessage: '本次投递结果未知，请到原账号核对；不会自动重发。' });
+    const { host } = await withPreview({ sendGroupDelivery });
+    vi.mocked(window.confirm).mockReturnValueOnce(true);
+    query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').click();
+    await vi.waitFor(() => expect(host.textContent).toContain('结果未知'));
+    expect(query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').disabled).toBe(true);
+    expect(sendGroupDelivery).toHaveBeenCalledOnce();
+  });
+  it.each(['销毁', '隐藏', '编辑'] as const)('%s页面或内容后，迟到的准备响应不得继续发送', async action => {
+    let release!: (value: unknown) => void;
+    const prepareGroupDelivery = vi.fn().mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    const { host, page, bridge } = await withPreview({ prepareGroupDelivery });
+    query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').click();
+    if (action === '销毁') page.dispose();
+    if (action === '隐藏') page.hide();
+    if (action === '编辑') setValue(host, 'message', '已修改的提示词');
+    release({ id: 'delivery-1', accountId: preview.accountId, prompt: preview.prompt, destination: 'https://muse.ai/thread/synthetic', expiresAt: Date.now() + 60_000 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(bridge.sendGroupDelivery).not.toHaveBeenCalled();
   });
 });

@@ -15,6 +15,8 @@ export interface CreativeHistoryRecord {
   updatedAt: number;
   fileName: string | null;
   safeMessage: string | null;
+  /** Omitted from older history payloads; never contains prompt, transcript, or credentials. */
+  threadId?: string | null;
 }
 export interface TaskHistorySnapshot {
   revision: number;

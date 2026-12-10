@@ -48,6 +48,7 @@ pub struct CreativeHistoryView {
     pub updated_at: u64,
     pub file_name: Option<String>,
     pub safe_message: Option<String>,
+    pub thread_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -84,6 +85,48 @@ struct StoredCreativeTask {
     safe_message: Option<String>,
     #[serde(default)]
     path: Option<PathBuf>,
+    #[serde(default)]
+    thread_id: Option<String>,
+}
+
+impl StoredCreativeTask {
+    fn view(&self) -> CreativeHistoryView {
+        CreativeHistoryView {
+            id: self.id.clone(),
+            account_id: self.account_id.clone(),
+            mode: self.mode.clone(),
+            status: self.status.clone(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            file_name: self.file_name.clone(),
+            safe_message: self.safe_message.clone(),
+            thread_id: self.thread_id.clone(),
+        }
+    }
+
+    fn capture_thread(
+        &mut self,
+        account_id: &str,
+        mode: &str,
+        thread_id: &str,
+    ) -> Result<(), AppError> {
+        if self.account_id != account_id
+            || self.mode != mode
+            || !super::studio::valid_thread_id(thread_id)
+            || self
+                .thread_id
+                .as_deref()
+                .is_some_and(|previous| previous != thread_id)
+        {
+            return Err(error(
+                "creative_recovery_mismatch",
+                "原账号、任务类型或 Muse 线程归属不匹配；未更改恢复定位",
+            ));
+        }
+        self.thread_id = Some(thread_id.into());
+        self.updated_at = now();
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -141,6 +184,7 @@ fn read(app: &AppHandle) -> Result<ProductHistory, AppError> {
 }
 
 fn valid(data: &ProductHistory) -> bool {
+    let mut task_ids = HashSet::new();
     data.downloads.iter().all(|item| {
         Uuid::parse_str(&item.id).is_ok()
             && super::valid_uuid(&item.account_id)
@@ -153,6 +197,7 @@ fn valid(data: &ProductHistory) -> bool {
             && item.updated_at <= 9_007_199_254_740_991
     }) && data.creative_tasks.iter().all(|item| {
         Uuid::parse_str(&item.id).is_ok()
+            && task_ids.insert(&item.id)
             && super::valid_uuid(&item.account_id)
             && matches!(item.mode.as_str(), "image" | "video")
             && matches!(
@@ -167,6 +212,10 @@ fn valid(data: &ProductHistory) -> bool {
                 .as_ref()
                 .is_none_or(|message| message.chars().count() <= 200)
             && item.path.as_ref().is_none_or(|path| path.is_absolute())
+            && item
+                .thread_id
+                .as_deref()
+                .is_none_or(super::studio::valid_thread_id)
     })
 }
 
@@ -298,10 +347,16 @@ pub(crate) fn recover(
         }
     }
     for task in &mut data.creative_tasks {
-        if matches!(task.status.as_str(), "submitting" | "processing") {
+        if matches!(
+            task.status.as_str(),
+            "submitting" | "processing" | "completed"
+        ) || (task.status == "saved" && (task.path.is_none() || task.file_name.is_none()))
+        {
             task.status = "unknown".into();
-            task.safe_message =
-                Some("应用上次关闭时任务状态未确认；不会自动重新提交。请在对应账号检查结果".into());
+            task.safe_message = Some(
+                "应用重启后没有可用的内存媒体；原任务状态未知，不会自动重新提交。可手动只读恢复原线程"
+                    .into(),
+            );
             task.updated_at = timestamp;
             changed = true;
         }
@@ -342,16 +397,7 @@ pub(crate) async fn task_history_snapshot(
             .creative_tasks
             .iter()
             .rev()
-            .map(|item| CreativeHistoryView {
-                id: item.id.clone(),
-                account_id: item.account_id.clone(),
-                mode: item.mode.clone(),
-                status: item.status.clone(),
-                created_at: item.created_at,
-                updated_at: item.updated_at,
-                file_name: item.file_name.clone(),
-                safe_message: item.safe_message.clone(),
-            })
+            .map(StoredCreativeTask::view)
             .collect(),
     })
 }
@@ -491,6 +537,12 @@ pub(crate) fn start_creative(
         return Err(error("invalid_creative_history", "创意任务记录参数无效"));
     }
     with_history(app, |data| {
+        if data.creative_tasks.iter().any(|item| item.id == id) {
+            return Err(error(
+                "invalid_creative_history",
+                "本机任务标识已存在，未创建重复记录",
+            ));
+        }
         let timestamp = now();
         data.creative_tasks.push(StoredCreativeTask {
             id: id.into(),
@@ -502,11 +554,57 @@ pub(crate) fn start_creative(
             file_name: None,
             safe_message: None,
             path: None,
+            thread_id: None,
         });
         trim_tasks(data);
         Ok(())
     })
 }
+pub(crate) fn creative_task_record(
+    app: &AppHandle,
+    id: &str,
+) -> Result<CreativeHistoryView, AppError> {
+    if !super::valid_uuid(id) {
+        return Err(error(
+            "creative_history_not_found",
+            "本机创意任务记录不存在，无法定位原任务",
+        ));
+    }
+    let _guard = super::feature_operation(app)?;
+    read(app)?
+        .creative_tasks
+        .iter()
+        .find(|item| item.id == id)
+        .map(StoredCreativeTask::view)
+        .ok_or_else(|| {
+            error(
+                "creative_history_not_found",
+                "本机任务记录或原账号已不存在，无法定位原任务",
+            )
+        })
+}
+
+pub(crate) fn capture_creative_thread(
+    app: &AppHandle,
+    id: &str,
+    account_id: &str,
+    mode: &str,
+    thread_id: &str,
+) -> Result<(), AppError> {
+    with_history(app, |data| {
+        data.creative_tasks
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or_else(|| {
+                error(
+                    "creative_history_not_found",
+                    "本机创意任务记录不存在，未保存恢复定位",
+                )
+            })?
+            .capture_thread(account_id, mode, thread_id)
+    })
+}
+
 pub(crate) fn finish_creative(
     app: &AppHandle,
     id: &str,
@@ -522,7 +620,10 @@ pub(crate) fn finish_creative(
             .iter_mut()
             .find(|item| item.id == id)
             .ok_or_else(|| error("creative_history_not_found", "创意任务记录不存在"))?;
-        item.status = status.into();
+        // A read-only recheck must not discard an already saved local-file record.
+        if item.status != "saved" {
+            item.status = status.into();
+        }
         item.updated_at = now();
         item.safe_message = safe_message.map(|message| message.chars().take(200).collect());
         Ok(())
@@ -570,6 +671,175 @@ pub(crate) fn remove_account(app: &AppHandle, account_id: &str) -> Result<(), Ap
     })
 }
 
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    #[test]
+    fn creative_recovery_thread_ids_are_optional_for_legacy_and_validated() {
+        let id = Uuid::new_v4().to_string();
+        let account_id = Uuid::new_v4().to_string();
+        let legacy = serde_json::json!({
+            "id": id,
+            "accountId": account_id,
+            "mode": "video",
+            "status": "unknown",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "fileName": null,
+            "safeMessage": null
+        });
+        let item: StoredCreativeTask = serde_json::from_value(legacy).unwrap();
+        assert_eq!(item.thread_id, None);
+
+        let mut item = item;
+        item.thread_id = Some("thread_a-1".into());
+        let mut data = ProductHistory {
+            version: VERSION,
+            revision: 0,
+            downloads: Vec::new(),
+            creative_tasks: vec![item],
+        };
+        assert!(valid(&data));
+        data.creative_tasks[0].thread_id = Some("thread/a".into());
+        assert!(!valid(&data));
+    }
+
+    #[test]
+    fn restart_keeps_recovery_locator_but_does_not_claim_unsaved_media() {
+        let root = std::env::temp_dir().join(format!("muse-history-unsaved-{}", Uuid::new_v4()));
+        let account_id = Uuid::new_v4().to_string();
+        let task_id = Uuid::new_v4().to_string();
+        let history = ProductHistory {
+            version: VERSION,
+            revision: 0,
+            downloads: Vec::new(),
+            creative_tasks: vec![StoredCreativeTask {
+                id: task_id,
+                account_id: account_id.clone(),
+                mode: "video".into(),
+                status: "completed".into(),
+                created_at: 1,
+                updated_at: 1,
+                file_name: None,
+                safe_message: None,
+                path: None,
+                thread_id: Some("thread_a-1".into()),
+            }],
+        };
+        storage::save_product_history(&root, &serde_json::to_vec(&history).unwrap()).unwrap();
+        recover(&root, &HashSet::from([account_id])).unwrap();
+        let recovered: ProductHistory =
+            serde_json::from_slice(&storage::load_product_history(&root).unwrap().unwrap())
+                .unwrap();
+        let item = &recovered.creative_tasks[0];
+        assert_eq!(item.status, "unknown");
+        assert_eq!(item.thread_id.as_deref(), Some("thread_a-1"));
+        assert_eq!(item.file_name, None);
+        assert_eq!(item.path, None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn recovery_capture_binds_owner_mode_and_thread_without_storing_remote_payloads() {
+        let account_id = Uuid::new_v4().to_string();
+        let mut item = StoredCreativeTask {
+            id: Uuid::new_v4().to_string(),
+            account_id: account_id.clone(),
+            mode: "image".into(),
+            status: "processing".into(),
+            created_at: 1,
+            updated_at: 1,
+            file_name: None,
+            safe_message: None,
+            path: None,
+            thread_id: None,
+        };
+        item.capture_thread(&account_id, "image", "original_thread-1")
+            .unwrap();
+        item.capture_thread(&account_id, "image", "original_thread-1")
+            .unwrap();
+        let captured = serde_json::to_value(&item).unwrap();
+        for (owner, mode, thread) in [
+            ("another-account", "image", "original_thread-1"),
+            (account_id.as_str(), "video", "original_thread-1"),
+            (account_id.as_str(), "image", "another_thread"),
+            (account_id.as_str(), "image", "new"),
+        ] {
+            assert_eq!(
+                item.capture_thread(owner, mode, thread).unwrap_err().code,
+                "creative_recovery_mismatch"
+            );
+            assert_eq!(serde_json::to_value(&item).unwrap(), captured);
+        }
+        let keys: HashSet<_> = captured
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            HashSet::from([
+                "id",
+                "accountId",
+                "mode",
+                "status",
+                "createdAt",
+                "updatedAt",
+                "fileName",
+                "safeMessage",
+                "path",
+                "threadId",
+            ])
+        );
+        let round_trip: StoredCreativeTask = serde_json::from_value(captured).unwrap();
+        assert_eq!(round_trip.thread_id.as_deref(), Some("original_thread-1"));
+    }
+
+    #[test]
+    fn restart_keeps_saved_file_records_but_marks_incomplete_saved_records_unknown() {
+        let root = std::env::temp_dir().join(format!("muse-history-saved-{}", Uuid::new_v4()));
+        let account_id = Uuid::new_v4().to_string();
+        let saved = StoredCreativeTask {
+            id: Uuid::new_v4().to_string(),
+            account_id: account_id.clone(),
+            mode: "image".into(),
+            status: "saved".into(),
+            created_at: 1,
+            updated_at: 1,
+            file_name: Some("saved.png".into()),
+            safe_message: None,
+            path: Some(root.join("saved.png")),
+            thread_id: Some("original_thread-1".into()),
+        };
+        let mut incomplete = saved.clone();
+        incomplete.id = Uuid::new_v4().to_string();
+        incomplete.file_name = None;
+        incomplete.path = None;
+        let history = ProductHistory {
+            version: VERSION,
+            revision: 0,
+            downloads: Vec::new(),
+            creative_tasks: vec![saved, incomplete],
+        };
+        storage::save_product_history(&root, &serde_json::to_vec(&history).unwrap()).unwrap();
+        recover(&root, &HashSet::from([account_id])).unwrap();
+        let recovered: ProductHistory =
+            serde_json::from_slice(&storage::load_product_history(&root).unwrap().unwrap())
+                .unwrap();
+        assert_eq!(recovered.creative_tasks[0].status, "saved");
+        assert_eq!(
+            recovered.creative_tasks[0].path,
+            history.creative_tasks[0].path
+        );
+        assert_eq!(recovered.creative_tasks[1].status, "unknown");
+        assert_eq!(
+            recovered.creative_tasks[1].thread_id.as_deref(),
+            Some("original_thread-1")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,6 +895,7 @@ mod tests {
                     file_name: None,
                     safe_message: None,
                     path: None,
+                    thread_id: None,
                 })
                 .collect(),
         };
@@ -662,6 +933,7 @@ mod tests {
                 file_name: None,
                 safe_message: None,
                 path: None,
+                thread_id: Some("original_thread-1".into()),
             }],
         };
         let original = serde_json::to_vec(&history).unwrap();
@@ -681,6 +953,10 @@ mod tests {
         assert_eq!(recovered.creative_tasks.len(), 1);
         assert_eq!(recovered.creative_tasks[0].id, task_id);
         assert_eq!(recovered.creative_tasks[0].status, "unknown");
+        assert_eq!(
+            recovered.creative_tasks[0].thread_id.as_deref(),
+            Some("original_thread-1")
+        );
         assert!(
             recovered.creative_tasks[0]
                 .safe_message
@@ -716,6 +992,7 @@ mod tests {
                 file_name: None,
                 safe_message: None,
                 path: None,
+                thread_id: None,
             }],
         };
         storage::save_product_history(&root, &serde_json::to_vec(&history).unwrap()).unwrap();

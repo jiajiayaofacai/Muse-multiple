@@ -1,0 +1,27 @@
+.workdata-transfer-panel { display: grid; gap: 1rem; margin-block-start: 1.5rem; }
+.workdata-transfer-panel > header,
+.workdata-card,
+.workdata-warning { padding: 1rem; border: 1px solid var(--border, #d8dce3); border-radius: .75rem; background: var(--surface, #fff); }
+.workdata-transfer-panel h2,
+.workdata-transfer-panel h3 { margin: 0 0 .65rem; }
+.workdata-transfer-panel p { line-height: 1.5; }
+.workdata-card form { display: grid; gap: .75rem; margin-block: .75rem; }
+.workdata-transfer-panel label { display: grid; gap: .35rem; }
+.workdata-transfer-panel input,
+.workdata-transfer-panel textarea,
+.workdata-transfer-panel select { box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: .65rem; font: inherit; }
+.workdata-transfer-panel textarea { resize: vertical; overflow-wrap: anywhere; }
+.workdata-transfer-panel input[type="checkbox"] { width: 1.1rem; min-height: 1.1rem; margin: 0; }
+.workdata-choice { display: flex !important; align-items: center; gap: .55rem !important; padding-block: .35rem; }
+.workdata-transfer-panel fieldset { display: grid; gap: .25rem; min-width: 0; border: 1px solid var(--border, #d8dce3); border-radius: .5rem; }
+.workdata-transfer-panel button { min-height: 2.75rem; padding: .55rem .85rem; font: inherit; }
+.workdata-transfer-panel :focus-visible { outline: 3px solid var(--focus, #2455b5); outline-offset: 2px; }
+.workdata-transfer-panel ul { display: grid; gap: .5rem; padding-inline-start: 1.25rem; }
+.workdata-transfer-panel li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.workdata-transfer-panel code { overflow-wrap: anywhere; }
+.workdata-status { min-height: 1.5em; }
+.workdata-warning { border-color: #b87a20; }
+.workdata-review { display: grid; gap: .75rem; margin-block-start: 1rem; padding: 1rem; border-inline-start: 4px solid var(--accent, #2455b5); background: var(--surface-muted, #f4f6f9); }
+.workdata-map-row { grid-template-columns: minmax(8rem, 1fr) minmax(12rem, 2fr); align-items: center; }
+@media (max-width: 42rem) { .workdata-map-row { grid-template-columns: 1fr; } }
+@media (pointer: coarse) { .workdata-transfer-panel button { min-height: 3rem; } }

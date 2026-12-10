@@ -106,7 +106,7 @@ function response({ chunks = [png], length, status = 200, range = false, redirec
   };
 }
 
-function fixture({ origin = 'https://muse.ai', pathname = `/thread/${threadId}`, framed = false, reply = response() } = {}) {
+function fixture({ origin = 'https://muse.ai', pathname = `/thread/${threadId}`, search = '', hash = '', framed = false, reply = response() } = {}) {
   const mutations = [];
   const requests = [];
   const forbidden = operation => { mutations.push(operation); throw new Error(`forbidden recovery operation: ${operation}`); };
@@ -129,7 +129,7 @@ function fixture({ origin = 'https://muse.ai', pathname = `/thread/${threadId}`,
     querySelector: selector => body.querySelector(selector),
     createElement: () => forbidden('createElement'),
   };
-  const location = { origin, pathname };
+  const location = { origin, pathname, search, hash };
   const fetch = async (url, options = {}) => {
     requests.push({ url: String(url), options });
     assert.equal(options.method ?? 'GET', 'GET');
@@ -274,7 +274,7 @@ test('wrong origin, thread, new-thread route, path suffix or frame never starts 
 });
 
 test('thread ids, modes and media limits are bounded before any fetch', () => {
-  for (const id of ['', 'new', 'a/b', '../thread', 'a_b', 'a%2Fb', 'a?b', 'a#b', 'a b', '线程', 'a'.repeat(129), null, 12]) {
+  for (const id of ['', 'new', 'a/b', '../thread', 'a%2Fb', 'a?b', 'a#b', 'a b', '线程', 'a'.repeat(129), null, 12]) {
     const f = fixture({ pathname: `/thread/${id}` });
     assert.equal(f.start({ threadId: id }), 'composer', String(id));
     assert.equal(f.requests.length, 0);
@@ -287,8 +287,37 @@ test('thread ids, modes and media limits are bounded before any fetch', () => {
     assert.equal(f.start(args), 'composer');
     assert.equal(f.requests.length, 0);
   }
+
   const id = 'a'.repeat(128);
   assert.equal(fixture({ pathname: `/thread/${id}` }).start({ threadId: id, limit: maxMedia }), 'started');
+});
+
+test('underscore thread ids are valid and recovery has no send or draft-writing path', async () => {
+  for (const id of ['thread_a-1', '_id', '-id']) {
+    const f = fixture({ pathname: `/thread/${id}` });
+    f.attachment();
+    assert.equal(f.start({ threadId: id }), 'started');
+    assert.equal(await settle(f), `ready:${png.length}`);
+    assert.deepEqual(f.mutations, []);
+    assert.deepEqual(f.requests.map(request => request.url), [mediaUrl]);
+  }
+  assert.doesNotMatch(script, /\.click\s*\(|\.submit\s*\(|\.value\s*=|dispatchEvent\s*\(/);
+});
+
+test('query/hash changes are not an exact recovery route and invalidate buffered media', async () => {
+  for (const route of [{ search: '?other=1' }, { hash: '#other' }]) {
+    const wrong = fixture(route);
+    wrong.attachment();
+    assert.equal(wrong.start(), 'composer');
+    assert.equal(wrong.requests.length, 0);
+    const f = fixture();
+    f.attachment();
+    assert.equal(f.start(), 'started');
+    assert.equal(await settle(f), `ready:${png.length}`);
+    Object.assign(f.location, route);
+    assert.equal(f.read(0, 1), '');
+    assert.equal(f.poll(), 'composer');
+  }
 });
 
 test('only exact HTTPS Muse currentSrc URLs may be fetched, never blob/data/third-party sources', async () => {
@@ -429,4 +458,110 @@ test('navigation during a stream cancels the reader and cannot publish partial b
   assert.equal(f.read(0, 5), '');
   assert.equal(reply.stats.reads, 2);
   assert.ok(reply.stats.cancelled > 0);
+});
+
+test('native generation handshake exposes the exact thread before fetching media and never resends', () => {
+  const composer = readFileSync(path.join(__dirname, '../../src-tauri/src/creative/composer.js'), 'utf8');
+  let sends = 0;
+  let inputEvents = 0;
+  const location = { origin: 'https://muse.ai', pathname: '/thread/new', search: '', hash: '' };
+  class Textarea {
+    get value() { return this.draft ?? ''; }
+    set value(value) { this.draft = value; }
+    dispatchEvent() { inputEvents++; }
+  }
+  const field = new Textarea();
+  field.isConnected = true;
+  let users = [];
+  const form = {
+    tagName: 'FORM',
+    querySelectorAll: () => [],
+    querySelector: () => ({
+      disabled: false,
+      getAttribute: () => null,
+      click: () => { sends++; location.pathname = '/thread/original_thread-1'; },
+    }),
+  };
+  field.parentElement = form;
+  const document = {
+    body: {},
+    querySelector: selector => selector === 'textarea:not(:disabled)' ? field : null,
+    querySelectorAll: selector => {
+      if (selector === 'div[class*="hatch-chat-groupable-bubble"][class*="chat-user-bubble"]') return users;
+      throw Error('media must not be inspected before the thread is persisted');
+    },
+  };
+  const window = {};
+  window.top = window;
+  const start = vm.runInNewContext(composer, {
+    window, document, location, HTMLTextAreaElement: Textarea, Event: class {},
+    performance: { now: () => 0 },
+    fetch: () => { throw Error('media must not be fetched before the thread is persisted'); },
+  });
+  assert.equal(start({ prompt: 'synthetic prompt', mode: 'image', reference: null, limit: 1024 }), 'started');
+  assert.equal(window.__museStudioPoll(null, true), 'submitted');
+  assert.equal(window.__museStudioPoll(null, true), 'waiting');
+  users = [{ isConnected: true, innerText: 'another prompt' }];
+  assert.equal(window.__museStudioPoll(null, true), 'composer');
+  users = [{ isConnected: true, innerText: 'synthetic prompt' }];
+  assert.equal(window.__museStudioPoll(null, true), 'thread:original_thread-1');
+  assert.equal(window.__museStudioPoll(null, true), 'waiting');
+  location.pathname = '/thread/other_thread';
+  assert.equal(window.__museStudioPoll('original_thread-1', true), 'composer');
+  assert.equal(sends, 1);
+  assert.equal(inputEvents, 1);
+});
+
+test('the manual recovery backend invokes only the read-only worker for the existing local task', () => {
+  const backend = readFileSync(path.join(__dirname, '../../src-tauri/src/creative/recovery.rs'), 'utf8').split('#[cfg(test)]')[0];
+  const worker = readFileSync(path.join(__dirname, '../../src-tauri/src/creative/worker.rs'), 'utf8');
+  const recoveryWorker = worker.slice(worker.indexOf('pub(super) fn recover('));
+  assert.match(backend, /creative_task_record/);
+  assert.match(backend, /reserve_recovery\(&record\.account_id, id, mode\)/);
+  assert.match(backend, /worker::recover\(/);
+  assert.doesNotMatch(backend, /worker::run\(|start_creative\(|studio::open\(|Uuid::new_v4/);
+  assert.match(recoveryWorker, /include_str!\("recovery\.js"\)/);
+  assert.doesNotMatch(recoveryWorker, /composer\.js|button\.click|worker::run\(/);
+});
+
+test('a replaced composer document only captures an acknowledged submission with one matching user message', () => {
+  const capture = readFileSync(path.join(__dirname, '../../src-tauri/src/creative/capture.js'), 'utf8');
+  const mutations = [];
+  const location = { origin: 'https://muse.ai', pathname: '/thread/original_thread-1', search: '', hash: '' };
+  const user = { isConnected: true, innerText: 'synthetic prompt' };
+  let users = [user];
+  const document = { querySelectorAll: () => users };
+  const window = {};
+  window.top = window;
+  const poll = vm.runInNewContext(capture, {
+    window, document, location,
+    fetch: () => { mutations.push('fetch'); throw Error('capture cannot fetch'); },
+  });
+  const args = { threadId: null, prompt: 'synthetic prompt', submitted: true };
+  assert.equal(poll(args), 'thread:original_thread-1');
+  assert.equal(poll({ ...args, submitted: false }), 'composer');
+  assert.equal(poll({ ...args, threadId: 'original_thread-1' }), 'composer');
+  users = [];
+  assert.equal(poll(args), 'waiting');
+  for (const invalid of [
+    [user, user],
+    [{ ...user, isConnected: false }],
+    [{ ...user, innerText: 'another prompt' }],
+    [{ ...user, innerText: 'old synthetic prompt with extra text' }],
+  ]) {
+    users = invalid;
+    assert.equal(poll(args), 'composer');
+  }
+  users = [user];
+  for (const pathname of ['/thread/new', '/thread/new/', '/thread/a/b', '/thread/a%2Fb']) {
+    location.pathname = pathname;
+    assert.equal(poll(args), 'composer');
+  }
+  location.pathname = '/thread/original_thread-1';
+  location.search = '?other=1';
+  assert.equal(poll(args), 'composer');
+  location.search = '';
+  location.origin = 'https://outside.example.test';
+  assert.equal(poll(args), 'composer');
+  assert.deepEqual(mutations, []);
 });

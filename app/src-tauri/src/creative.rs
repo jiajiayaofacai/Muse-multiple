@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, State, Webview, async_runtime};
 use uuid::Uuid;
 
 mod media;
+mod recovery;
 mod worker;
 pub(crate) use media::preview;
 #[cfg(test)]
@@ -34,6 +35,12 @@ impl Mode {
             "image" => Ok(Self::Image),
             "video" => Ok(Self::Video),
             _ => Err(not_found()),
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Video => "video",
         }
     }
 }
@@ -110,6 +117,39 @@ fn close_error() -> AppError {
 fn label(id: Uuid) -> String {
     format!("studio-{id}")
 }
+
+fn finish_worker(
+    app: &AppHandle,
+    id: Uuid,
+    view: &Webview,
+    result: Result<media::Media, AppError>,
+) {
+    let closed = view.close().is_ok();
+    let status = if closed && result.is_ok() {
+        "completed"
+    } else {
+        "unknown"
+    };
+    let message = if closed {
+        result
+            .as_ref()
+            .err()
+            .map(|failure| failure.safe_message.as_str())
+    } else {
+        Some("无法确认任务视图已关闭；请在对应账号检查结果，不会自动重新提交")
+    };
+    let _ = crate::browser::product_store::finish_creative(app, &id.to_string(), status, message);
+    if let Ok(mut jobs) = app.state::<StudioState>().lock()
+        && let Some(job) = jobs.iter_mut().find(|entry| entry.id == id)
+    {
+        job.live = !closed;
+        job.result = Some(if closed {
+            result.map(Arc::new)
+        } else {
+            Err(close_error())
+        });
+    }
+}
 impl StudioState {
     fn lock(&self) -> Result<MutexGuard<'_, VecDeque<Entry>>, AppError> {
         self.0.lock().map_err(|_| {
@@ -155,6 +195,55 @@ impl StudioState {
             live: true,
         });
         Ok(owner)
+    }
+    // False joins an existing workflow or reuses media already held for this task.
+    fn reserve_recovery(&self, owner: &str, id: Uuid, mode: Mode) -> Result<bool, AppError> {
+        let mut jobs = self.lock()?;
+        if let Some(entry) = jobs.iter().find(|entry| entry.id == id) {
+            if entry.owner != owner || entry.mode != mode {
+                return Err(error(
+                    "creative_recovery_mismatch",
+                    "本机任务的原账号或类型不匹配，未启动恢复。",
+                    false,
+                ));
+            }
+            if entry.live {
+                if let Some(Err(failure)) = &entry.result {
+                    return Err(failure.clone());
+                }
+                return Ok(false);
+            }
+            if entry.result.as_ref().is_some_and(Result::is_ok) {
+                return Ok(false);
+            }
+        }
+        if jobs.iter().any(|entry| entry.live && entry.owner == owner)
+            || jobs.iter().filter(|entry| entry.live).count() >= MAX_ACTIVE
+        {
+            return Err(error(
+                "creative_busy",
+                "原账号或创意任务名额正被占用，请稍后手动恢复。",
+                true,
+            ));
+        }
+        if let Some(entry) = jobs.iter_mut().find(|entry| entry.id == id) {
+            entry.result = None;
+            entry.live = true;
+        } else {
+            if jobs.len() >= MAX_TASKS
+                && let Some(index) = jobs.iter().position(|entry| !entry.live)
+            {
+                jobs.remove(index);
+            }
+            jobs.push_back(Entry {
+                id,
+                owner: owner.into(),
+                mode,
+                result: None,
+                live: true,
+            });
+        }
+        Ok(true)
     }
 }
 fn lookup<'a>(jobs: &'a VecDeque<Entry>, mode: &str, id: &str) -> Result<&'a Entry, AppError> {
@@ -224,16 +313,35 @@ fn request(
     };
     Ok(format!("请生成{kind}（{option}）。{instruction}\n{prompt}"))
 }
+fn generation_candidates(
+    owners: Vec<String>,
+    target: Option<&str>,
+) -> Result<Vec<String>, AppError> {
+    let Some(target) = target else {
+        return Ok(owners);
+    };
+    if !owners.iter().any(|owner| owner == target) {
+        return Err(error(
+            "creative_account_not_found",
+            "固定目标账号不存在；没有提交生成任务。",
+            false,
+        ));
+    }
+    Ok(vec![target.to_owned()])
+}
+
 fn generate(
     app: AppHandle,
     mode: Mode,
     prompt: String,
     option: String,
     reference: Option<String>,
+    target_account: Option<String>,
 ) -> Result<CreativeTask, AppError> {
     let prompt = request(mode, &prompt, &option, reference.as_deref())?;
     let id = Uuid::new_v4();
     let (view, owner) = studio::with_accounts(&app, |owners| {
+        let owners = generation_candidates(owners, target_account.as_deref())?;
         let state = app.state::<StudioState>();
         let now = crate::browser::now();
         let explicitly_invalid = crate::browser::snapshot(&app)?
@@ -261,64 +369,42 @@ fn generate(
             }
         }
         let owner = state.reserve(eligible, id, mode)?;
-        let view = studio::open(&app, &owner, &label(id)).inspect_err(|_| {
+        if let Err(failure) = crate::browser::product_store::start_creative(
+            &app,
+            &id.to_string(),
+            &owner,
+            mode.as_str(),
+        ) {
+            state.lock()?.retain(|entry| entry.id != id);
+            return Err(failure);
+        }
+        let view = studio::open(&app, &owner, &label(id)).inspect_err(|failure| {
             if let Ok(mut jobs) = state.lock() {
                 jobs.retain(|entry| entry.id != id);
             }
+            let _ = crate::browser::product_store::finish_creative(
+                &app,
+                &id.to_string(),
+                "unknown",
+                Some(&failure.safe_message),
+            );
         })?;
         Ok((view, owner))
     })?;
-    if let Err(error) = crate::browser::product_store::start_creative(
-        &app,
-        &id.to_string(),
-        &owner,
-        if mode == Mode::Image {
-            "image"
-        } else {
-            "video"
-        },
-    ) {
-        let _ = view.close();
-        if let Ok(mut jobs) = app.state::<StudioState>().lock() {
-            jobs.retain(|entry| entry.id != id);
-        }
-        return Err(error);
-    }
     let _ =
         crate::browser::product_store::finish_creative(&app, &id.to_string(), "processing", None);
     let worker_app = app.clone();
     async_runtime::spawn_blocking(move || {
-        let result = worker::run(&view, mode, &prompt, reference.as_deref());
-        let closed = view.close().is_ok();
-        let status = if closed && result.is_ok() {
-            "completed"
-        } else {
-            "unknown"
-        };
-        let message = if closed {
-            result
-                .as_ref()
-                .err()
-                .map(|failure| failure.safe_message.as_str())
-        } else {
-            Some("无法确认任务视图已关闭；请在对应账号检查结果，不会自动重新提交")
-        };
-        let _ = crate::browser::product_store::finish_creative(
-            &worker_app,
-            &id.to_string(),
-            status,
-            message,
-        );
-        if let Ok(mut jobs) = worker_app.state::<StudioState>().lock()
-            && let Some(job) = jobs.iter_mut().find(|entry| entry.id == id)
-        {
-            job.live = !closed;
-            job.result = Some(if closed {
-                result.map(Arc::new)
-            } else {
-                Err(close_error())
-            });
-        }
+        let result = worker::run(&view, mode, &prompt, reference.as_deref(), |thread_id| {
+            crate::browser::product_store::capture_creative_thread(
+                &worker_app,
+                &id.to_string(),
+                &owner,
+                mode.as_str(),
+                thread_id,
+            )
+        });
+        finish_worker(&worker_app, id, &view, result);
     });
     Ok(CreativeTask {
         id,
@@ -338,9 +424,11 @@ pub(super) async fn creative_generate_image(
     reference_image: Option<String>,
 ) -> Result<CreativeTask, AppError> {
     authorize(&webview)?;
-    async_runtime::spawn_blocking(move || generate(app, Mode::Image, prompt, size, reference_image))
-        .await
-        .map_err(|_| error("creative_worker_unavailable", "无法启动生成任务。", false))?
+    async_runtime::spawn_blocking(move || {
+        generate(app, Mode::Image, prompt, size, reference_image, None)
+    })
+    .await
+    .map_err(|_| error("creative_worker_unavailable", "无法启动生成任务。", false))?
 }
 #[tauri::command]
 pub(super) async fn creative_generate_video(
@@ -352,7 +440,51 @@ pub(super) async fn creative_generate_video(
 ) -> Result<CreativeTask, AppError> {
     authorize(&webview)?;
     async_runtime::spawn_blocking(move || {
-        generate(app, Mode::Video, prompt, aspect_ratio, reference_image)
+        generate(
+            app,
+            Mode::Video,
+            prompt,
+            aspect_ratio,
+            reference_image,
+            None,
+        )
+    })
+    .await
+    .map_err(|_| error("creative_worker_unavailable", "无法启动生成任务。", false))?
+}
+#[tauri::command]
+pub(super) async fn creative_generate_image_for_account(
+    webview: Webview,
+    app: AppHandle,
+    account_id: String,
+    prompt: String,
+    size: String,
+) -> Result<CreativeTask, AppError> {
+    authorize(&webview)?;
+    async_runtime::spawn_blocking(move || {
+        generate(app, Mode::Image, prompt, size, None, Some(account_id))
+    })
+    .await
+    .map_err(|_| error("creative_worker_unavailable", "无法启动生成任务。", false))?
+}
+#[tauri::command]
+pub(super) async fn creative_generate_video_for_account(
+    webview: Webview,
+    app: AppHandle,
+    account_id: String,
+    prompt: String,
+    aspect_ratio: String,
+) -> Result<CreativeTask, AppError> {
+    authorize(&webview)?;
+    async_runtime::spawn_blocking(move || {
+        generate(
+            app,
+            Mode::Video,
+            prompt,
+            aspect_ratio,
+            None,
+            Some(account_id),
+        )
     })
     .await
     .map_err(|_| error("creative_worker_unavailable", "无法启动生成任务。", false))?
@@ -360,13 +492,31 @@ pub(super) async fn creative_generate_video(
 #[tauri::command]
 pub(super) async fn creative_get_task(
     webview: Webview,
-    state: State<'_, StudioState>,
+    app: AppHandle,
     mode: String,
     task_id: String,
 ) -> Result<CreativeTask, AppError> {
     authorize(&webview)?;
-    let jobs = state.lock()?;
-    lookup(&jobs, &mode, &task_id)?.task()
+    let mode = Mode::parse(&mode)?;
+    let id = Uuid::try_parse(&task_id).map_err(|_| not_found())?;
+    async_runtime::spawn_blocking(move || recovery::query(&app, mode, id))
+        .await
+        .map_err(|_| error("creative_worker_unavailable", "无法读取本机任务。", false))?
+}
+
+#[tauri::command]
+pub(super) async fn creative_recover_task(
+    webview: Webview,
+    app: AppHandle,
+    mode: String,
+    task_id: String,
+) -> Result<CreativeTask, AppError> {
+    authorize(&webview)?;
+    let mode = Mode::parse(&mode)?;
+    let id = Uuid::try_parse(&task_id).map_err(|_| not_found())?;
+    async_runtime::spawn_blocking(move || recovery::start(app, mode, id))
+        .await
+        .map_err(|_| error("creative_worker_unavailable", "无法启动只读恢复。", false))?
 }
 #[tauri::command]
 pub(super) async fn creative_save_result(

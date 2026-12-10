@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workdata-pair"
+description = "Enables the workdata_pair command without any pre-configured scope."
+commands.allow = ["workdata_pair"]
+
+[[permission]]
+identifier = "deny-workdata-pair"
+description = "Denies the workdata_pair command without any pre-configured scope."
+commands.deny = ["workdata_pair"]

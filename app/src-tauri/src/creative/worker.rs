@@ -1,7 +1,11 @@
 use super::{AppError, Mode, error, media};
+use crate::browser::studio;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -67,6 +71,7 @@ pub(super) fn run(
     mode: Mode,
     prompt: &str,
     reference: Option<&str>,
+    mut capture_thread: impl FnMut(&str) -> Result<(), AppError>,
 ) -> Result<media::Media, AppError> {
     let end = Instant::now() + Duration::from_secs(300);
     let ready = Instant::now() + Duration::from_secs(40);
@@ -91,16 +96,171 @@ pub(super) fn run(
     if status != "started" {
         return Err(status_error(&status));
     }
+    let mut thread_id: Option<String> = None;
+    let mut submitted = false;
     let size = loop {
-        let s = eval(view, "window.__museStudioPoll()", 32, end)?;
+        let args = serde_json::json!({"threadId":thread_id,"prompt":prompt,"submitted":submitted});
+        let expression = format!("{}({args})", include_str!("capture.js"));
+        let s = eval(view, &expression, 160, end)?;
+        if s == "submitted" {
+            submitted = true;
+            continue;
+        }
+        if let Some(id) = s.strip_prefix("thread:") {
+            if !studio::valid_thread_id(id) {
+                return Err(composer_error());
+            }
+            if let Some(previous) = &thread_id {
+                if previous != id {
+                    return Err(composer_error());
+                }
+            } else {
+                let capture_until = (Instant::now() + Duration::from_secs(10)).min(end);
+                loop {
+                    match capture_thread(id) {
+                        Err(failure)
+                            if failure.code == "workspace_busy"
+                                && Instant::now() < capture_until =>
+                        {
+                            pause();
+                        }
+                        result => {
+                            result?;
+                            break;
+                        }
+                    }
+                }
+                thread_id = Some(id.to_owned());
+            }
+            continue;
+        }
         if let Some(n) = s
             .strip_prefix("ready:")
             .and_then(|v| v.parse::<usize>().ok())
         {
+            if thread_id.is_none() {
+                return Err(composer_error());
+            }
             break n;
         }
         if s != "waiting" {
             return Err(status_error(&s));
+        }
+        pause();
+    };
+    if size == 0 {
+        return Err(media::invalid());
+    }
+    if size > media::MAX_MEDIA {
+        return Err(media::too_large());
+    }
+    let thread_id = thread_id.ok_or_else(composer_error)?;
+    let mut bytes = Vec::with_capacity(size);
+    while bytes.len() < size {
+        let offset = bytes.len();
+        let n = (size - offset).min(48 * 1024);
+        let encoded_len = n.div_ceil(3) * 4;
+        let b64 = eval(
+            view,
+            &format!(
+                "location.pathname==='/thread/{thread_id}'?window.__museStudioRead({offset},{n}):'unavailable'"
+            ),
+            encoded_len,
+            end,
+        )?;
+        if b64.len() != encoded_len {
+            return Err(media::invalid());
+        }
+        let chunk = STANDARD.decode(b64).map_err(|_| media::invalid())?;
+        if chunk.len() != n {
+            return Err(media::invalid());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    media::Media::new(mode, bytes, reference)
+}
+
+fn recovery_error(message: &str) -> AppError {
+    error("creative_recovery_unknown", message, false)
+}
+fn recovery_timeout() -> AppError {
+    recovery_error("原 Muse 线程未在限定时间内返回可确认媒体；任务状态未知，未重新提交。")
+}
+fn recovery_status_error(status: &str) -> AppError {
+    match status {
+        "source" => error(
+            "creative_media_origin",
+            "媒体不属于允许的 Muse 来源；原任务状态仍未知，未重新提交。",
+            false,
+        ),
+        "large" => media::too_large(),
+        "media" => media::invalid(),
+        "ambiguous" | "composer" => {
+            recovery_error("原线程已导航、过期，或消息/媒体归属不明确；恢复状态未知，未重新提交。")
+        }
+        _ => recovery_error("原线程没有可安全确认的结果；任务状态未知，未重新提交。"),
+    }
+}
+fn eval_recovery(
+    view: &Webview,
+    expression: &str,
+    max: usize,
+    until: Instant,
+    invalidated: &AtomicBool,
+) -> Result<String, AppError> {
+    if invalidated.load(Ordering::Acquire) {
+        return Err(recovery_status_error("composer"));
+    }
+    let result = eval(view, expression, max, until).map_err(|_| recovery_timeout())?;
+    if invalidated.load(Ordering::Acquire) {
+        return Err(recovery_status_error("composer"));
+    }
+    Ok(result)
+}
+
+pub(super) fn recover(
+    view: &Webview,
+    mode: Mode,
+    thread_id: &str,
+    invalidated: &AtomicBool,
+) -> Result<media::Media, AppError> {
+    if !studio::valid_thread_id(thread_id) {
+        return Err(recovery_status_error("composer"));
+    }
+    let end = Instant::now() + Duration::from_secs(300);
+    let ready = Instant::now() + Duration::from_secs(40);
+    let thread_path = format!("/thread/{thread_id}");
+    let ready_expression = format!(
+        "window.top===window && location.origin==='https://muse.ai' && location.pathname==='{thread_path}'?(()=>{{const n=document.querySelectorAll('div[class*=\"hatch-chat-groupable-bubble\"][class*=\"chat-user-bubble\"]').length;return n===0?'waiting':n===1?'ready':'ambiguous';}})():'composer'"
+    );
+    loop {
+        if Instant::now() >= ready {
+            return Err(recovery_timeout());
+        }
+        match eval_recovery(view, &ready_expression, 32, ready, invalidated)?.as_str() {
+            "ready" => break,
+            "waiting" | "unavailable" => pause(),
+            other => return Err(recovery_status_error(other)),
+        }
+    }
+
+    let args = serde_json::json!({"threadId":thread_id,"mode":mode,"limit":media::MAX_MEDIA});
+    let start = format!("{}({args})", include_str!("recovery.js"));
+    let status = eval_recovery(view, &start, 32, end, invalidated)?;
+    if status != "started" {
+        return Err(recovery_status_error(&status));
+    }
+    let poll = format!("location.pathname==='{thread_path}'?window.__museStudioPoll():'composer'");
+    let size = loop {
+        let status = eval_recovery(view, &poll, 32, end, invalidated)?;
+        if let Some(size) = status
+            .strip_prefix("ready:")
+            .and_then(|value| value.parse::<usize>().ok())
+        {
+            break size;
+        }
+        if status != "waiting" {
+            return Err(recovery_status_error(&status));
         }
         pause();
     };
@@ -115,14 +275,12 @@ pub(super) fn run(
         let offset = bytes.len();
         let n = (size - offset).min(48 * 1024);
         let encoded_len = n.div_ceil(3) * 4;
-        let b64 = eval(
-            view,
-            &format!("window.__museStudioRead({offset},{n})"),
-            encoded_len,
-            end,
-        )?;
+        let expression = format!(
+            "location.pathname==='{thread_path}'?window.__museStudioRead({offset},{n}):'composer'"
+        );
+        let b64 = eval_recovery(view, &expression, encoded_len, end, invalidated)?;
         if b64.len() != encoded_len {
-            return Err(media::invalid());
+            return Err(recovery_status_error("composer"));
         }
         let chunk = STANDARD.decode(b64).map_err(|_| media::invalid())?;
         if chunk.len() != n {
@@ -130,5 +288,8 @@ pub(super) fn run(
         }
         bytes.extend_from_slice(&chunk);
     }
-    media::Media::new(mode, bytes, reference)
+    if eval_recovery(view, &poll, 32, end, invalidated)? != format!("ready:{size}") {
+        return Err(recovery_status_error("composer"));
+    }
+    media::Media::new(mode, bytes, None)
 }

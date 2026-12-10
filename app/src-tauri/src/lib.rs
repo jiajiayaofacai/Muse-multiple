@@ -126,6 +126,8 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 pub fn run() {
     let result = tauri::Builder::default()
         .manage(creative::StudioState::default())
+        .manage(browser::workdata_transfer::WorkdataState::default())
+        .manage(browser::collaboration::DeliveryState::default())
         .register_uri_scheme_protocol("studio-media", creative::preview)
         .setup(|app| {
             let config = &app.config().app.windows[0];
@@ -158,7 +160,10 @@ pub fn run() {
             workspace_layout_begin,
             creative::creative_generate_image,
             creative::creative_generate_video,
+            creative::creative_generate_image_for_account,
+            creative::creative_generate_video_for_account,
             creative::creative_get_task,
+            creative::creative_recover_task,
             creative::creative_save_result,
             creative::creative_save_local_result,
             feature_store::proxy_pool_snapshot,
@@ -172,9 +177,18 @@ pub fn run() {
             feature_store::group_save,
             feature_store::group_delete,
             feature_store::group_prepare_messages,
+            browser::collaboration::group_delivery_prepare,
+            browser::collaboration::group_delivery_send,
             browser::product_store::account_organization_snapshot,
             browser::product_store::task_history_snapshot,
-            browser::product_store::open_download_location
+            browser::product_store::open_download_location,
+            browser::workdata_transfer::workdata_device_summary,
+            browser::workdata_transfer::workdata_pair,
+            browser::workdata_transfer::workdata_revoke,
+            browser::workdata_transfer::workdata_export,
+            browser::workdata_transfer::workdata_preview,
+            browser::workdata_transfer::workdata_import_confirm,
+            browser::workdata_transfer::workdata_import_commit,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

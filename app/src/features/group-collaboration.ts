@@ -36,6 +36,12 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
   let memberIds = new Set<string>();
   let recipients = new Set<string>();
   let roles = new Map<string, string>();
+  let disposed = false;
+  let visible = false;
+  let deliveryEpoch = 0;
+  let previewMessage = '';
+  const deliveryAttempts = new Map<string, string>();
+  const deliveryKey = (item: GroupMessagePreview) => JSON.stringify([selectedId, item.accountId, item.prompt]);
 
   function loadDraft(group: CollaborationGroup | null) {
     draftName = group?.name ?? '';
@@ -63,11 +69,15 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
     const recipientHtml = accounts.filter(account => groupMemberIds.includes(account.id)).map(account =>
       `<label><input type="checkbox" name="recipient" value="${esc(account.id)}" ${recipients.has(account.id) ? 'checked' : ''} ${loading ? 'disabled' : ''}>${esc(account.name)}${roles.get(account.id) ? ` · ${esc(roles.get(account.id)!)}` : ''}</label>`
     ).join('');
-    const previewHtml = previews.map(item => `<article class="group-preview"><header><strong>${esc(item.accountName)}</strong><span>${esc(item.role || '默认分工')}</span><button type="button" data-group-copy="${esc(item.accountId)}" ${loading ? 'disabled' : ''}>复制此成员提示</button><button type="button" data-group-open="${esc(item.accountId)}" ${loading ? 'disabled' : ''}>确认后打开账号</button></header><pre>${esc(item.prompt)}</pre></article>`).join('');
+    const previewHtml = previews.map(item => {
+      const attempted = deliveryAttempts.get(deliveryKey(item));
+      const disabled = loading || disposed || !visible || !!attempted || groupDraftChanged() || draftMessage.trim() !== previewMessage;
+      return `<article class="group-preview"><header><strong>${esc(item.accountName)}</strong><span>${esc(item.role || '默认分工')}</span><button type="button" data-group-copy="${esc(item.accountId)}" ${loading ? 'disabled' : ''}>复制此成员提示</button><button type="button" data-group-open="${esc(item.accountId)}" ${loading ? 'disabled' : ''}>确认后打开账号</button><button type="button" data-group-deliver="${esc(item.accountId)}" ${disabled ? 'disabled' : ''}>${esc(attempted || '确认后投递一次')}</button></header><pre>${esc(item.prompt)}</pre></article>`;
+    }).join('');
     element.innerHTML = `<header class="page-heading"><div><span class="eyebrow">LOCAL COLLABORATION</span><h1>共享知识与角色</h1><p>协作组、共同背景和成员分工保存在本机；只为你选定的成员准备提示。</p></div></header>
       <section class="group-card"><div class="group-toolbar"><label>选择协作组<select name="groupId" ${loading ? 'disabled' : ''}><option value="">新建协作组</option>${groupOptions}</select></label>${selected ? `<button type="button" class="danger-button" data-group-delete="${esc(selected.id)}" ${loading ? 'disabled' : ''}>删除协作组</button>` : ''}</div>
       <form class="group-edit-form"><label>协作组名称<input name="name" maxlength="64" required value="${esc(draftName)}" placeholder="例如：产品评审" ${loading ? 'disabled' : ''}></label><label>共享背景<textarea name="context" maxlength="8000" rows="5" placeholder="只会进入本轮选定成员的提示" ${loading ? 'disabled' : ''}>${esc(draftContext)}</textarea></label><div class="group-member-list"><h2>成员与分工</h2>${accounts.length ? memberChecks : '<p>请先添加 Muse 账号。</p>'}</div><button class="primary" type="submit" ${loading || !accounts.length ? 'disabled' : ''}>${loading ? '保存中…' : selected ? '保存协作组' : '创建协作组'}</button></form></section>
-      <section class="group-card"><h2>准备本轮消息</h2><p class="group-note">可手动勾选目标，或在消息中写 <code>@{账号名}</code> 定向给协作组成员。预览不会发送消息；复制和打开账号均需你逐项操作，最后由你在 Muse 页面手动发送。</p><form class="group-message-form"><label>本轮消息<textarea name="message" maxlength="4000" required rows="4" placeholder="输入问题或任务；例如：请审阅这个方案 @{工作账号}" ${loading ? 'disabled' : ''}>${esc(draftMessage)}</textarea></label><p class="group-mention-status" role="status"></p><div class="group-recipient-list">${recipientHtml || '<p>请先选择协作组并添加成员。</p>'}</div><button class="secondary" type="submit" ${!selected || loading || !groupMemberIds.length ? 'disabled' : ''}>${loading ? '处理中…' : '生成逐成员预览'}</button></form><div class="group-previews">${previewHtml}</div></section><p class="feature-notice" role="status">${esc(error || notice || (loaded ? '共享背景不会自动附加到其他账号或对话。' : '正在读取本机协作组…'))}</p>`;
+      <section class="group-card"><h2>准备本轮消息</h2><p class="group-note">可手动勾选目标，或在消息中写 <code>@{账号名}</code> 定向给协作组成员。预览不会发送；可逐项复制后手动发送，或分别确认接收账号、当前标签和完整内容后投递一次。结果未知时请核对原账号，不自动重发。</p><form class="group-message-form"><label>本轮消息<textarea name="message" maxlength="4000" required rows="4" placeholder="输入问题或任务；例如：请审阅这个方案 @{工作账号}" ${loading ? 'disabled' : ''}>${esc(draftMessage)}</textarea></label><p class="group-mention-status" role="status"></p><div class="group-recipient-list">${recipientHtml || '<p>请先选择协作组并添加成员。</p>'}</div><button class="secondary" type="submit" ${!selected || loading || !groupMemberIds.length ? 'disabled' : ''}>${loading ? '处理中…' : '生成逐成员预览'}</button></form><div class="group-previews">${previewHtml}</div></section><p class="feature-notice" role="status">${esc(error || notice || (loaded ? '共享背景不会自动附加到其他账号或对话。' : '正在读取本机协作组…'))}</p>`;
     const groupSelect = element.querySelector<HTMLSelectElement>('[name="groupId"]');
     groupSelect?.addEventListener('change', () => {
       selectedId = groupSelect.value || null;
@@ -108,6 +118,10 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
       }
     });
     messageForm?.addEventListener('submit', event => { event.preventDefault(); void prepare(); });
+    element.querySelectorAll<HTMLButtonElement>('[data-group-deliver]').forEach(button => button.addEventListener('click', () => {
+      const item = previews.find(candidate => candidate.accountId === button.dataset.groupDeliver);
+      if (item) void deliver(item);
+    }));
     element.querySelector<HTMLButtonElement>('[data-group-delete]')?.addEventListener('click', () => {
       if (selectedId && window.confirm('删除本机协作组及其共享背景和分工？账号浏览资料不会受到影响。')) void deleteGroup();
     });
@@ -127,6 +141,35 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
       if (accountId && account && window.confirm(`切换到「${account.name}」的账号网页？工作台不会自动发送消息。`)) openAccount(accountId);
     }));
   }
+  async function deliver(item: GroupMessagePreview): Promise<void> {
+    const groupId = selectedId;
+    const message = draftMessage.trim();
+    const key = deliveryKey(item);
+    const epoch = deliveryEpoch;
+    if (disposed || !visible || loading || !groupId || deliveryAttempts.has(key) || groupDraftChanged() || message !== previewMessage) return;
+    const current = () => !disposed && visible && element.isConnected && deliveryEpoch === epoch
+      && selectedId === groupId && draftMessage.trim() === message && !groupDraftChanged()
+      && accounts.some(account => account.id === item.accountId && account.name === item.accountName);
+    loading = true; error = ''; notice = '核对所选账号的当前标签…'; render();
+    try {
+      const pending = await bridge.prepareGroupDelivery(groupId, item.accountId, message, item.prompt);
+      if (!current()) return;
+      if (pending.accountId !== item.accountId || pending.prompt !== item.prompt || pending.expiresAt <= Date.now()) throw new Error('preview-changed');
+      if (!window.confirm(`只向账号「${pending.accountName}」(${pending.accountId}) 的当前标签 ${pending.tabId} 投递一次？\n目标对话：${pending.destination}\n\n完整提示：\n${pending.prompt}\n\n不会覆盖已有草稿，不会自动重试。点击发送不等于服务器已接收。`)) { notice = '已取消本次投递；没有发送。'; return; }
+      if (!current() || pending.expiresAt <= Date.now()) return;
+      deliveryAttempts.set(key, '正在尝试，不重复发送');
+      render();
+      const result = await bridge.sendGroupDelivery(pending.id, true);
+      if (result.id !== pending.id || (result.status !== 'dispatched' && result.status !== 'blocked')) throw new Error('unknown-result');
+      const outcome = result.status === 'dispatched' ? '已触发一次；服务器是否接收仍需核对' : '页面未满足安全条件；未触发发送';
+      deliveryAttempts.set(key, outcome);
+      if (current()) notice = `${item.accountName}：${outcome}。此预览不会再次投递。`;
+    } catch (reason) {
+      if (deliveryAttempts.has(key)) deliveryAttempts.set(key, '结果未知，请核对，不自动重发');
+      if (current()) error = deliveryAttempts.has(key) ? '本次投递结果未知，请在原账号核对；不会自动重发。' : safeError(reason);
+    } finally { loading = false; render(); }
+  }
+
   async function refresh() {
     loading = true; error = ''; render();
     try {
@@ -180,13 +223,16 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
     loading = true; error = ''; notice = ''; render();
     try {
       previews = await bridge.prepareGroupMessages(selectedId, message, selectedRecipients);
-      notice = '已按选定成员的共享背景和角色生成预览；逐个复制并由你手动发送。';
+      previewMessage = message;
+      notice = '已按选定成员的共享背景和角色生成预览；可逐个复制并由你手动发送，也可分别确认后向该成员当前标签投递一次。';
     } catch (reason) { error = safeError(reason); }
     finally { loading = false; render(); }
   }
   return {
     element,
     show(nextAccounts: AccountDto[]) {
+      disposed = false; // Explicit remount preserves drafts; deliveryEpoch still invalidates older operations.
+      visible = true;
       const accountsChanged = accounts.length !== nextAccounts.length || nextAccounts.some(account => !accounts.some(previous => previous.id === account.id && previous.name === account.name));
       const mounted = !element.isConnected;
       accounts = nextAccounts;
@@ -194,6 +240,7 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
       if (mounted || accountsChanged) render();
       if ((mounted || !loaded) && !loading) void refresh();
     },
-    dispose() { element.remove(); },
+    hide() { if (visible) { visible = false; ++deliveryEpoch; } },
+    dispose() { visible = false; disposed = true; ++deliveryEpoch; element.remove(); },
   };
 }

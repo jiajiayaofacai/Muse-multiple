@@ -23,11 +23,14 @@ const snapshot: TaskHistorySnapshot = {
 const bridge = {
   taskHistory: vi.fn(async () => snapshot),
   openDownloadLocation: vi.fn(async (_id: string) => {}),
+  recoverCreativeTask: vi.fn(async (_mode: string, _id: string) => {}),
+  saveCreativeResult: vi.fn(async (_mode: string, _id: string) => 'synthetic.png'),
 };
 let host: HTMLDivElement;
 let page: ReturnType<typeof createTaskHistoryPage> | undefined;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal('confirm', vi.fn(() => false));
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -36,6 +39,7 @@ afterEach(() => {
   page = undefined;
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 async function mount(onActivate = vi.fn()) {
   page = createTaskHistoryPage(host, bridge, onActivate);
@@ -106,5 +110,47 @@ describe('本机下载与创意任务历史', () => {
     resolve(snapshot);
     await pending;
     expect(host.textContent).toBe('');
+  });
+
+  it('仅有原线程的未知任务可以手动只读恢复；取消不调用命令', async () => {
+    bridge.taskHistory.mockResolvedValueOnce({ ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], threadId: 'original-thread' }, snapshot.creativeTasks[1]] });
+    await mount();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    host.querySelector<HTMLButtonElement>('[data-recover-record="c1"]')!.click();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm.mock.calls[0][0]).toContain('Alpha');
+    expect(confirm.mock.calls[0][0]).toContain('c1');
+    expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-recover-record="c2"]')).toBeNull();
+  });
+
+  it('恢复只转发原模式和本机任务ID；忙碌阻止重复，返回后不宣称已完成', async () => {
+    bridge.taskHistory.mockResolvedValueOnce({ ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], threadId: 'original-thread' }] });
+    await mount();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    let resolve!: () => void;
+    bridge.recoverCreativeTask.mockImplementationOnce(() => new Promise<void>(done => { resolve = done; }));
+    const button = host.querySelector<HTMLButtonElement>('[data-recover-record="c1"]')!;
+    button.click(); button.click();
+    expect(bridge.recoverCreativeTask).toHaveBeenCalledExactlyOnceWith('video', 'c1');
+    resolve();
+    await vi.waitFor(() => expect(host.textContent).toContain('已启动只读恢复'));
+    expect(host.textContent).toContain('不会重新提交');
+  });
+
+  it('完成的原任务可保存；失败只显示安全摘要，销毁期间的确认不继续', async () => {
+    bridge.taskHistory.mockResolvedValueOnce({ ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], status: 'completed', threadId: 'original-thread' }] });
+    await mount();
+    bridge.saveCreativeResult.mockRejectedValueOnce(new Error('secret-file-path'));
+    host.querySelector<HTMLButtonElement>('[data-save-record="c1"]')!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('未能保存'));
+    expect(host.textContent).not.toContain('secret-file-path');
+    expect(bridge.saveCreativeResult).toHaveBeenCalledExactlyOnceWith('video', 'c1');
+    bridge.taskHistory.mockResolvedValueOnce({ ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], threadId: 'original-thread' }] });
+    host.querySelector<HTMLButtonElement>('[data-history-refresh]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-recover-record="c1"]')).not.toBeNull());
+    vi.spyOn(window, 'confirm').mockImplementation(() => { page!.dispose(); return true; });
+    host.querySelector<HTMLButtonElement>('[data-recover-record="c1"]')!.click();
+    expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
   });
 });

@@ -10,13 +10,17 @@ export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string)
   const tab = tabs.find(item => item.id === runtime?.activeTabId);
   const wake = runtime?.lifecycle === 'sleeping';
   const canProbe = isMuseTab(tab);
+  const keptAwake = runtime?.protectionReasons.includes('manual') ?? false;
+  const prewarmed = tabs.some(item => item.purpose === 'prewarm');
   const items = [
     { action: 'open-account', label: wake ? '唤醒并打开账号' : '打开账号', short: wake ? '唤醒' : '打开', enabled: true },
     { action: 'edit-account', label: '编辑名称和备注', short: '编辑', enabled: true },
     { action: 'check-account-session', label: '探测账号', short: '探测', enabled: canProbe && runtime?.sessionStatus !== 'checking' && runtime?.quota?.state !== 'checking' },
     { action: 'refresh-account', label: '刷新此账号当前标签', short: '刷新', enabled: !!tab },
+    { action: 'keep-account-awake', label: keptAwake ? '解除保持活动' : '保持活动', short: keptAwake ? '解除' : '保护', enabled: true },
+    { action: 'prewarm-account', label: prewarmed ? '浏览器已预热' : '预热浏览器（不加载网页）', short: '预热', enabled: tabs.length === 0 && snapshot.activeAccountId !== id },
     { action: 'close-account-tabs', label: '关闭此账号全部标签', short: '关页', enabled: tabs.length > 0 },
-    { action: 'sleep-account', label: '休眠后台账号', short: '休眠', enabled: snapshot.activeAccountId !== id && runtime?.lifecycle === 'background' },
+    { action: 'sleep-account', label: '休眠后台账号', short: '休眠', enabled: !keptAwake && snapshot.activeAccountId !== id && runtime?.lifecycle === 'background' },
     { action: 'delete-account', label: '删除此账号', short: '删除', enabled: true },
   ];
   return { account, tab, runtime, items };

@@ -6,6 +6,42 @@ fn png() -> Vec<u8> {
 }
 
 #[test]
+fn fixed_target_cannot_be_replaced_with_another_account() {
+    let first = Uuid::new_v4().to_string();
+    let second = Uuid::new_v4().to_string();
+    let owners = vec![first.clone(), second.clone()];
+    assert_eq!(generation_candidates(owners.clone(), None).unwrap(), owners);
+    let fixed = generation_candidates(owners.clone(), Some(&first)).unwrap();
+    assert_eq!(fixed, vec![first.clone()]);
+    assert_eq!(
+        generation_candidates(owners, Some("missing"))
+            .unwrap_err()
+            .code,
+        "creative_account_not_found"
+    );
+    let state = StudioState::default();
+    assert_eq!(
+        state
+            .reserve(fixed.clone(), Uuid::new_v4(), Mode::Image)
+            .unwrap(),
+        first
+    );
+    assert_eq!(
+        state
+            .reserve(fixed, Uuid::new_v4(), Mode::Image)
+            .unwrap_err()
+            .code,
+        "creative_busy"
+    );
+    assert_eq!(
+        state
+            .reserve(vec![second.clone()], Uuid::new_v4(), Mode::Image)
+            .unwrap(),
+        second
+    );
+}
+
+#[test]
 fn reservations_never_share_live_owners_or_exceed_cap() {
     let state = StudioState::default();
     assert_eq!(
@@ -81,6 +117,12 @@ fn thread_origin_and_fixed_route_are_strict() {
             expected
         );
     }
+}
+#[test]
+fn thread_origin_accepts_underscores_in_thread_ids() {
+    assert!(studio::thread_url(
+        &tauri::Url::parse("https://muse.ai/thread/thread_a-1").unwrap()
+    ));
 }
 #[test]
 fn prompts_options_and_references_validate_independently() {
@@ -199,4 +241,136 @@ fn only_recent_explicit_reauthentication_failure_from_probe_is_excluded_from_ran
         Some(now),
         now
     ));
+}
+
+#[test]
+fn recovery_reserves_the_original_task_and_owner_only_once() {
+    let state = Arc::new(StudioState::default());
+    let id = Uuid::new_v4();
+    let attempts: Vec<_> = (0..8)
+        .map(|_| {
+            let state = Arc::clone(&state);
+            std::thread::spawn(move || state.reserve_recovery("original", id, Mode::Image))
+        })
+        .collect();
+    let started = attempts
+        .into_iter()
+        .map(|attempt| attempt.join().unwrap().unwrap())
+        .filter(|started| *started)
+        .count();
+    assert_eq!(started, 1);
+    assert_eq!(state.lock().unwrap().len(), 1);
+    let jobs = state.lock().unwrap();
+    let entry = lookup(&jobs, "image", &id.to_string()).unwrap();
+    assert_eq!(entry.owner, "original");
+    assert!(entry.live);
+    drop(jobs);
+    assert_eq!(
+        state
+            .reserve_recovery("another", id, Mode::Image)
+            .unwrap_err()
+            .code,
+        "creative_recovery_mismatch"
+    );
+    assert_eq!(
+        state
+            .reserve_recovery("original", id, Mode::Video)
+            .unwrap_err()
+            .code,
+        "creative_recovery_mismatch"
+    );
+    assert_eq!(
+        state
+            .reserve_recovery("original", Uuid::new_v4(), Mode::Image)
+            .unwrap_err()
+            .code,
+        "creative_busy"
+    );
+}
+
+#[test]
+fn recovery_keeps_completed_media_and_failed_close_leases() {
+    let state = StudioState::default();
+    let id = Uuid::new_v4();
+    assert!(state.reserve_recovery("original", id, Mode::Image).unwrap());
+    {
+        let mut jobs = state.lock().unwrap();
+        let entry = jobs.front_mut().unwrap();
+        entry.result = Some(Err(close_error()));
+    }
+    assert_eq!(
+        state
+            .reserve_recovery("original", id, Mode::Image)
+            .unwrap_err()
+            .code,
+        "creative_close_failed"
+    );
+    {
+        let mut jobs = state.lock().unwrap();
+        let entry = jobs.front_mut().unwrap();
+        entry.live = false;
+        entry.result = Some(Ok(Arc::new(
+            media::Media::new(Mode::Image, png(), None).unwrap(),
+        )));
+    }
+    assert!(!state.reserve_recovery("original", id, Mode::Image).unwrap());
+    let jobs = state.lock().unwrap();
+    assert_eq!(
+        lookup(&jobs, "image", &id.to_string())
+            .unwrap()
+            .task()
+            .unwrap()
+            .status,
+        "completed"
+    );
+}
+
+#[test]
+fn thread_id_validation_is_shared_and_rejects_route_fragments() {
+    for id in ["thread_a-1", "_id", "-id", "a", &"a".repeat(128)] {
+        assert!(studio::valid_thread_id(id));
+    }
+    for id in [
+        "",
+        "new",
+        "NEW",
+        "a/b",
+        "a%2Fb",
+        "a?b",
+        "a#b",
+        "a b",
+        "线程",
+        &"a".repeat(129),
+    ] {
+        assert!(!studio::valid_thread_id(id), "{id}");
+    }
+}
+
+#[test]
+fn recovery_shares_the_generation_cap_and_never_evicts_live_leases() {
+    let state = StudioState::default();
+    let first = Uuid::new_v4();
+    state
+        .reserve(vec!["generating".into()], first, Mode::Video)
+        .unwrap();
+    let second = Uuid::new_v4();
+    assert!(
+        state
+            .reserve_recovery("recovering", second, Mode::Image)
+            .unwrap()
+    );
+    assert_eq!(
+        state
+            .reserve_recovery("free", Uuid::new_v4(), Mode::Image)
+            .unwrap_err()
+            .code,
+        "creative_busy"
+    );
+    assert!(
+        !state
+            .reserve_recovery("recovering", second, Mode::Image)
+            .unwrap()
+    );
+    assert_eq!(state.lock().unwrap().len(), MAX_ACTIVE);
+    assert!(state.lock().unwrap().iter().all(|entry| entry.live));
 }

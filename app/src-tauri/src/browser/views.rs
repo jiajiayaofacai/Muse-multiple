@@ -1,8 +1,9 @@
 use super::{
-    logic,
+    activity, logic,
     model::{AppError, LoadState},
     registry::{self, BrowserState},
 };
+use std::time::Instant;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewBuilder,
     WebviewUrl,
@@ -53,7 +54,7 @@ fn update(
     account: &str,
     tab: &str,
     change: impl FnOnce(&mut super::registry::Registry, usize),
-) {
+) -> bool {
     let result = (|| {
         let mut r = registry::lock(app)?;
         let Ok(index) = r.tab(account, tab) else {
@@ -65,6 +66,9 @@ fn update(
     })();
     if matches!(result, Ok(true)) {
         let _ = emit(app);
+        true
+    } else {
+        false
     }
 }
 
@@ -74,6 +78,50 @@ pub(super) fn close(app: &AppHandle, account: &str, tab: &str) -> Result<(), App
 
 pub(super) fn discard(app: &AppHandle, account: &str, tab: &str) {
     let _ = close_inner(app, account, tab, true);
+}
+
+/// Keep the exact sampled handles attached to their owning account through teardown.
+pub(super) struct ReservedTabs<'a> {
+    account: &'a str,
+    tabs: Vec<activity::CheckedTab>,
+}
+
+impl<'a> ReservedTabs<'a> {
+    pub(super) fn new(
+        r: &mut registry::Registry,
+        account: &'a str,
+        tabs: Vec<activity::CheckedTab>,
+    ) -> Result<Self, activity::Blocked> {
+        let ids: Vec<_> = tabs.iter().map(|tab| tab.id.as_str()).collect();
+        activity::reserve(r, account, &ids)?;
+        Ok(Self { account, tabs })
+    }
+
+    pub(super) fn close(self, app: &AppHandle, deadline: Instant) -> Result<(), AppError> {
+        let mut closed = 0;
+        let result = self.tabs.iter().try_for_each(|tab| {
+            tab.verify_route(deadline)
+                .map_err(activity::Blocked::error)?;
+            tab.view.close().map_err(AppError::native)?;
+            closed += 1;
+            Ok(())
+        });
+        let mut r = registry::lock(app)?;
+        for tab in &self.tabs[closed..] {
+            r.cancel_close(self.account, &tab.id);
+        }
+        for tab in &self.tabs[..closed] {
+            r.forget_tab(self.account, &tab.id);
+        }
+        if closed != 0 {
+            r.changed();
+        }
+        drop(r);
+        if closed != 0 && result.is_err() {
+            let _ = emit(app);
+        }
+        result
+    }
 }
 
 fn close_inner(app: &AppHandle, account: &str, tab: &str, discard: bool) -> Result<(), AppError> {
@@ -255,19 +303,20 @@ fn build_with_features(
                 }
                 return false;
             }
-            let allowed = url(target.as_str()).is_ok();
-            let exists = registry::lock(&navigation_app)
-                .is_ok_and(|r| r.tab(&navigation_account, &navigation_tab).is_ok());
-            if !exists {
-                return false;
-            }
+            let mut allowed = url(target.as_str()).is_ok();
             update(
                 &navigation_app,
                 &navigation_account,
                 &navigation_tab,
                 |r, i| {
+                    if r.snapshot.tabs[i].purpose == super::actions::PREWARM_PURPOSE
+                        && target.as_str() != "about:blank"
+                    {
+                        allowed = false;
+                    }
                     if allowed {
                         r.cancel_probes(&navigation_account, &navigation_tab);
+                        r.navigated(&navigation_tab);
                         r.snapshot.tabs[i].display_url = display_url(target);
                         r.snapshot.tabs[i].load_state = LoadState::Loading;
                     } else {
@@ -278,8 +327,7 @@ fn build_with_features(
                         );
                     }
                 },
-            );
-            allowed
+            ) && allowed
         })
         .on_new_window(move |target, features| {
             #[cfg(windows)]
@@ -305,6 +353,9 @@ fn build_with_features(
         })
         .on_page_load(move |view, payload| {
             update(view.app_handle(), &load_account, &load_tab, |r, i| {
+                if matches!(payload.event(), PageLoadEvent::Started) {
+                    r.navigated(&load_tab);
+                }
                 r.snapshot.tabs[i].display_url = display_url(payload.url());
                 r.snapshot.tabs[i].load_state = match payload.event() {
                     PageLoadEvent::Started => LoadState::Loading,

@@ -1,0 +1,41 @@
+type: implementation-status
+context: e16 local subset verified; full encrypted login migration and real user acceptance remain incomplete
+story: e16s01
+base_commit: c6e0e34479c72fde63d96cc03db7e6ffe765e9a9
+status: in-progress
+report: specs/verifications/e16-local-completion.md
+tasks:
+  - id: lifecycle
+    status: passing
+    risk: P0
+    verify: "npm run test:coverage; cargo test --locked; scratch native-probe.cjs"
+  - id: delivery-recovery
+    status: passing-synthetic
+    risk: P0
+    verify: "npm run test:sites; npm run test:coverage; cargo test --locked; scratch native-probe.cjs"
+    unverified: real-Muse-DOM-and-server-recovery
+  - id: local-task-approval
+    status: passing
+    risk: P0
+    verify: "npm run test:coverage; cargo test --locked"
+    boundary: runtime-only; no-background-service-or-unknown-resubmission
+  - id: encrypted-workdata
+    status: passing-synthetic
+    risk: P0
+    security: high
+    verify: "npm run test:coverage; cargo test --locked; native-workdata-probe.cjs"
+    unverified: physical-two-device-acceptance
+  - id: encrypted-login-migration
+    status: not-implemented
+    risk: P0
+    boundary: old-cookie-only-draft-removed; not-a-complete-profile-migration
+  - id: measured-pool
+    status: passing-synthetic
+    risk: P1
+    verify: "node tests/e2e/native-pool-probe.cjs (dedicated empty scratch WebView2)"
+    evidence: "specs/verifications/e16-webview2-prewarm.md"
+  - id: delivery
+    status: in-progress
+    risk: P0
+    verify: "typecheck, lint, build, Rust fmt/clippy/test; git diff --check; sensitive-file-check; normal commit/push"
+    unverified: MSI-install-upgrade; real-Muse-AB-authentication

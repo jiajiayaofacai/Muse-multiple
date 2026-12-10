@@ -391,7 +391,7 @@ pub(crate) fn save_product_history(root: &Path, bytes: &[u8]) -> Result<(), AppE
     save_atomic(root, "product-history.json", bytes)
 }
 
-fn save_atomic(root: &Path, name: &str, bytes: &[u8]) -> Result<(), AppError> {
+pub(super) fn save_atomic(root: &Path, name: &str, bytes: &[u8]) -> Result<(), AppError> {
     ensure_directory(root)?;
     let target = root.join(name);
     reject_reparse(&target)?;

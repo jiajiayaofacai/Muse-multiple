@@ -12,6 +12,8 @@ export interface ProxyNodeResult { nodeId: string; reachable: boolean; latencyMs
 export interface CollaborationMember { accountId: string; role: string }
 export interface CollaborationGroup { id: string; name: string; members: CollaborationMember[]; sharedContext: string; createdAt: number; updatedAt: number }
 export interface GroupMessagePreview { accountId: string; accountName: string; role: string; prompt: string }
+export interface GroupDeliveryPreview { id: string; accountId: string; accountName: string; tabId: string; destination: string; prompt: string; expiresAt: number }
+export interface GroupDeliveryResult { id: string; status: 'dispatched' | 'blocked' }
 
 export type CanvasNodeKind = 'text' | 'image' | 'video';
 export type CanvasTaskState = 'idle' | 'queued' | 'processing' | 'completed' | 'failed' | 'unknown';

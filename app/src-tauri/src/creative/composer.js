@@ -29,7 +29,7 @@
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
   setValue.call(field, prompt);
   field.dispatchEvent(new Event('input', {bubbles: true}));
-  let sent = false, fetched = false, status = 'waiting', bytes, size = 0;
+  let sent = false, fetched = false, threadReported = false, status = 'waiting', bytes, size = 0;
   const startTime = performance.now();
   async function readMedia(src) {
     const uri = new URL(src);
@@ -49,8 +49,9 @@
     status = size > 0 ? `ready:${size}` : 'media';
   }
   window.__museStudioRead = (offset, length) => btoa(String.fromCharCode(...bytes.subarray(offset, offset + length)));
-  window.__museStudioPoll = () => {
-    if (location.origin !== 'https://muse.ai' || !/^\/thread\/[\w-]+$/.test(location.pathname)) return 'composer';
+  window.__museStudioPoll = (expectedThreadId, captureThread = false) => {
+    const thread = location.pathname.match(/^\/thread\/([A-Za-z0-9_-]{1,128})$/);
+    if (location.origin !== 'https://muse.ai' || (location.pathname !== '/thread/new' && (!thread || thread[1].toLowerCase() === 'new'))) return 'composer';
     if (!sent) {
       if (location.pathname !== '/thread/new' || !field.isConnected || field.value !== prompt) return 'composer';
       if (reference && !attached()) return performance.now() - startTime > 30000 ? 'attachment' : 'waiting';
@@ -58,8 +59,19 @@
       if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return performance.now() - startTime > 30000 ? 'composer' : 'waiting';
       sent = true;
       button.click();
-      return 'waiting';
+      return captureThread ? 'submitted' : 'waiting';
     }
+    if (location.pathname === '/thread/new') return 'waiting';
+    if (!thread || (expectedThreadId && thread[1] !== expectedThreadId)) return 'composer';
+    if (captureThread && !threadReported) {
+      const users = document.querySelectorAll(user);
+      if (users.length === 0) return 'waiting';
+      const normalize = value => value.replace(/\s+/g, ' ').trim();
+      if (users.length !== 1 || !users[0].isConnected || typeof users[0].innerText !== 'string' || normalize(users[0].innerText) !== normalize(prompt)) return 'composer';
+      threadReported = true;
+      return `thread:${thread[1]}`;
+    }
+    if (captureThread && !expectedThreadId) return 'waiting';
     if (!fetched) {
       const users = document.querySelectorAll(user);
       const normalize = s => s.replace(/\s+/g, ' ').trim();

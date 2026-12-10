@@ -44,3 +44,19 @@ describe('账号菜单操作模型', () => {
     const quotaChecking = { ...snapshot, runtimes: snapshot.runtimes.map(runtime => ({ ...runtime, quota: { state: 'checking' as const, remainingPercent: null, checkedAt: null, safeMessage: null } })) };
     expect(accountMenuModel(quotaChecking, 'a')?.items.find(candidate => candidate.action === 'check-account-session')?.enabled).toBe(false);
   });
+
+it('保持活动由目标账号的原生保护原因决定，并禁用手动休眠入口', () => {
+  const protectedState: WorkspaceSnapshot = { ...snapshot, activeAccountId: 'b', runtimes: snapshot.runtimes.map(runtime => runtime.accountId === 'a' ? { ...runtime, lifecycle: 'background', protectionReasons: ['manual'] } : runtime) };
+  const menu = accountMenuModel(protectedState, 'a')!;
+  expect(menu.items.find(item => item.action === 'keep-account-awake')?.label).toBe('解除保持活动');
+  expect(menu.items.find(item => item.action === 'sleep-account')?.enabled).toBe(false);
+  expect(accountMenuModel(snapshot, 'a')?.items.find(item => item.action === 'keep-account-awake')?.label).toBe('保持活动');
+});
+
+it('仅无已打开网页的非活动账号可预热，已预热不重复申请', () => {
+  const prewarm = (state: WorkspaceSnapshot, id: string) => accountMenuModel(state, id)?.items.find(item => item.action === 'prewarm-account');
+  expect(prewarm(snapshot, 'a')?.enabled).toBe(false);
+  expect(prewarm(snapshot, 'b')?.enabled).toBe(true);
+  const warmed: WorkspaceSnapshot = { ...snapshot, tabs: [...snapshot.tabs, { ...snapshot.tabs[0], id: 'warm-b', accountId: 'b', purpose: 'prewarm', displayUrl: 'about:blank' }] };
+  expect(prewarm(warmed, 'b')).toMatchObject({ enabled: false, label: '浏览器已预热' });
+});

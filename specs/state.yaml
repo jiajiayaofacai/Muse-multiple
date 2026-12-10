@@ -212,3 +212,23 @@ account_probe_round:
     fixtures: "12 site/script tests, 4 connector tests, 2 Edge E2Es passed"
     native: "fmt, clippy, 65 Rust tests, debug build; 21 fresh-profile WebView2 checks passed, including menu-to-thumbnail result and 401 clearing"
   not_verified: "actual Muse subscription and identity field availability; real A/B sessions and restart recovery; installer testing"
+local_completion_round:
+  branch: feat/local-completion
+  base: c6e0e34
+  red_snapshot: 2b1915f
+  status: local-subset-implemented-and-synthetic-verified; full-objective-incomplete
+  scope: activity-close-guard-keep-awake; single-recipient-confirmed-delivery; persisted-readonly-recovery; per-task-preapproval; measured-blank-prewarm; encrypted-workdata-transfer
+  login_migration: not-implemented; old-cookie-only-draft-and-permissions-removed; UI-explicitly-unavailable
+  verification_codes: manual-only; no-OAuth-or-security-challenge-autoapproval
+  background_queue: not-implemented; runtime-only; no-service-installed; no-cold-start-resubmit
+  external_providers: deferred-by-user
+  fresh_verification:
+    frontend: typecheck-lint-build-passed; 266-vitest; 87.27-statements-80.50-branches; original-80-percent-thresholds
+    fixtures: 46-sites; 4-connectors; 2-Edge
+    native: fmt-clippy-98-tests-debug-build-passed; 23-new-scratch-native-checks
+    workdata: 5-native-checks-two-empty-profiles-on-one-machine; not-physical-two-device-acceptance
+    pool: 0-2-5-10-accounts-measured; two-protected-blank-slots; unrelated-pages-retained
+  unverified: real-Muse-AB-isolation-restart-recovery; live-proxy-exit; physical-two-devices; MSI-install-upgrade
+  report: specs/verifications/e16-local-completion.md
+  repository: no-main-worktree-changes; no-merge-publish-or-old-package-replacement
+  review: one-readonly-pass; two-P2-reproduced-red-then-fixed-and-retested; native-busy-deferred-only-before-submission; encoded-payload-budget-checked

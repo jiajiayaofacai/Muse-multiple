@@ -7,6 +7,8 @@ let dispose: (() => void) | undefined;
 let promptCalls: string[];
 let assetCalls: Array<[File, string]>;
 let createLibrary: typeof import('./creative-library').createCreativeLibrary;
+let exportLibraryForTransfer: typeof import('./creative-library').exportLibraryForTransfer;
+let importLibraryFromTransfer: typeof import('./creative-library').importLibraryFromTransfer;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -17,7 +19,7 @@ beforeEach(async () => {
   document.body.append(host);
   promptCalls = [];
   assetCalls = [];
-  ({ createCreativeLibrary: createLibrary } = await import('./creative-library'));
+  ({ createCreativeLibrary: createLibrary, exportLibraryForTransfer, importLibraryFromTransfer } = await import('./creative-library'));
 });
 afterEach(() => {
   dispose?.();
@@ -134,7 +136,6 @@ describe('本机提示词与素材收藏库', () => {
     page.dispose();
     dispose = undefined;
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(url.mock.calls.length);
-
     vi.stubGlobal('indexedDB', undefined);
     const next = createLibrary(host, { onUsePrompt: () => {} });
     dispose = next.dispose;
@@ -153,4 +154,61 @@ describe('本机提示词与素材收藏库', () => {
     expect(host.textContent).toBe('');
     expect(promptCalls).toEqual([]);
   });
+});
+
+describe('加密工作数据包中的本机收藏', () => {
+  it('导出提示词与图片只带本机选择数据，并重新生成本地 ID 合并', async () => {
+    const page = await mount();
+    setValue('[name="title"]', '合成提示');
+    setValue('[name="prompt"]', '合成提示内容');
+    host.querySelector<HTMLFormElement>('[data-library-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitForItems(1);
+    const png = new File([new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0])], 'demo.png', { type: 'image/png' });
+    Object.defineProperty(host.querySelector<HTMLInputElement>('[data-library-file]')!, 'files', { configurable: true, value: [png] });
+    host.querySelector<HTMLInputElement>('[data-library-file]')!.dispatchEvent(new Event('change'));
+    await waitForItems(2);
+    const exported = await exportLibraryForTransfer();
+    expect(exported).toHaveLength(2);
+    expect(JSON.stringify(exported)).toContain('合成提示内容');
+    expect(exported.find(item => item.record.kind === 'image')?.blobBase64).toBeTruthy();
+    await importLibraryFromTransfer(exported);
+    await page.show();
+    await waitForItems(4);
+    expect(host.textContent).toContain('合成提示内容');
+  });
+
+  it('拒绝未知字段、错误媒体签名与重复 ID，且写入前失败', async () => {
+    await mount();
+    const record = { id: crypto.randomUUID(), kind: 'prompt' as const, title: '提示', prompt: '', tags: [], fileName: null, mime: null, blobSize: 0, createdAt: 1, updatedAt: 1 };
+    await expect(importLibraryFromTransfer([{ record, blobBase64: null, unexpected: true }])).rejects.toThrow();
+    const duplicate = [{ record, blobBase64: null }, { record, blobBase64: null }];
+    await expect(importLibraryFromTransfer(duplicate)).rejects.toThrow();
+    const image = { ...record, id: crypto.randomUUID(), kind: 'image' as const, fileName: 'bad.png', mime: 'image/png', blobSize: 3 };
+    await expect(importLibraryFromTransfer([{ record: image, blobBase64: btoa('bad') }])).rejects.toThrow();
+    expect(host.querySelectorAll('[data-library-id]')).toHaveLength(0);
+  });
+  it('使用原生稳定 ID 重试导入时跳过已写入项', async () => {
+    const record = { id: crypto.randomUUID(), kind: 'prompt' as const, title: '稳定提示', prompt: '合成内容', tags: [], fileName: null, mime: null, blobSize: 0, createdAt: 1, updatedAt: 1 };
+    const item = [{ record, blobBase64: null }];
+    expect(await importLibraryFromTransfer(item, true)).toBe(1);
+    expect(await importLibraryFromTransfer(item, true)).toBe(0);
+    await mount();
+    await waitForItems(1);
+    expect(host.textContent).toContain('稳定提示');
+  });
+  it('按 Base64 后预算拒绝 10 MiB 视频，而近上限 8 MiB 图片仍可导出', async () => {
+    const base = { title: '合成大素材', prompt: '', tags: [], createdAt: 1, updatedAt: 1 };
+    const png = new Uint8Array(8 * 1024 * 1024);
+    png.set([137,80,78,71,13,10,26,10]);
+    const encoded = (bytes: Uint8Array) => { let binary = ''; for (let n = 0; n < bytes.length; n += 0x8000) binary += String.fromCharCode(...bytes.subarray(n, n + 0x8000)); return btoa(binary); };
+    const image = { record: { ...base, id: crypto.randomUUID(), kind: 'image', fileName: 'synthetic.png', mime: 'image/png', blobSize: png.length }, blobBase64: encoded(png) };
+    expect(await importLibraryFromTransfer([image], true)).toBe(1);
+    expect(await exportLibraryForTransfer()).toHaveLength(1);
+    const mp4 = new Uint8Array(10 * 1024 * 1024); mp4.set([0,0,0,24,102,116,121,112]);
+    const video = { record: { ...base, id: image.record.id, kind: 'video', fileName: 'synthetic.mp4', mime: 'video/mp4', blobSize: mp4.length }, blobBase64: encoded(mp4) };
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open('muse-multiple-creative-library'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+    await new Promise<void>((resolve, reject) => { const tx = db.transaction(['items', 'blobs'], 'readwrite'); tx.objectStore('items').put(video.record); tx.objectStore('blobs').put(mp4.buffer, video.record.id); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); });
+    db.close();
+    await expect(exportLibraryForTransfer()).rejects.toThrow('workdata-payload-too-large');
+  }, 30_000);
 });

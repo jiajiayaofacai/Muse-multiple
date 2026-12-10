@@ -2,17 +2,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDBFactory, IDBObjectStore as FakeStore } from 'fake-indexeddb';
 import type { CreativeTask } from '../../contracts/creative';
+import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import type { LocalQueueBridge } from './local-task-queue';
 
 let host: HTMLDivElement;
-let bridge: { generateImage: ReturnType<typeof vi.fn>; generateVideo: ReturnType<typeof vi.fn>; creativeTask: ReturnType<typeof vi.fn> };
+let bridge: {
+  generateImage: ReturnType<typeof vi.fn<LocalQueueBridge['generateImageForAccount']>>;
+  generateVideo: ReturnType<typeof vi.fn<LocalQueueBridge['generateVideoForAccount']>>;
+  creativeTask: ReturnType<typeof vi.fn<LocalQueueBridge['creativeTask']>>;
+};
 let pages: Array<{ dispose(): void }> = [];
 const queued: CreativeTask = { id: '10000000-0000-4000-8000-000000000001', mode: 'image', status: 'queued', progress: 0, mediaUrl: null };
 const videoQueued: CreativeTask = { id: '10000000-0000-4000-8000-000000000002', mode: 'video', status: 'queued', progress: 0, mediaUrl: null };
+const accountA = '20000000-0000-4000-8000-000000000001';
+const accountB = '20000000-0000-4000-8000-000000000002';
+const workspace: WorkspaceSnapshot = {
+  revision: 1, activeAccountId: accountA, gateStatus: 'synthetic',
+  accounts: [{ id: accountA, name: '合成 A', note: '', lastUsedAt: 0 }, { id: accountB, name: '合成 B', note: '', lastUsedAt: 0 }],
+  tabs: [], runtimes: [], diagnostics: [],
+  settings: { closeBehavior: 'exit', theme: 'system', uiZoomPercent: 100, webZoomPercent: 100, autoSleepMinutes: 15, proxy: { enabled: false, scheme: 'http', host: '', port: 0 } },
+};
 function localTime(timestamp: number): string {
   return new Date(timestamp - new Date(timestamp).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
-function fillForm(prompt: string, runAt: string, mode: 'image' | 'video' = 'image') {
+function fillForm(prompt: string, runAt: string, mode: 'image' | 'video' = 'image', authorized = true) {
+  host.querySelector<HTMLSelectElement>('[name="accountId"]')!.value = accountA;
+  host.querySelector<HTMLInputElement>('[name="authorized"]')!.checked = authorized;
   host.querySelector<HTMLSelectElement>('[name="mode"]')!.value = mode;
   host.querySelector<HTMLTextAreaElement>('[name="prompt"]')!.value = prompt;
   host.querySelector<HTMLInputElement>('[name="runAt"]')!.value = runAt;
@@ -20,7 +35,8 @@ function fillForm(prompt: string, runAt: string, mode: 'image' | 'video' = 'imag
 }
 async function mount() {
   const { createLocalTaskQueue } = await import('./local-task-queue');
-  const page = createLocalTaskQueue(host, bridge as unknown as LocalQueueBridge);
+  const page = createLocalTaskQueue(host, { generateImageForAccount: bridge.generateImage, generateVideoForAccount: bridge.generateVideo, creativeTask: bridge.creativeTask });
+  page.update(workspace);
   pages.push(page);
   await page.show();
   return page;
@@ -30,7 +46,7 @@ async function waitForQueue(count: number) {
 }
 async function seedQueue(states: string[], runAt = 1): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('muse-multiple-local-task-queue', 1);
+    const request = indexedDB.open('muse-multiple-local-task-queue');
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -52,9 +68,9 @@ beforeEach(() => {
   document.body.append(host);
   pages = [];
   bridge = {
-    generateImage: vi.fn().mockResolvedValue(queued),
-    generateVideo: vi.fn().mockResolvedValue(videoQueued),
-    creativeTask: vi.fn().mockResolvedValue({ ...queued, status: 'completed', progress: 100 }),
+    generateImage: vi.fn<LocalQueueBridge['generateImageForAccount']>().mockResolvedValue(queued),
+    generateVideo: vi.fn<LocalQueueBridge['generateVideoForAccount']>().mockResolvedValue(videoQueued),
+    creativeTask: vi.fn<LocalQueueBridge['creativeTask']>().mockResolvedValue({ ...queued, status: 'completed', progress: 100 }),
   };
 });
 afterEach(() => {
@@ -119,10 +135,42 @@ describe('本机一次性创意队列', () => {
     await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledTimes(2));
   });
 
-  it('冷启动将 submitting 转 unknown；过期计划只在人工确认后执行', async () => {
+  it('原生明确 creative_busy 尚未提交时保留原授权并延后重试', async () => {
+    bridge.generateImage.mockRejectedValueOnce({ code: 'creative_busy', retryable: true });
+    await mount();
+    vi.useFakeTimers();
+    const target = Date.parse(localTime(Date.now() + 180_000));
+    fillForm('原账号忙碌等待', localTime(target));
+    host.querySelector<HTMLFormElement>('[data-queue-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitForQueue(1);
+    await vi.advanceTimersByTimeAsync(Math.max(1, target - Date.now() + 1));
+    await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(host.textContent).toContain('账号忙碌，尚未提交'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledTimes(2));
+    expect(bridge.generateImage.mock.calls[0]).toEqual(bridge.generateImage.mock.calls[1]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.generateImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('其他原生或网络拒绝仍为未知，不套用忙碌重试', async () => {
+    bridge.generateImage.mockRejectedValueOnce({ code: 'network_unknown', retryable: true });
+    await mount();
+    vi.useFakeTimers();
+    const target = Date.parse(localTime(Date.now() + 180_000));
+    fillForm('不确定不重发', localTime(target));
+    host.querySelector<HTMLFormElement>('[data-queue-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitForQueue(1);
+    await vi.advanceTimersByTimeAsync(Math.max(1, target - Date.now() + 1));
+    await vi.waitFor(() => expect(host.textContent).toContain('提交结果未知'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(bridge.generateImage).toHaveBeenCalledOnce();
+  });
+
+  it('冷启动保留旧计划但不再执行无目标计划，submitting 保守转未知', async () => {
     await mount();
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('muse-multiple-local-task-queue', 1);
+      const request = indexedDB.open('muse-multiple-local-task-queue');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -137,11 +185,10 @@ describe('本机一次性创意队列', () => {
     db.close();
     const next = await mount();
     await vi.waitFor(() => expect(host.querySelector('[data-queue-item="stuck"]')?.textContent).toContain('结果未知'));
-    expect(host.querySelector('[data-queue-run="expired"]')).not.toBeNull();
+    expect(host.querySelector('[data-queue-run="expired"]')).toBeNull();
+    expect(host.querySelector('[data-queue-item="expired"]')?.textContent).toContain('旧计划无固定目标账号');
     expect(bridge.generateImage).not.toHaveBeenCalled();
     expect(bridge.generateVideo).not.toHaveBeenCalled();
-    host.querySelector<HTMLButtonElement>('[data-queue-run="expired"]')!.click();
-    await vi.waitFor(() => expect(bridge.generateVideo).toHaveBeenCalledOnce());
     expect(host.querySelector('[data-queue-run="stuck"]')).toBeNull();
     next.dispose();
   });
@@ -286,6 +333,69 @@ describe('本机一次性创意队列', () => {
     second.dispose();
     await mount();
     await waitForQueue(20);
+    expect(bridge.generateImage).not.toHaveBeenCalled();
+  });
+
+  it('固定目标不会随活动账号切换，审计不保存提示词或账号', async () => {
+    const page = await mount();
+    vi.useFakeTimers();
+    const time = localTime(Date.now() + 180_000);
+    fillForm('仅供 A 的合成提示', time);
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitForQueue(1);
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('1024x1024'));
+    page.update({ ...workspace, revision: 2, activeAccountId: accountB });
+    await vi.advanceTimersByTimeAsync(Date.parse(time) - Date.now() + 1);
+    await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledExactlyOnceWith(accountA, '仅供 A 的合成提示', '1024x1024'));
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-audit]')?.textContent).toContain('已领取'));
+    const audit = host.querySelector('[data-queue-audit]')!.textContent;
+    expect(audit).not.toContain(accountA);
+    expect(audit).not.toContain('仅供 A 的合成提示');
+  });
+
+  it('没有授权、明确拒绝或撤销的计划均不自动执行', async () => {
+    await mount();
+    vi.useFakeTimers();
+    const time = localTime(Date.now() + 180_000);
+    for (const [prompt, automatic] of [['待批准', false], ['待拒绝', false], ['待撤销', true]] as const) {
+      fillForm(prompt, time, 'image', automatic);
+      host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(host.querySelectorAll('[data-queue-item] p')).toContainEqual(expect.objectContaining({ textContent: prompt })));
+    }
+    const items = [...host.querySelectorAll('[data-queue-item]')];
+    items.find(item => item.textContent!.includes('待拒绝'))!.querySelector<HTMLButtonElement>('[data-queue-reject]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-audit]')?.textContent).toContain('已拒绝'));
+    [...host.querySelectorAll('[data-queue-item]')].find(item => item.textContent!.includes('待撤销'))!.querySelector<HTMLButtonElement>('[data-queue-revoke]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-audit]')?.textContent).toContain('已撤销'));
+    await vi.advanceTimersByTimeAsync(Date.parse(time) - Date.now() + 1);
+    expect(bridge.generateImage).not.toHaveBeenCalled();
+  });
+
+  it('批准后改动已存提示词，即使时间戳未变也不能领取', async () => {
+    await mount();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const time = localTime(Date.now() + 180_000);
+    fillForm('原批准内容', time);
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitForQueue(1);
+    const id = host.querySelector<HTMLElement>('[data-queue-item]')!.dataset.queueItem!;
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('muse-multiple-local-task-queue');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('queue', 'readwrite');
+        const store = tx.objectStore('queue');
+        const request = store.get(id);
+        request.onsuccess = () => { store.put({ ...request.result, prompt: '已更改内容' }); };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+    await vi.advanceTimersByTimeAsync(Date.parse(time) - Date.now() + 1);
+    await vi.waitFor(() => expect(host.textContent).toContain('队列记录已变化'));
     expect(bridge.generateImage).not.toHaveBeenCalled();
   });
 });

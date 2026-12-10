@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workdata-device-summary"
+description = "Enables the workdata_device_summary command without any pre-configured scope."
+commands.allow = ["workdata_device_summary"]
+
+[[permission]]
+identifier = "deny-workdata-device-summary"
+description = "Denies the workdata_device_summary command without any pre-configured scope."
+commands.deny = ["workdata_device_summary"]

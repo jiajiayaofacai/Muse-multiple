@@ -6,6 +6,8 @@ import './task-history.css';
 export interface TaskHistoryBridge {
   taskHistory(): Promise<TaskHistorySnapshot>;
   openDownloadLocation(id: string): Promise<void>;
+  recoverCreativeTask(mode: 'image' | 'video', taskId: string): Promise<unknown>;
+  saveCreativeResult(mode: 'image' | 'video', taskId: string): Promise<string>;
 }
 export interface TaskHistoryController {
   element: HTMLElement;
@@ -51,7 +53,11 @@ export function createTaskHistoryPage(
       .filter(item => matches(item.accountId, item.mode, taskLabels[item.status], item.fileName ?? '', item.safeMessage ?? ''))
       .slice()
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    tasks.innerHTML = shownTasks.length ? shownTasks.map(item => `<article data-history-task="${esc(item.id)}"><div><strong>${item.mode === 'image' ? '图片' : '视频'} · ${esc(taskLabels[item.status])}</strong><span>${esc(accountName(item.accountId))}${item.fileName ? ` · ${esc(item.fileName)}` : ''}</span>${item.safeMessage ? `<small>${esc(item.safeMessage)}</small>` : ''}<time>${esc(new Date(item.updatedAt).toLocaleString('zh-CN'))}</time></div><div class="task-history-actions">${item.status === 'saved' ? `<button type="button" data-open-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>打开所在位置</button>` : ''}<button type="button" data-activate-history="${esc(item.accountId)}" ${busy ? 'disabled' : ''}>打开账号检查</button></div></article>`).join('') : '<p class="task-history-empty">没有创意任务记录。</p>';
+    tasks.innerHTML = shownTasks.length ? shownTasks.map(item => {
+      const ownerExists = accounts.some(account => account.id === item.accountId);
+      const recoverable = ownerExists && item.threadId && ['unknown', 'failed'].includes(item.status);
+      return `<article data-history-task="${esc(item.id)}"><div><strong>${item.mode === 'image' ? '图片' : '视频'} · ${esc(taskLabels[item.status])}</strong><span>${esc(accountName(item.accountId))}${item.fileName ? ` · ${esc(item.fileName)}` : ''}</span>${item.safeMessage ? `<small>${esc(item.safeMessage)}</small>` : ''}<time>${esc(new Date(item.updatedAt).toLocaleString('zh-CN'))}</time></div><div class="task-history-actions">${item.status === 'saved' ? `<button type="button" data-open-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>打开所在位置</button>` : ''}${recoverable ? `<button type="button" data-recover-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>只读恢复原任务</button>` : ''}${ownerExists && item.status === 'completed' ? `<button type="button" data-save-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>保存原任务结果</button>` : ''}<button type="button" data-activate-history="${esc(item.accountId)}" ${busy || !ownerExists ? 'disabled' : ''}>打开账号检查</button></div></article>`;
+    }).join('') : '<p class="task-history-empty">没有创意任务记录。</p>';
     element.querySelector<HTMLButtonElement>('[data-history-refresh]')!.disabled = busy;
   }
 
@@ -83,6 +89,29 @@ export function createTaskHistoryPage(
     if (!button) return;
     if (button.hasAttribute('data-history-refresh')) {
       void refresh();
+      return;
+    }
+    const taskId = button.dataset.recoverRecord ?? button.dataset.saveRecord;
+    if (taskId) {
+      const task = snapshot.creativeTasks.find(item => item.id === taskId);
+      if (!task || !accounts.some(account => account.id === task.accountId)) return;
+      const recovering = button.hasAttribute('data-recover-record');
+      if (recovering && (!task.threadId || !['unknown', 'failed'].includes(task.status))) return;
+      if (!recovering && task.status !== 'completed') return;
+      if (recovering && !window.confirm(`只读恢复账号「${accountName(task.accountId)}」的原任务 ${task.id}？只检查原线程，不会重新提交或改用其他账号。`)) return;
+      if (disposed || !host.contains(element)) return;
+      busy = true;
+      status.textContent = recovering ? '正在启动原任务只读恢复…' : '正在保存原任务结果…';
+      render();
+      const operation = recovering ? bridge.recoverCreativeTask(task.mode, task.id) : bridge.saveCreativeResult(task.mode, task.id);
+      void operation.then(async () => {
+        const next = await bridge.taskHistory();
+        if (disposed) return;
+        snapshot = next;
+        status.textContent = recovering ? '已启动只读恢复；不会重新提交。请稍后刷新记录，再保存已确认的结果。' : '已保存原任务结果。';
+      }).catch(() => {
+        if (!disposed) status.textContent = recovering ? '未能确认恢复完成；请检查原账号，不会重新提交。' : '未能保存；请先确认原任务结果仍可用。';
+      }).finally(() => { if (!disposed) { busy = false; render(); } });
       return;
     }
     const recordId = button.dataset.openRecord;

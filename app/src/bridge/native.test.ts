@@ -54,3 +54,21 @@ describe('新增本机功能桥接', () => {
     expect(native.invoke).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('原任务只读恢复桥接', () => {
+  it('恢复只提供原模式和本机任务 ID，不提供账号、URL或提示词', async () => {
+    const bridge = new NativeBridge();
+    native.invoke.mockResolvedValue({ id: 'local-task', status: 'processing' });
+    await bridge.recoverCreativeTask('image', 'local-task');
+    expect(native.invoke).toHaveBeenCalledExactlyOnceWith('creative_recover_task', { mode: 'image', taskId: 'local-task' });
+  });
+});
+
+it('协作投递先绑定预览，再单独传递一次确认 ID，不把 URL 交给原生执行', async () => {
+  const bridge = new NativeBridge();
+  native.invoke.mockResolvedValue({ id: 'one-attempt' });
+  await bridge.prepareGroupDelivery('group', 'target-account', 'message', 'complete-prompt');
+  expect(native.invoke).toHaveBeenLastCalledWith('group_delivery_prepare', { groupId: 'group', accountId: 'target-account', message: 'message', expectedPrompt: 'complete-prompt' });
+  await bridge.sendGroupDelivery('one-attempt', true);
+  expect(native.invoke).toHaveBeenLastCalledWith('group_delivery_send', { deliveryId: 'one-attempt', confirmed: true });
+});
