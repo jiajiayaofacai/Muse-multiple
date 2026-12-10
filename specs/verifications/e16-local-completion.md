@@ -8,7 +8,7 @@ context: User requested completing partial and documented goals after c6e0e34; e
 
 本轮在 `feat/local-completion` 独立工作树完成以下本机功能并执行合成验证；**不代表所有原目标已完成**。完整跨设备登录资料迁移未实现。真实 Muse、物理双设备和 MSI 安装升级尚未验收。未合并、发布、替换既有安装包或迁移真实用户资料。
 
-基线为 `c6e0e34`；`2b1915f` 保存关闭确认、加密模块和恢复脚本的红灯复现。主工作区既有修改保持不动。本轮的产品实现与文档以本分支后续提交为准。
+基线为 `c6e0e34`；`2b1915f` 保存关闭确认、加密模块和恢复脚本的红灯复现。产品实现提交为 `111ffef5441dcfd324abb87a1ea9307661a3fa1c`，主工作区既有修改保持不动；本报告随后补充该提交的构建与同步结果。
 
 ## 能力矩阵
 
@@ -67,10 +67,21 @@ context: User requested completing partial and documented goals after c6e0e34; e
 
 ## 仍未实现 / 未验证及下一步
 
-- **完整登录资料迁移**：用户授权已记录，但本轮未完成。固定 Tauri 2.11.5 的公开数据目录/单 Cookie API 不等于可移植完整 Profile。WebView2 [UDF 文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder)要求移动前结束全部会话；未承诺此操作能跨设备恢复认证。不能据此推断 DPAPI、sessionStorage、其他认证来源域或服务端设备绑定可迁移。没有安全且已验收的跨设备合同前，不能试搬真实登录资料或上线 Cookie-only 替代品。
+- **完整登录资料迁移**：用户授权已记录，但本轮未完成。固定 Tauri 2.11.5 的公开数据目录/单 Cookie API 不等于可移植完整 Profile。WebView2 [UDF 文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder)要求移动前结束全部会话，未承诺跨设备认证恢复。[DPAPI 文档](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)说明受保护数据通常绑定相同登录凭据和原机器；这不证明 WebView2 所有存储的实现细节，但禁止据此假定复制 Profile 可迁移。sessionStorage、其他认证来源域和服务端设备绑定也未验证。需要可支持的数据合同及双设备验证，不能试搬真实登录资料或上线 Cookie-only 替代品。
 - **真实用户验收**：A/B 独立登录、A→B→A、视图销毁后重建、应用重启、单账号退出/删除、失效会话重新验证；真实 Muse DOM 投递/原任务恢复/上传下载、额度、代理最终出口和长时资源。首次登录及所有验证码、两步验证由用户操作。
 - **物理双设备**：本轮仅同机两个空档案，没有第二台设备；跨设备口令交换、撤销和目标存储差异须另验收。
 - **退出后运行**：未实现，当前明确不安装 Windows 服务；若需要后台执行，须另行明确 Windows 登录/锁屏/休眠、启动权限、去重和人工停止要求，不能把“不冷启动补发”改成自动补跑。
-- **安装升级**：本轮未安装/升级，不改用户现有安装或版本；此前 MSI 构建记录只作历史。应在可回滚测试环境实测安装、启动、升级和账号资料保留，不能以编译/只读 MSI 检查代替。
+- **安装升级**：仅完成下方 Release/MSI 构建和只读核对，没有安装/升级。当前未发现 Windows Sandbox，不在日常环境自动安装，不改用户现有安装或版本。应在可回滚测试环境验收安装、启动、升级及账号资料保留，编译/只读检查不能代替。
 
 本轮只交付已实现本机子集及准确文档，剩余项不从目标中删除、不标成已完成。
+
+## 提交、MSI 与同步结果
+
+- 本机产品提交 `111ffef`：85 个已核对文件；Conventional Commit 和 GitHub noreply 身份。常见凭据模式/受限文件路径/暂存空白检查通过。原生成权限文件只有行尾/stat 差异，经与 HEAD 规范化 hash 相等后恢复；没有覆盖主工作区修改。
+- 普通推送两次失败：第一次 `Recv failure: Connection was reset`；HTTP/1.1 普通重试 `Failed to connect to github.com port 443 after 21070 ms`。本地提交保留，未强推、合并或发布，不能称远端分支已同步。
+- 从干净 `111ffef` 归档到新 scratch 构建根，`npm ci --include=dev` 后执行 `npm run tauri -- build --ci --bundles msi -- --offline --locked -j 2`：前端和 Release 编译通过。首次 WiX light 因新 EXE 暂时被占用失败；确认无运行该 EXE 的进程且独占只读可打开后，执行 `npm run tauri -- bundle --ci --bundles msi`，退出码 0、`Finished 1 bundle`。
+- 重试出现 `__TAURI_BUNDLE_TYPE variable not found` 的包类型标记警告，影响未验收；不因此升级固定依赖，也不宣称自动更新或安装升级可用。包未签名（NotSigned）。
+- Windows Installer COM 只读核对：ProductName `Muse-multiple`，ProductVersion `0.1.0`，Template `x64;0`，File 表主程序 `13210624` 字节、版本 `0.1.0.0`，内嵌 `#app.cab`。MSI `4804608` 字节，SHA-256 `B508F346E5E017B74DEB4CC358F6164A478401939090EDA2D1C6CC99E0241657`。
+- 副本保存到当前工作树被忽略的新路径 `app/src-tauri/target/msi/111ffef/Muse-multiple_0.1.0_x64_en-US.msi`，与 scratch 源包哈希一致，未替换旧包。此包只是未安装/未签名测试产物，不表示整个目标完成。
+
+下一步必须保留原验收范围：先解决完整认证迁移的数据与平台接口方案并提供物理双设备，再由用户操作真实账号/验证码；在可回滚 Windows 环境验收 MSI；网络恢复后普通推送保留的提交。不得用再次同机合成测试、文档改名或移除未完成标准来宣布成功。

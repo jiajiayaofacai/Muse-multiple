@@ -230,5 +230,13 @@ local_completion_round:
     pool: 0-2-5-10-accounts-measured; two-protected-blank-slots; unrelated-pages-retained
   unverified: real-Muse-AB-isolation-restart-recovery; live-proxy-exit; physical-two-devices; MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
-  repository: no-main-worktree-changes; no-merge-publish-or-old-package-replacement
+  repository: product-commit-111ffef; normal-push-failed-connection-reset-then-github443-unreachable; no-main-worktree-changes-or-merge-publish
   review: one-readonly-pass; two-P2-reproduced-red-then-fixed-and-retested; native-busy-deferred-only-before-submission; encoded-payload-budget-checked
+  isolated_release_msi:
+    source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    release_build: passed-clean-commit-scratch-build
+    bundling: first-light-failed-transient-exe-lock; exclusive-read-confirmed; bundle-retry-passed
+    warning: bundle-type-marker-retry-warning-impact-unverified
+    readonly_check: ProductVersion-0.1.0; Template-x64-0; main-exe-13210624-bytes; embedded-app-cab; NotSigned
+    msi_sha256: B508F346E5E017B74DEB4CC358F6164A478401939090EDA2D1C6CC99E0241657
+    install_upgrade: not-run; no-WindowsSandbox-found; no-existing-install-replaced
