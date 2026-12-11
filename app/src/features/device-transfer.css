@@ -1,21 +1,21 @@
-.device-transfer-page { display: flex; flex-direction: column; gap: 14px; }
-.device-transfer-page .page-heading { margin: 0; }
-.device-transfer-status, .transfer-warning { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.transfer-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.transfer-card h2, .transfer-preview h3 { margin: 0; font-size: 15px; }
-.transfer-card p, .transfer-warning p { color: var(--muted); font-size: 12px; line-height: 1.6; }
-.transfer-card form, .transfer-preview { display: grid; gap: 10px; }
-.transfer-card label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
-.transfer-card input, .transfer-card select, .transfer-card textarea { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; }
-.transfer-card textarea { resize: vertical; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-.transfer-card code, .paired-devices code { overflow-wrap: anywhere; }
-.paired-devices { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.paired-devices li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.transfer-preview { padding: 12px; border-radius: 8px; background: var(--surface-muted, #f4f6fa); }
-.transfer-warning { border-color: var(--warning-line, var(--line)); }
-.transfer-card button { min-block-size: 32px; }
-.device-transfer-confirm:modal { max-inline-size: min(480px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: var(--surface); box-shadow: 0 16px 50px #13254533; overscroll-behavior: contain; }
-.device-transfer-confirm::backdrop { background: #14213d66; overflow: hidden; overscroll-behavior: contain; }
-.device-transfer-confirm form { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.device-transfer-confirm h1 { margin: 0; font-size: 18px; }
-.device-transfer-confirm p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); line-height: 1.6; }
+.device-transfer-page{display:flex;flex-direction:column;gap:14px;color:var(--ink)}
+.device-transfer-page .page-heading{margin:0}
+.device-transfer-status,.transfer-warning{padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface)}
+.transfer-card{display:grid;gap:12px;padding:16px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface);box-shadow:var(--shadow-card)}
+.transfer-card h2,.transfer-preview h3{margin:0;font-size:15px;color:var(--ink)}
+.transfer-card p,.transfer-warning p{color:var(--muted);font-size:12px;line-height:1.6}
+.transfer-card form,.transfer-preview{display:grid;gap:10px}
+.transfer-card label{display:grid;gap:6px;color:var(--muted);font-size:12px}
+.transfer-card input,.transfer-card select,.transfer-card textarea{width:100%;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:var(--radius-control);color:var(--ink);background:var(--surface);font:inherit}
+.transfer-card textarea{resize:vertical;overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:11px}
+.transfer-card code,.paired-devices code{overflow-wrap:anywhere}
+.paired-devices{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.paired-devices li{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.transfer-preview{padding:12px;border-radius:var(--radius-control);background:var(--surface-muted)}
+.transfer-warning{border-color:var(--warning);background:var(--warning-surface)}
+.transfer-card button{min-block-size:36px}
+.device-transfer-confirm:modal{max-inline-size:min(480px,calc(100vw - 32px));padding:20px;border:1px solid var(--line);border-radius:var(--radius-card);color:var(--ink);background:var(--surface);box-shadow:0 16px 50px #13254533;overscroll-behavior:contain}
+.device-transfer-confirm::backdrop{background:#14213d66;overflow:hidden;overscroll-behavior:contain}
+.device-transfer-confirm form{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.device-transfer-confirm h1{margin:0;font-size:18px}
+.device-transfer-confirm p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);line-height:1.6}

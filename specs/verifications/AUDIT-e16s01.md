@@ -26,4 +26,6 @@ context: e16 local capability subset, self-review followed by one independent re
 
 没有以“测试绿了”跳过真实验收或把 Cookie-only 重新命名为完整迁移。敏感操作仍需要来源/目标明确确认；验证码、两步验证与第三方安全挑战保持手动。
 
+- ✓ UI 回归：`node --test tests/e2e/ui-theme.test.cjs`（本机 Edge、合成 DOM）；检查 9 个页面表面、亮暗主题、body 级迁移确认框及 390px 窄屏；不访问 Muse，不代替原生窗口/截图验收。
+
 `verify:` 从 `app` 运行 package.json 中 typecheck、lint、test:coverage、test:sites、test:connectors、build；从 `app/src-tauri` 运行 cargo fmt --check、cargo clippy --offline --locked --all-targets -- -D warnings、cargo test --offline --locked。原生探针需独立 scratch / Vite / 双源夹具，见 [能力矩阵](e16-local-completion.md)。

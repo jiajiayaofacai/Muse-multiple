@@ -155,7 +155,7 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
   const element = document.createElement('section');
   element.className = 'creative-library-page';
   element.innerHTML = `<header><div><span class="eyebrow">LOCAL CREATIVE LIBRARY</span><h1>提示词与作品库</h1><p>只保存你手动收藏的提示词和本机素材；不会读取 Muse 聊天或自动分享。</p></div><span data-library-status role="status" aria-live="polite"></span></header>
-    <form data-library-form><label>标题<input name="title" maxlength="120" required></label><label>提示词/作品说明<textarea name="prompt" maxlength="4000" rows="3"></textarea></label><label>标签<input name="tags" maxlength="700" placeholder="以逗号分隔"></label><div class="library-form-actions"><button type="submit" data-library-save>收藏提示词</button><button type="button" data-library-cancel-edit hidden>取消编辑</button></div></form>
+    <form data-library-form><label>标题<input name="title" maxlength="120" required></label><label>提示词/作品说明<textarea name="prompt" maxlength="4000" rows="3"></textarea></label><label>标签<input name="tags" maxlength="700" placeholder="以逗号分隔"></label><div class="library-form-actions"><button type="submit" class="primary" data-library-save>收藏提示词</button><button type="button" data-library-cancel-edit hidden>取消编辑</button></div></form>
     <div class="library-import"><label>收藏本机图片或视频<input type="file" data-library-file accept="image/png,image/jpeg,image/webp,video/mp4"></label><small>PNG/JPEG/WebP ≤ 8 MiB；MP4 ≤ 32 MiB；总空间 ≤ 256 MiB。</small></div>
     <label class="library-search">筛选<input type="search" data-library-search placeholder="标题、提示词或标签"></label><div data-library-items></div>`;
 
