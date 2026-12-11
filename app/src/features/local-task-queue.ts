@@ -44,6 +44,7 @@ const MAX_PROMPT = 4000;
 const MAX_SCHEDULE_AHEAD = 30 * 24 * 60 * 60_000;
 const SUBMIT_TIMEOUT = 120_000;
 const BUSY_RETRY = 5_000;
+const TIMER_GRACE_MS = 60_000;
 let database: IDBDatabase | null = null;
 let opening: Promise<IDBDatabase> | null = null;
 
@@ -275,16 +276,24 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
   function schedule(entry: QueueEntry, delayOverride?: number): void {
     clearTimer(entry.id);
     if (!ready || disposed || entry.status !== 'scheduled' || !entry.approval) return;
-    const delay = delayOverride ?? entry.runAt - Date.now();
+    const now = Date.now();
+    // Measure this timer, not the original plan: an on-time busy retry is still valid.
+    const expectedAt = Math.min(delayOverride === undefined ? entry.runAt : now + delayOverride, now + 2_000_000_000);
     timers.set(entry.id, window.setTimeout(() => {
       timers.delete(entry.id);
       if (disposed) return;
       const current = entries.find(item => item.id === entry.id);
       if (!current || current.status !== 'scheduled') return;
-      if (Date.now() < current.runAt) schedule(current);
-      else if (busy) schedule(current, BUSY_RETRY);
+      const firedAt = Date.now();
+      if (firedAt < current.runAt) schedule(current);
+      else if (firedAt - expectedAt > TIMER_GRACE_MS) {
+        void persist(current, { ...current, status: 'missed', approval: null, updatedAt: firedAt,
+          safeMessage: '定时器晚到超过一分钟；请确认是否现在执行。' }).catch(() => {
+          if (!disposed) status.textContent = '无法保存错过时间的计划；没有自动提交。';
+        });
+      } else if (busy) schedule(current, BUSY_RETRY);
       else void execute(current.id, false);
-    }, Math.max(1, Math.min(delay, 2_000_000_000))));
+    }, Math.max(1, expectedAt - now)));
   }
 
   async function loadOnce(): Promise<void> {

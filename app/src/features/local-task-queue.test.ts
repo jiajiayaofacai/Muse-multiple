@@ -113,6 +113,25 @@ describe('本机一次性创意队列', () => {
     expect(bridge.generateImage).toHaveBeenCalledOnce();
   });
 
+  it('定时器晚到十分钟后保留计划，须重新人工确认才执行', async () => {
+    await mount();
+    vi.useFakeTimers();
+    const target = Date.parse(localTime(Date.now() + 180_000));
+    fillForm('暂停后不自动提交', localTime(target));
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitForQueue(1);
+    const remaining = target - Date.now();
+    vi.setSystemTime(Date.now() + 600_000);
+    await vi.advanceTimersByTimeAsync(remaining + 1);
+    await vi.waitFor(() => expect(host.textContent).toContain('错过时间，需确认'));
+    expect(bridge.generateImage).not.toHaveBeenCalled();
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    host.querySelector<HTMLButtonElement>('[data-queue-run]')!.click();
+    expect(bridge.generateImage).not.toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>('[data-queue-run]')!.click();
+    await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledExactlyOnceWith(accountA, '暂停后不自动提交', '1024x1024'));
+  });
+
   it('忙碌时保留到期调度并重试，不把任务标成错过或丢弃', async () => {
     let releaseFirst!: (task: CreativeTask) => void;
     bridge.generateImage.mockImplementationOnce(() => new Promise(resolve => { releaseFirst = resolve; }));
