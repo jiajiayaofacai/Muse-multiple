@@ -1,12 +1,14 @@
 ---
 type: execution-plan
-status: approved-m0-inline-login-verification-pending
-context: Muse-multiple Windows-first application; native baseline built; ordinary login stays in the existing account page per user clarification
+status: approved-local-subset-implemented-full-objective-incomplete
+context: Windows Muse workspace; current product 702c4da; historical phases preserved, real acceptance and two functional gaps remain
 ---
 
 # Muse-multiple 正式应用执行计划
 
-状态：**原 M0/M1–M6 与既有验收记录保持不变；真实 Muse 多账号验收仍待用户完成。本次新增四项功能已获编码授权：配额驱动切号、代理池自动切换、共享知识与角色、API Video 风格的视频创作画布。严格延后检查：四项代码全部完成和整合前，不运行测试、构建、lint、格式检查或原生探测；完成后统一验证。** 保持 Windows 优先、账号独立资料和创意台本地账号池；不建设商业后台或独立服务端。
+状态（2026-12-12）：**已完成本机子集和最新前端回归，尚未全部完成。** 当前产品为 `feat/local-completion@702c4da`，远端 SHA 已回读一致；§16 是最新实现与证据。退出后任务执行、完整跨设备登录迁移仍未实现，真实 Muse、双设备与安装升级仍未验收。
+
+M0–M6 及四项扩展的旧计划与数字按历史保留。“先整合再统一测试”的阶段条件已完成，不再阻止已实现功能的缺陷复现与回归。当前文档更新不新增开发范围，不安装服务或迁移真实登录资料。
 
 ## 1. 目标与完成定义
 
@@ -36,29 +38,29 @@ Windows 优先，使用 Rust + Tauri 2 + TypeScript，在一个工作台内管�
 
 不包含：macOS/Linux 首发、会员、积分、充值/支付、商业管理后台、独立部署的服务端及服务端账号池。用户提出的多设备同步与任务队列优先采用不自建后台的本机/点对点方案；应用退出后是否继续执行不默认开启。此前暂缓的候选依第 11 节纳入目标讨论，认证材料及自动操作仍须通过其列明的安全闸门。
 
-以下作为本计划待批准的默认取舍：休眠后从 Muse 重新加载，不持久化全部标签 URL/未发送内容；同一次运行中的热切换保留页面；主动关闭最后标签后保持空态，不因切换账号而复活；重启不恢复认证 URL。若希望恢复普通文章标签，另确认隐私和恢复范围后加入。
+已采用的恢复取舍：休眠后重载 Muse，不保存全部标签 URL/未发送内容；运行内热切换保留页面。关闭最后标签保持空态，不因切号复活；重启不恢复认证 URL。若需要恢复普通文章标签，另确认隐私与范围。
 
 ## 3. 项目布局与最小依赖
 
 - `prototype/`：已确认的静态原型和状态测试，继续作为设计参考，不整体复制进生产。
-- `app/`：批准后才创建正式应用，`app/src/` 为 TypeScript，`app/src-tauri/` 为 Rust。
+- `app/`：已创建的正式工程；`app/src/` 为 TypeScript，`app/src-tauri/` 为 Rust。
 - `app/contracts/`：最小接口契约说明与类型，由主代理维护；不做通用代码生成框架。
 - `app/tests/sites/`：本地合成站点及认证回调测试夹具，无真实凭据。
-- `specs/`：本计划、实际验证结果和关键决策；`docs/`：使用指南与故障排查。
+- `specs/`：计划、状态和分层验证；使用指南在 `app/README.md`，全部自有文档导航在根 README。
 - 七个参考源码项目仅本地用于分析：`muse-launcher-main`、`multi-agent-account-manager-main`、`museAPI-video-main`、`muse-panel-main`、`muse2api-main`、`muse-switcher-main`、`rust-anything-main`；根 `.gitignore` 排除，不上传、不修改、不将参考项目当作产品功能验收证据。
 
-候选依赖（均须初始化时检查兼容性并锁定，以下不是已安装结果）：
+当前依赖以 `app/package.json`、`app/src-tauri/Cargo.toml` 及锁文件为准；下面记录职责，不沿用早期候选版本假设：
 
 | 依赖 | 必要性与约束 |
 | --- | --- |
-| [OK] Tauri 2 / tauri-build / tauri CLI / @tauri-apps/api | 应用壳、IPC、原生视图和托盘；以2.12.7已核对API为候选，锁定兼容补丁版本和锁文件 |
+| [OK] Tauri / 构建工具 / 前端 API | Tauri 2.11.5、tauri-build 2.6.3、CLI 2.12.6、@tauri-apps/api 2.11.1；四层固定补丁见 vendor 维护说明 |
 | [OK] TypeScript + Vite | 轻量前端构建；默认原生TS与模块化CSS，不先增加React或状态框架 |
 | [OK] serde / serde_json / uuid | 元数据、DTO和稳定账号身份；登录材料仍由浏览引擎管理 |
 | [OK] Vitest（开发） | 纯TS逻辑、桥接状态和组件行为回归；能用现有工具覆盖时不重复增加依赖 |
 | [OK] Playwright（开发） | 浏览器壳交互和合成站点检查；不把浏览器测试称作原生WebView2测试 |
-| [OK，按需] Tauri官方外链插件 | 仅给本地壳授权固定文档/GitHub链接；也可用安全原生API，不给远程页面通用外部启动权限 |
+| [OK] 受限原生固定外链 | 已使用本地壳原生接口打开固定文档/GitHub，不给远程页面通用外部启动权限 |
 
-本机已发现 Rust/Cargo 1.97、Node 24、npm 11，子代理核对发现 VS Build Tools、Windows SDK 和 WebView2。**尚未构建新crate，是否可直接完成链接及原生自动化仍待M0实测。** 不从参考项目继承最低Rust版本。
+Windows 工具链已完成历史 Debug/Release 和 MSI 构建；具体结果按提交分层。不得因旧构建成功就声明最新安装包已生成。Rust/Cargo、Node/npm 与 WebView2 版本应在新的构建或真实验收时重新记录。
 
 ## 4. 当前优先技术验收与新窗口能力边界
 
@@ -73,15 +75,15 @@ M0优先在独立原生账号资料中验证该原页流程、A/B不串号、A�
 仍禁止自行降级独立认证窗口、系统浏览器、Electron或新增自有unsafe。若真实原页登录遇到具体故障，先记录发生步骤和脱敏证据，再做最小修复；不再用未出现的popup假设阻断基础登录验证。
 
 官方核对入口：
-- [child WebView](https://docs.rs/tauri/2.12.7/tauri/window/struct.Window.html#method.add_child)
-- [新窗口接管](https://docs.rs/tauri/2.12.7/tauri/webview/enum.NewWindowResponse.html)
-- [window_features](https://docs.rs/tauri/2.12.7/tauri/webview/struct.WebviewWindowBuilder.html#method.window_features)
+- [child WebView](https://docs.rs/tauri/2.11.5/tauri/window/struct.Window.html#method.add_child)
+- [上游新窗口 API](https://docs.rs/tauri/2.11.5/tauri/webview/enum.NewWindowResponse.html)；同宿主 child 接管采用仓内窄补丁
+- [window_features](https://docs.rs/tauri/2.11.5/tauri/webview/struct.WebviewWindowBuilder.html#method.window_features)
 - [权限边界](https://v2.tauri.app/security/capabilities/)
 - [WebView2资料及清理](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder)
 
 ## 5. 执行顺序与逐步验收
 
-原计划 M0–M6 的实现次序与验收记录继续保留；真实 Muse 验收仍是独立门槛。本次用户另行授权实现第 12 节的四项功能，并要求所有功能完成后才统一测试。
+以下保留 M0–M6 执行次序；功能源码和本机统一检查已完成，真实验收未完成。第 12 节四项扩展也已完成整合与检查；当前新增修复按 §16 复验。
 
 | 阶段 | 依赖/风险 | 实施与交付 | 验收方式 |
 | --- | --- | --- | --- |
@@ -93,7 +95,7 @@ M0优先在独立原生账号资料中验证该原页流程、A/B不串号、A�
 | M5 删除、安全与恢复 | M1/M2/M4；P0 | 仅删除指定账号，清理失败可重试；登录过期与断网区分；本地壳权限、远程IPC拒绝、脱敏错误和日志 | A删除而B可用；文件占用不假报成功；恶意远程页不能管理账号/读文件；账号删除后的迟到事件不复活 |
 | M6 整体交付 | M1—M5；P0 | Windows安装包、GitHub/文档系统打开、真实账号矩阵、2/5/10账号资源记录、升级路径、使用指南 | 全套质量检查＋Windows安装/启动/重启/升级；验收结果记录通过/失败/未测，不把未测视为通过 |
 
-本轮实现顺序按第 12 节执行。每个功能完成后仅做源码和差异阅读；在四项实现及集成全部结束前，不运行测试、构建、lint、fmt 或端到端/原生探测。统一验证仅进行一轮，结果分别记录通过/失败/未测。
+历史扩展阶段曾要求四项整合后统一验证，该条件已满足。后续具体缺陷须先复现再修复并重跑相关检查，不把“只做一轮广泛审查”理解为禁止复测。
 
 ## 6. 多子代理并行方案
 
@@ -126,29 +128,25 @@ M0优先在独立原生账号资料中验证该原页流程、A/B不串号、A�
 
 ## 8. 检查命令与证据层级
 
-现在已存在、可运行的检查（仓库根目录）：
-
-```powershell
-node --check .\prototype\app.js
-node .\prototype\state.test.cjs
-```
-
-以下**批准并创建app之后才可运行**，M0需在实际 `app/package.json` 中创建对应脚本，不能提前称为通过：
+以下从当前隔离工作树根目录运行，命令已按实际 `package.json` 核对。先构建再执行读取 `dist` 的 Edge 回归。原型检查只验证模拟交互，不登录真实账号；命令清单不是通过证明。
 
 ```powershell
 npm --prefix app run typecheck
 npm --prefix app run lint
 npm --prefix app run test
+npm --prefix app run test:coverage
+npm --prefix app run test:sites
+npm --prefix app run test:connectors
 npm --prefix app run build
-npm --prefix app run test:e2e:ui
+node --test app/tests/e2e/studio-composer.test.cjs app/tests/e2e/settings-menu.test.cjs app/tests/e2e/ui-theme.test.cjs app/tests/e2e/ui-routes.test.cjs
 Push-Location .\app\src-tauri
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 Pop-Location
 ```
 
-原生自动化先验证Windows/WebView2驱动链路，再决定可运行的原生检查脚本；普通Playwright页面测试不能证明原生认证。M0及M6提供操作清单、运行环境和结果，而不是编造一个不存在的原生通过命令。
+原生探针已存在，但只在新建空 scratch、专用 Debug/CDP 实例执行，操作前核对前置条件。普通 Edge/Playwright 不能证明 WebView2 原生认证；真实日常登录用 Release 默认资料，不把探针接到日常账号。
 
 真实账号人工验收由用户自己输入密码/验证码，不写入夹具、截图日志或报告。至少覆盖：A/B分别登录；A→B→A；同账号多标签；真实认证和文章新标签；关闭来源页；关闭最后标签；15分钟后台回收/认证保护；页面重建；应用/系统重启；托盘；单账号退出和删除；失效后重新认证；断网重试；升级保留资料。
 
@@ -156,7 +154,7 @@ Pop-Location
 
 ## 9. Git提交与远程同步
 
-公开仓库：`https://github.com/jiajiayaofacai/Muse-multiple`。默认主分支main，当前准备阶段使用 `chore/project-bootstrap`。
+公开仓库：`https://github.com/jiajiayaofacai/Muse-multiple`；当前功能分支 `feat/local-completion`，最新产品 `702c4da`。主工作区 `feat/m0-desktop` 有既有修改，不能覆盖。`chore/project-bootstrap` 是历史准备阶段，不是当前分支。
 
 1. 每轮明确范围改动结束：收敛子代理、检查diff和暂存清单、扫描敏感信息、运行相关检查。
 2. 使用Conventional Commits提交，立即 `git push -u origin <当前功能分支>`；这就是“每次改动完成同步”，不是等整个项目完成才推送。
@@ -166,7 +164,7 @@ Pop-Location
 
 ## 10. 当前审批点
 
-既有计划与原 M0–M6 范围的审批记录继续保留。新增四项已由用户明确授权实现；依赖、并行分工和统一测试门槛见第 12 节。按用户要求四项全部完成后才测试；旧 M0–M6 结果不代表新增功能已实现。
+既有 M0–M6、四项扩展及 e16 本机补全已有授权。完整登录迁移已获方向授权但尚无完整可支持实现；退出后执行须先确认 Windows 唤醒/停止与过期合同，不把“继续开发”直接当作系统服务安装授权。日常账号由用户在 Release 中操作。
 
 原有 Windows 优先、Rust/Tauri/TypeScript、稳定独立账号资料、普通登录留在原页和最小权限原则仍是基线。配额切换只由用户触发，不改变创意任务随机分配及失败不重发规则；代理池不静默直连。认证材料不得进入日志/普通配置；不建设商业后台、独立服务端或服务端账号池。
 ## 11. 用户确认的扩围目标（分析及取舍记录，2026-12-02）
@@ -198,6 +196,8 @@ Pop-Location
 
 排除项固定为 macOS/Linux 首发支持、会员、积分、充值/支付、商业管理后台和本项目自建的独立服务端。四项开发、目录所有权、依赖顺序和统一测试门槛见第 12 节。
 ## 12. 四项新增功能的开发与统一验证计划
+
+> §11–15 是此前需求与实现进展记录，其中“当前”“最终”和测试数字只指该阶段。协作逐次投递、只读恢复、预热与工作数据迁移的后续实现见 §16；历史未实现表述不覆盖新源码。
 
 ### 12.1 实施边界和验收目标
 
@@ -235,11 +235,11 @@ Pop-Location
 4. 画布校验、节点/线 CRUD、键盘/指针、参考图生成、媒体持久化、手动重查和本机下载。
 5. A/B 真实 Muse 认证、隔离和重启恢复仍须用户人工验收。
 
-## 13. 本轮进度与基线保护
+## 13. 历史四项扩展进度与基线保护
 
 原主工作区源码保持不变。本轮实现位于 scratch worktree：`four-feature-expansion`，分支 `feat/quota-proxy-collab-canvas`；基于远端 M0 基线并包含 PR #5 所需创意基础。统一合成门禁及原 CI 覆盖率阈值均通过；PR #6 已推送至 GitHub 并以 draft 形式开放，目标分支为 `feat/m0-desktop`。尚未合入主线或发布，外部 CI 状态待返回。
 
-## 14. 当前实施状态与实际路径
+## 14. 历史四项扩展实施与实际路径
 
 - 配额：`app/src-tauri/src/browser/{quota,registry,views,actions}.rs`；UI `app/src/features/pages.ts`、`app/src/shell/workspace.ts`。
 - 代理/协作原生存储和 shell commands：`app/src-tauri/src/feature_store.rs`；代理 WebView：`browser/views.rs`、`browser/studio.rs`；UI `app/src/features/{proxy-pool-page,group-collaboration}.ts`；bridge `app/src/bridge/native.ts`。
@@ -248,7 +248,7 @@ Pop-Location
 - 并行：A/B/C/D 为可独占的 UI 与模块测试泳道，须先冻结 DTO/命令契约；本轮产品功能实现因子代理写权限失败而串行完成，之后一个测试子代理成功补代理池/协作页 58 项回归。共享状态、存储、路由、权限和依赖仍由主代理串行维护。
 - 后续人工验收：真实 Muse A/B 登录隔离、A→B→A、WebView 重建/应用重启恢复、未公开额度来源、真实代理出口及 DNS/累计延迟、真实参考图生成/媒体缓存保存、原生目录选择/取消、改动后的 MSI 安装启动。
 
-## 15. 两轮已选功能的累计完成计划
+## 15. 历史：两轮已选功能的累计计划（2026-12-02）
 
 本节保留两轮累计需求与实现记录。用户最新决定：“外部供应商暂不做，保持当前本机功能。”多供应商/A2A/外部 Agent 转为暂缓，不是当前版本的交付阻塞；保留现有本机功能。隔离 worktree、草稿 PR 和真实环境待验收边界不变。
 
@@ -277,13 +277,13 @@ Pop-Location
 
 原计划冻结 DTO 后分 A 账号组织/备份、B 创意收藏、C 本机队列、D 下载/创意历史四个无重叠泳道；共享路由、契约、命令与存储由主代理集成。实际尝试四个实现代理后，宿主对 scratch 写入返回 `WRITE_SCOPE_VIOLATION`，故代理零代码交付；另有只读盘点与独立审查代理参与。主代理接管并串行完成本机子集。代理任务状态 `completed` 不代表功能代码交付。
 
-### 15.2 当前硬边界
+### 15.2 该阶段的实施边界
 
 - 用户已选择暂不做外部供应商、多供应商/A2A/外部 Agent；不再为当前版本索要供应商、端点或密钥，也不自动启动这类开发。
 - 会话 Cookie/CDP、认证材料同步、自动审批及验证码的具体密钥、来源、范围和撤销语义尚未定义。本轮可以完成不含认证材料的目标；上述敏感能力不得通过猜测补齐，也不得打包到普通元数据导入/导出。
 - 后续实现的统一测试在可编码范围整合后执行；真实 Muse、外部服务和安装验收仍由用户手动完成。
 
-### 15.3 当前累计实现与验证（2026-12-02）
+### 15.3 截至 2026-12-02 的实现与验证
 
 - 下载/创意历史：WebView 下载保存 `saved/failed/unknown`；关闭后未确认下载/创意状态保守化为 `unknown`，不伪称取消、不自动重发。创意工作台保存后，历史记录可由本机安全记录 ID 请求打开当前下载目录中的文件；路径不暴露给网页 UI。Muse 服务端任务恢复 ID 尚无可靠合同，故跨重启仍须人工去对应账号检查。
 - 账号组织：标签/分组/置顶/顺序随 `accounts.json` 兼容保存，侧栏排序与搜索接线。备份 v1 上限 256 KiB、严格字段白名单、重复/未知账号拒绝、先预览、确认后仅合并 incoming 已知 UUID；不含 Profile 路径/凭据/认证/代理资料。
@@ -293,13 +293,13 @@ Pop-Location
 - 随机预筛：创意分配只过滤用户显式 `/api/session` probe（来源字符串完全匹配、结果距今不超过五分钟）的 `reauthRequired`；该参考接口非官方，结果并非真实 Muse 认证证明。未知/过期/无来源不排除，不自动重试/换号。
 - 统一验证：typecheck、lint、Vite build 通过；Vitest **231 项通过**，语句覆盖率 **88.64%**、分支覆盖率 **81.44%**（原 CI 门槛各 80%）。HTTP **8**、连接器 **4**、Edge studio/settings 各 **1** 通过。`cargo fmt --check`、Clippy `--locked --all-targets -- -D warnings`、**62 项 Rust 测试**及 Windows debug build 通过。这些是本机合成证据，不证明真实 Muse 会话、服务端恢复或代理出口。
 
-### 15.4 已暂缓的目标与待验收事项
+### 15.4 当时暂缓、未实现与待验收的事项（后续见 §16）
 
 - 多供应商/A2A/外部 Agent：用户决定暂缓，不计当前版本交付阻塞。若以后明确要求恢复，再确认供应商、授权和可外发数据；本次保持当前本机功能。
 - Cookie/CDP、会话/设备同步：未实现，需明确密钥管理、配对、Profile 绑定、撤销、冲突和泄露恢复方案；绝不使用普通 JSON 备份。
 - 自动审批/验证码：未实现，需先确定具体审批类型和验证码合法来源/范围；不实现绕过挑战、代取验证码或通用页面自动化。
 - 热池/预热/安全回收：未实现，先按 2/5/10 账号测资源；明确哪些认证、草稿、上传/下载/创意活动可被驱逐保护。
-- 真实 Muse A/B 登录切换/恢复、真实下载/生成/视频结果、额度接口、代理最终出口与 DNS、MSI 安装/启动仍需真实用户/Windows 环境验收。PR #6 仍为 draft；外部 CI 状态与是否合入另行核验。
+- 当时真实 Muse A/B 登录切换/恢复、下载/生成/视频结果、额度、代理最终出口与 DNS、MSI 安装/启动均待验收。PR #6 当时为 draft；本次文档更新未重新查询 PR 或 CI。
 
 ## 16. 部分能力与文档目标补全（e16）
 
@@ -309,4 +309,13 @@ Pop-Location
 
 当前代码并非完整实现全部原目标：**完整登录资料迁移未实现**，旧 Cookie-only 草稿和权限已删除，UI 明示不可用。新设备仍原页登录。应用退出后执行仍未实现，不安装服务、不冷启动补发；不得通过更改表述隐去这些缺口。
 
-本机门禁快照：266 Vitest（87.27% statements/80.50% branches，原 80% 门槛）、46 站点、4 连接器、2 Edge；typecheck/lint/build、Rust fmt/Clippy/98 tests/Debug build 通过。原生新 scratch 23 项、同机双档案工作数据 5 项、0/2/5/10 账号预热保护复测通过。最终统计已删除仅自身测试引用的旧 TypeScript 加密试验，正式迁移由 Rust 实现。真实 Muse、物理双设备和 MSI 安装升级未验收；不合并、发布或覆盖旧包。具体证据见验证矩阵。
+最新产品提交 `702c4da`：267 Vitest（语句 87.26%、分支 80.58%，门槛各 80%）、46 站点、4 连接器、9 个具体 Edge 场景（含父测试计 10/10）；lint/build（含 typecheck）通过。UI 修复在 `7295472`；队列本次回调晚到超过 60 秒即转 missed 并清除授权，准时的已知 busy 重试不变。
+
+历史 `111ffef` 原生周期：fmt/Clippy、98 Rust、Debug、scratch 原生 23、同机工作数据 5、0/2/5/10 预热测量通过。后续 UI/队列修复未改 Rust，未重跑这些原生检查。旧 MSI 也仅来自 `111ffef`，不含新修复；未签名、未安装升级验收。
+
+## 17. 日常打开与下一步
+
+- 用户明确日常登录用 Release 默认资料，不用 Debug 或 scratch。最近仅观察到现有 Release 窗口可用、9224 未监听，未读取账号/验证码；该缓存程序来源提交未核对，不是最新构建证明。
+- 当前功能可先分别验收：真实 A/B 登录和恢复、逐次投递/原任务恢复、额度、代理出口与工作数据跨设备流程。缺失的退出后执行及登录迁移仍需开发，不能写成“只差验收”。
+- 从干净产品提交构建新 Release/MSI 时记录 SHA 与实际 Cargo 产物路径，保留旧包；安装升级在可回滚环境进行。文档更新和打开窗口均不授权安装或替换。
+- 2026-12-12 文档统一：计划、状态、使用说明及历史报告互相链接，保留历史证据，不增加产品通过记录。

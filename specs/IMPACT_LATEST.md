@@ -1,9 +1,22 @@
 ---
 type: impact-assessment
-context: User-approved formal integration of pinned Windows connector-tab runtime patches
+context: Current UI and queue follow-up plus historical pinned Windows connector and local feature assessments
 ---
 
-# 正式连接器标签接入影响
+# Muse-multiple 变更影响记录
+
+## 最新影响（702c4da，文档同步 2026-12-12）
+
+- Target：`7295472` 的共用主题与生产路由样式、`702c4da` 的队列迟到触发保护。仅前端行为与文档变动，未改 Rust、依赖、权限或 Profile 映射。
+- Dependents：九个 CSS、`creative-library.ts`/`local-task-queue.ts` 的主按钮、队列定时器与 `workspace.ts` 内挂载路径；相关测试 `ui-theme.test.cjs`、`ui-routes.test.cjs`、`local-task-queue.test.ts`。
+- Affected story：e16s01。自动领取前检查本次 timer 的预期触发时间，晚到超过 60 秒时保留 missed 并清除授权；准时 busy 重试不变，未知任务不重发。
+- Test Coverage：五个实际路由场景与十分钟迟到场景先失败后通过。最终 267 Vitest（87.26%/80.58%，原门槛各 80%）、46 站点、4 连接器、9 个具体 Edge 场景；lint/build（含 typecheck）通过。
+- Risk: High — 队列授权与自动发送须保守；模拟时钟不等于真实系统休眠验收。主题测试不等于全部原生可访问性验证。历史 Rust 98/原生 23/工作数据 5 属于 111ffef 周期，未因前端改动重跑。
+- Remaining：退出后执行与完整登录迁移未实现；真实 Muse、物理双设备和安装升级待验收。日常用户用 Release 默认资料；缓存 Release 提交未核对，旧 111ffef MSI 不含最新修复。
+
+下文为历史影响分析，原轮次的“当前”“待实现”与测试数字只在该阶段成立；最新能力以[验证记录](verifications/e16-local-completion.md)及 `state.yaml` 为准。
+
+## 历史：正式连接器标签接入影响
 
 ## Target
 

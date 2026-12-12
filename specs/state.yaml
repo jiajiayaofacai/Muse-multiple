@@ -1,17 +1,98 @@
-# 下方 project/phase 与 verification 是历史 M0–M6 快照；不代表本轮 current_additional_features 已验证。
+# current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
+# git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
+updated_at: "2026-12-12"
+active_flow: awaiting_scope_decisions_and_real_acceptance
+active_epic_id: e16
+active_story_id: e16s01
+git:
+  branch: feat/local-completion
+  hash: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+  hash_basis: last_product_commit_before_documentation_sync
+  remote_product_head: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+  remote_verified_at: "2026-12-12"
+  remote_evidence: normal-push-and-ls-remote-exact-match
+  worktree: app/src-tauri/target/worktrees/local-completion
+  main_worktree: existing-dirty-changes-preserved
+  merge_or_publish: not-performed
+  pr_ci_current_state: not-rechecked
+current:
+  status: local-subset-verified-full-objective-incomplete
+  feature_summary: activity-close-guard-pin; per-recipient-confirmed-delivery; original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-workdata; unified-ui; late-timer-guard
+  background_queue: not-implemented-runtime-only-no-Windows-task-or-service
+  login_migration: not-implemented-no-supported-complete-session-transfer-contract
+  workdata_scope: selected-account-organization-and-optional-favorites-groups-no-login-storage
+  queue_timer_grace_ms: 60000
+  queue_late_result: missed-approval-cleared-manual-confirmation-required
+  queue_busy_retry: same-account-authorization-retained-only-for-confirmed-pre-submit-busy
+  unknown_tasks: never-auto-resend
+  verification_codes: user-manual-no-OAuth-or-security-challenge-autoapproval
+  external_providers: deferred-by-user
+  frontend_evidence:
+    product_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+    typecheck_lint_build: passed
+    vitest: 267
+    statements_percent: 87.26
+    branches_percent: 80.58
+    coverage_threshold_each: 80
+    site_tests: 46
+    connector_tests: 4
+    edge_leaf_scenarios: 9
+    edge_node_total_including_parent: 10
+    queue_tests: 17
+    scope: synthetic-no-real-Muse
+  native_evidence:
+    product_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    rust_tests: 98
+    fmt_clippy_debug_build: passed-in-that-cycle-not-rerun-for-UI-or-queue
+    native_scratch_tests: 23
+    workdata_same_machine_empty_profiles_tests: 5
+    prewarm_measurement: 0-2-5-10-accounts-two-blank-slots-protected-pages-retained
+  release_usage:
+    user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
+    last_open_observation: window-responding-add-account-visible-port9224-not-listening
+    account_or_login_verified: false
+    existing_release_version: "0.1.0"
+    existing_release_source_commit: unverified
+    latest_source_release_msi: not-built
+    historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
+  remaining:
+    - exit-after-process-task-execution-needs-lifecycle-contract-and-implementation
+    - complete-cross-device-login-migration-needs-supported-contract-and-implementation
+    - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
+    - real-delivery-original-task-recovery-quota-and-proxy-exit
+    - physical-two-device-workdata-and-authentication-acceptance
+    - new-commit-bound-release-and-rollback-safe-MSI-install-upgrade
+  report: specs/verifications/e16-local-completion.md
+handoff:
+  last_step_completed: updated-and-locally-validated-all-25-owned-documents-against-product-702c4da
+  documentation_checks: repository-links-and-anchors; strict-YAML-and-front-matter; npm-scripts-and-evidence-consistency; no-new-product-test-run
+  current_task: product-implementation-paused; existing-local-subset-available-for-separate-acceptance
+  open_decisions:
+    - explicit-Windows-wake-stop-cancel-lockscreen-sleep-and-expiry-contract-before-background-implementation
+    - supported-login-handoff-contract-and-second-device-before-authentication-migration
+  required_reading:
+    - README.md
+    - app/README.md
+    - specs/EXECUTION_PLAN.md
+    - specs/epics/e16-local-completion/e16s01.md
+    - specs/verifications/e16-local-completion.md
+  next_action: agree-exit-scheduling-lifecycle-and-supported-login-handoff-before-implementation; use-Release-for-user-led-acceptance
+
+# 历史 M0–M6 与后续轮次：不要用这些旧分支、数量和缺口覆盖 current。
 
 project: Muse-multiple
-phase: feature-source-and-unified-checks-complete-release-packages-built
-active_milestone: M1-M6
+historical_m0_phase: feature-source-and-unified-checks-complete-release-packages-built
+historical_m0_milestone: M1-M6
 plan_approval: approved-by-user
-branch: feat/m0-desktop
+historical_m0_branch: feat/m0-desktop
 native_gate: pending-real-inline-login-isolation-and-recovery
 real_muse_authentication: user-reported-single-account-only; A-B-isolation-and-recovery-not-tested
 parallel_lanes:
   browser_runtime: formal-source-owned-child-and-native-close-integrated
   typescript_shell: account-tabs-notices-and-flow-descriptions-verified
   synthetic_sites: callback-versus-close-probes-verified
-verification:
+historical_m0_verification:
   typescript_tests: 55-passed-current-cycle
   synthetic_http_tests: 8-passed-current-cycle
   synthetic_edge_connector_tests: 4-passed-current-cycle
@@ -55,7 +136,7 @@ login_baseline:
   user_reported: inline-code-then-optional-inline-two-step-code-then-chat
   full_flow_agent_verified: false
   next_action: verify-original-account-page-login-and-session-recovery-with-user-entered-credentials
-  next_action: complete M1-M6 feature source; then perform unified verification and record real-account criteria as pending
+  superseded_next_action: complete M1-M6 feature source; then perform unified verification and record real-account criteria as pending
 connector_flow:
   user_reported: connect-app-opens-authorization-tab-then-auto-closes-and-muse-reports-result
   production_new_windows: source-owned-native-children-windows
@@ -143,7 +224,7 @@ scope_update:
   verification_rule: "requested-delay-until-four-features-integrated; gate-fulfilled-before-unified-checks-ran"
   last_web_guidance: "canvas uses standard DOM/pointer interaction; experimental scroll-axis-lock and canvas-html are not enabled"
 
-current_additional_features:
+historical_four_feature_round:
   status: "implementation-integrated; unified-80-percent-coverage-and-synthetic-gates-passed; real-user-acceptance-pending"
   worktree: "scratch/four-feature-expansion"
   branch: "feat/quota-proxy-collab-canvas"
@@ -212,7 +293,7 @@ account_probe_round:
     fixtures: "12 site/script tests, 4 connector tests, 2 Edge E2Es passed"
     native: "fmt, clippy, 65 Rust tests, debug build; 21 fresh-profile WebView2 checks passed, including menu-to-thumbnail result and 401 clearing"
   not_verified: "actual Muse subscription and identity field availability; real A/B sessions and restart recovery; installer testing"
-local_completion_round:
+historical_local_completion_111ffef:
   branch: feat/local-completion
   base: c6e0e34
   red_snapshot: 2b1915f
@@ -222,7 +303,7 @@ local_completion_round:
   verification_codes: manual-only; no-OAuth-or-security-challenge-autoapproval
   background_queue: not-implemented; runtime-only; no-service-installed; no-cold-start-resubmit
   external_providers: deferred-by-user
-  fresh_verification:
+  verification_at_111ffef:
     frontend: typecheck-lint-build-passed; 266-vitest; 87.27-statements-80.50-branches; original-80-percent-thresholds
     fixtures: 46-sites; 4-connectors; 2-Edge
     native: fmt-clippy-98-tests-debug-build-passed; 23-new-scratch-native-checks
@@ -230,7 +311,7 @@ local_completion_round:
     pool: 0-2-5-10-accounts-measured; two-protected-blank-slots; unrelated-pages-retained
   unverified: real-Muse-AB-isolation-restart-recovery; live-proxy-exit; physical-two-devices; MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
-  repository: product-commit-111ffef; normal-push-failed-connection-reset-then-github443-unreachable; no-main-worktree-changes-or-merge-publish
+  repository_then: product-commit-111ffef; push-failed-at-that-time; resolved-by-7295472-and-702c4da-normal-push
   review: one-readonly-pass; two-P2-reproduced-red-then-fixed-and-retested; native-busy-deferred-only-before-submission; encoded-payload-budget-checked
   isolated_release_msi:
     source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c

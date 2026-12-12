@@ -2,9 +2,10 @@
 type: verification-report
 context: Parallel production flow-state corrections; connector authorization tabs remain unsupported in the unpatched production runtime
 status: production-boundary-slice-verified-connector-feature-incomplete
+as_of: '2026-11-23'
 ---
 
-# Muse 登录与连接器授权：本轮开发结果
+# Muse 登录与连接器授权：接入前的流程验证
 
 日期：2026-11-23；起始提交：`dcb6b42`；分支：`feat/m0-desktop`。
 
@@ -26,7 +27,7 @@ status: production-boundary-slice-verified-connector-feature-incomplete
 - 首页、仪表盘、空态区分原页登录与外部授权；现有authentication目的标签可显示“外部授权”。控制台保持独立，提示和控制台变化不重建远程页。
 - 合成站点新增当前请求connection-status。只有origin/source/请求ID/合成账号均匹配的回调才标connected-synthetic；仅关页、发送回调或被拦截不视作成功。
 
-**生产 `window.open` 仍Deny。授权新标签接管、自关闭和真实连接成功尚未交付。** 独立Tauri副本实验不等于正式工程已经支持；本轮没有更改依赖版本、锁文件、权限或IPC契约。
+**此轮生产 `window.open` 仍为 Deny。** 当时交付的是来源账号通知，不是新标签接管或自关闭；本轮没有更改依赖版本、锁文件、权限或 IPC 契约。后续已获准[正式接入](CONNECTOR-PRODUCTION-RESULTS.md)，真实服务成功仍须单独验收。
 
 ## 已执行检查
 
@@ -55,7 +56,7 @@ WebView2探测覆盖：启动待验收不全局阻塞；A/B合成Cookie/localSto
 - 第二次前6项通过后布局严格比较超时：读取几何发现提示底部与网页顶部相差约0.000008像素，无实际重叠。把探测舍入容差改为0.01像素，未改产品CSS；第三个全新资料根8项通过。
 - 一轮只读审查无生产状态/来源代码阻断发现，指出marker设置过晚、仅DOM矩形可能漏掉原生布局问题。父代理将marker移到通知出现前，并增加真实原生视口尺寸及无错误提示检查；第四个全新资料根8项再次通过。
 
-## 仍需完成
+## 当时待完成的工作
 
 - 独立原生接管实验结果要单独记录；生产接入需要明确固定依赖范围、失败清理与完整原生验收，不能直接复制scratch副本。
 - 真实Muse登录/两步验证、真实第三方服务连接成功、有效会话在视图重建/应用重启后恢复均未测试。
@@ -65,4 +66,4 @@ verify: 按[app检查说明](../../app/README.md)运行质量检查；专用原�
 
 ## 隔离实验补充
 
-独立Tauri副本首轮原生矩阵两轮各8/8通过，详见[原生报告](../archive/spikes/SPIKE-tauri-connector.md)。随后在新副本完成8类一次性异常与后续重试，补上通知丢失后的延后处理及早期拒绝/deferral释放；正常8项也回归通过，见[异常恢复续测](CONNECTOR-FAULT-RESULTS.md)。正式依赖仍未应用候选，真实服务连接与永久系统故障未验收。
+隔离 Tauri 副本的两轮原生矩阵各 8/8 通过，见[实验报告](../archive/spikes/SPIKE-tauri-connector.md)。随后在另一副本验证 8 类一次性异常及重试，并回归正常 8 项，见[异常恢复](CONNECTOR-FAULT-RESULTS.md)。在这两个实验阶段正式依赖未变；后续生产接入与最新证据分别见[正式结果](CONNECTOR-PRODUCTION-RESULTS.md)、[当前验证矩阵](e16-local-completion.md)。

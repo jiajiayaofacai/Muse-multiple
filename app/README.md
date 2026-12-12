@@ -2,23 +2,40 @@
 
 Windows 优先的 Muse 多账号工作台。使用 Rust、Tauri 2.11.5、TypeScript 和 Vite；所有依赖以锁文件固定。普通登录在对应账号的 Muse 页面中完成，工作台不收集密码或验证码。不同账号使用稳定 UUID 对应独立 WebView2 资料目录。
 
-## 开发启动
+## 日常使用：Release 与原有账号
+
+使用已安装的 Release 入口；若日常窗口已经打开，直接切回，不需要重新启动。本机上次使用的是 `X:\BuildCache\Cargo\release\muse-multiple.exe`，这是本机构建缓存，不是通用安装路径。选择左侧原有账号档案，在 Muse 原页自行完成验证码及适用的两步验证。
+
+Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要设置 `MUSE_MULTIPLE_M0_DEBUG`、`MUSE_MULTIPLE_M0_DATA_DIR`、`WEBVIEW2_USER_DATA_FOLDER` 或调试用的 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`。修改仅限启动进程的环境，不修改系统环境。
+
+如果账号列表为空，先检查是否误开了 scratch 测试窗口、不同版本或不同 Windows 用户；不要通过复制 Profile、清理目录或重新创建同名账号来猜测恢复。显示名相同不等于 UUID 相同。
+
+2026-12-12 已打开现有 Release，确认窗口响应、“添加 Muse 账号”控件可见、9224 未监听。未查看账号列表或验证码，未确认用户已登录。该缓存程序的 `0.1.0` 版本号尚未绑定到产品提交，不能当成 `702c4da` 的构建或登录验收。
+
+## 开发启动（仅隔离测试）
 
 需要 Rust MSVC 工具链、VS Build Tools、Windows SDK、WebView2 Runtime 和 Node/npm。
 
 ```powershell
-npm --prefix app ci
+npm --prefix app ci --include=dev
 npm --prefix app run dev
 ```
 
 然后在另一个终端启动桌面壳：
 
 ```powershell
-Set-Location app/src-tauri
+# 在仓库根目录；新资料不得指向日常账号目录
+if (-not $env:PI_SCRATCH_DIR) { throw '请先指定专用临时资料根目录' }
+$env:MUSE_MULTIPLE_M0_DATA_DIR = Join-Path $env:PI_SCRATCH_DIR ('muse-dev-' + [guid]::NewGuid().ToString('N'))
+$env:MUSE_MULTIPLE_M0_DEBUG = '1'
+Push-Location app/src-tauri
 cargo run --locked
+Pop-Location
 ```
 
 开发版必须保持 Vite 在 `127.0.0.1:1420` 运行。若此端口不可达，窗口会显示本地连接错误。Debug 构建可能同时显示控制台窗口。
+
+以上显式 Debug 开关还用于隔离 shell 资料，并开启本机 9224 调试端口；运行前须确认端口空闲。只允许合成空账号，不在此模式登录日常账号。需要真实登录时退出这份实例，使用 Release 默认资料。
 
 冷启动进入首页，不自动打开所有账号页面。点击账号时，首次启动该账号的 Muse 页面；之后使用该账号的原生页面和标签。账号名称仅用于本机辨认；改名或备注不改变 UUID/profile 路径。
 
@@ -27,13 +44,13 @@ cargo run --locked
 本项目只生成 Windows MSI 安装包。构建需在 Windows 上使用已配置 Rust/Cargo 工具链：
 
 ```powershell
-npm --prefix app ci
+npm --prefix app ci --include=dev
 Push-Location app
 npm run tauri -- build --bundles msi
 Pop-Location
 ```
 
-生成的 MSI 位置与构建成功与否以命令输出为准。MSI 已能构建；实际安装和启动仍须验收。
+仅从已核对的干净提交构建，并记录源码 SHA、Cargo 实际产物目录和文件 SHA-256；`CARGO_TARGET_DIR` 可改变路径。不要覆盖现有程序或自动安装。`111ffef` MSI 已构建、未签名、未安装升级验收；不含 `7295472` UI 与 `702c4da` 队列修复，包类型标记警告影响也未验收。
 
 ## 当前功能
 
@@ -65,19 +82,19 @@ Pop-Location
 - **Muse 名字和头像**来自该账号页面能提供的当前用户资料，不替换本机别名。字段可独立缺失；头像不可用时显示别名首字。`/api/session` 返回 `401` 后清除本次资料和旧余额，需在该账号的 Muse 页面手动重新登录。
 - 探测结果只留在本次运行内，不写入账号备份。无需粘贴 Cookie、令牌、密码或验证码。Muse 的页面接口未公开，真实账号是否提供这些字段仍待实测。
 
-### 先前四项功能（draft PR #6，真实环境待验收）
+### 已集成的四项功能（原 PR #6 阶段，当前 PR 状态未重查）
 
 - 配额驱动切号：仅在用户手动刷新且数据新鲜时显示额度；切号仍是用户主动操作，不会自动重发生成任务。Muse 页面额度接口未公开，异常只显示未知。
 - 代理池：账号级 HTTP/SOCKS5 线路；新视图创建时绑定且 fail-closed，不静默直连；隧道握手成功不代表最终出口或 Muse 登录。
 - 共享知识与角色：本机协作组、`@{账号名}` 定向和逐成员预览；可复制后手动发送，或逐个确认原账号/当前标签/完整内容后投递一次。`dispatched` 不等于 Muse 服务端成功；未知不自动重发，非自动群发。
 - 视频画布：本机 IndexedDB 节点/素材/任务状态；只手动查询未知任务，不自动重发。真实 WebView2 媒体缓存生命周期仍待测量。
 
-### 累计本机功能子集（本轮）
+### 累计本机功能
 
 - 任务历史：WebView 下载和创意任务保存到本机；中断/重启后未确认状态显示未知；只允许按保存记录 ID 打开当前可信下载目录内的文件。有持久化原账号/thread 标识时可手动只读恢复原任务附件；缺标识/歧义仍未知，不发送或遍历聊天，真实 Muse DOM 兼容性待验收。
 - 账号整理：标签、分组、置顶、顺序以 UUID 关联本机账号；侧栏排序/搜索同步显示；非敏感 JSON 备份严格白名单、256 KiB 上限、预览/确认、只合并已知账号。
 - 创意收藏库：本机收藏提示词与用户手动选择的 PNG/JPEG/WebP/MP4；可编辑、复制、筛选、预览、删除，并手动填回创意表单；不读 Muse 聊天、不自动生成或发送。
-- 本机一次性队列：最多 20 项，计划时间限未来 30 天。每项授权绑定固定账号、类型、内容、规格和时间，可批准、拒绝或撤销。仅在工作台进程运行时执行。定时器回调比本次预定触发时间晚超过 1 分钟时，计划标为「错过时间，需确认」，不会自动发送；要继续，请点「现在执行」并确认。账号忙碌但重试定时器准时触发时，保留原授权。进程退出后不执行，冷启动不补跑，未知结果不重发；移除本机记录不会取消远端任务。
+- 本机一次性队列：最多 20 项，计划时间限未来 30 天；授权绑定固定账号、类型、内容、规格和时间，可批准、拒绝或撤销。仅工作台进程运行时执行。本次定时器晚到超过 1 分钟时转为「错过时间，需确认」，清除授权；继续执行需再次确认。准时触发的账号忙碌重试保留原授权。退出后不执行，冷启动不补跑，未知不重发；移除记录不取消远端任务。
 - 随机创意分配会过滤近期明确 `reauthRequired`、已占用和无可用代理路线的账号；未知/过期状态不永久禁用。休眠会跳过/拒绝仍有创意 lease 的账号。
 
 **累计功能的历史验证（`1a3f4aa`）**：Vitest 231 项通过，语句覆盖率 88.64%、分支覆盖率 81.44%（原门槛均为 80%）。HTTP 8 项、连接器 4 项、Edge studio/settings 各 1 项通过；typecheck、lint、Vite build、Rust fmt、Clippy、62 项 Rust 测试及 Windows debug build 通过。该记录不代替上方账号探测改动的验证。
@@ -86,13 +103,15 @@ Pop-Location
 
 **本轮补全（e16）**：活动/草稿保护、逐成员确认投递、持久化只读恢复、本机任务审批、测量后的双槽预热及设备配对/签名加密工作数据迁移已接入。工作数据限所选账号组织信息与可选协作组/收藏，先预览逐账号映射后合并；不含登录资料。操作方法、命令、最新证据见[本轮能力与验证矩阵](../specs/verifications/e16-local-completion.md)。
 
-**本轮 UI 视觉统一**：本机页面采用共用亮/暗主题 token，包含卡片、表单、按钮、状态色与 body 级迁移确认框。`node --test app/tests/e2e/ui-theme.test.cjs` 使用 Edge 合成 DOM 检查 9 个页面表面和窄屏；不访问 Muse，也不代替原生窗口截图验收。
+**UI 视觉统一**：共用亮/暗主题 token，覆盖卡片、表单、按钮、状态和两类弹窗。`ui-theme.test.cjs` 检查 9 个模块；`ui-routes.test.cjs` 操作生产构建的实际页面，验证对比度、内部窄屏溢出、焦点、取消及禁用状态。它们使用模拟 IPC，不访问真实 Muse。
 
 **尚未完成/验收**：完整 Cookie/CDP/Profile/登录存储跨设备迁移未实现，旧 Cookie-only 草稿未接入且已移除；验证码、两步验证仍由用户手动完成。真实 Muse A/B 登录、重启/原任务恢复、代理出口、物理双设备与 MSI 安装升级未验收。本轮分支为 `feat/local-completion`，不自动合并、发布或替换旧包。
 
 ## 合成站点与统一验证
 
-以下清单是本轮完成后要求重跑的完整检查；命令单独运行时不代表尚未执行的检查已通过。Windows debug、Edge E2E 与 MSI 安装/启动仍需分别记录；真实 Muse 双账号验收未完成。
+最新产品基线 `702c4da`：lint、build（含 typecheck）、267 Vitest，语句 87.26%、分支 80.58%；站点 46、连接器 4；Edge 9 个具体场景（含父测试计 10/10）通过。原阈值各 80% 未变。本次文档同步不重跑产品门禁。
+
+下面命令在仓库根目录执行。先构建再运行生产路由 Edge 测试；Windows Debug、原生探针、真实 Muse 和安装升级须分别记录，不能因命令列在这里就称其本轮通过。
 ```powershell
 npm --prefix app run typecheck
 npm --prefix app run lint
@@ -101,8 +120,7 @@ npm --prefix app run test:coverage
 npm --prefix app run test:sites
 npm --prefix app run test:connectors
 npm --prefix app run build
-node --test app/tests/e2e/studio-composer.test.cjs
-node --test app/tests/e2e/settings-menu.test.cjs
+node --test app/tests/e2e/studio-composer.test.cjs app/tests/e2e/settings-menu.test.cjs app/tests/e2e/ui-theme.test.cjs app/tests/e2e/ui-routes.test.cjs
 Push-Location app/src-tauri
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
@@ -115,9 +133,11 @@ Pop-Location
 
 专用 `tests/e2e/native-probe.cjs` 会创建合成 A/B 账号、写入合成存储并关闭标签，只能连接新建的 scratch profile 与明确启用的专用 Debug/CDP 进程；绝不连接真实日常 profile。
 
+开发窗口打不开时先核对本机服务、实际可执行文件和隔离资料配置，再确认首页及原生连接；仅进程或窗口标题存在不足以报告成功。Release 不应靠启动 Vite 修复。不要为排错开启真实账号的 CDP，也不要批量终止 Edge/WebView2 进程。
+
 ## 已知限制
 
 - Windows 是首发验证平台；macOS/Linux 尚未验证。
 - 窗口托盘、关闭策略、休眠、删除恢复及固定外链的实际桌面行为需在统一验收中验证。
-- Debug/Release 编译与 MSI 生成曾通过；本轮改动的 MSI 需重新构建。真实安装启动、真实 Muse 双账号隔离、重启恢复、注销/删除影响及第三方授权仍需用户手动验收。
+- 已有 `111ffef` 的 Release/MSI 构建记录；尚无对应 `702c4da` 的新包。安装启动、升级回滚、真实 Muse 双账号隔离、重启恢复、注销/删除影响及第三方授权均须分别验收。
 - 四个 Windows 同窗连接器依赖的固定版本本地 Cargo 补丁、许可证、来源哈希和回滚方式见 [vendor 维护说明](src-tauri/vendor/README.md)。

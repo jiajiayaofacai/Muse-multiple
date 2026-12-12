@@ -7,6 +7,8 @@ context: Formal connector-tab integration on bf857001; no additional independent
 
 范围：本轮browser/actions/registry/views、features/shell、原生探测、四个固定版本vendor的6个源码修改点；Git基线`bf857001`。由主代理自检，不冒称独立审查、SAST或全仓库审计。上轮已有一次独立审查，本轮不重新启动广泛审查。
 
+本表对应 2026-11-23 的连接器接入。下文的 `session 始终 unknown`、Rust 26 项和原生 15 项指该快照；后续显式账号探测、布局回归和 e16 并不在此表的审查范围。另见[正式接入结果](../verifications/CONNECTOR-PRODUCTION-RESULTS.md)和[当前验证矩阵](../verifications/e16-local-completion.md)。
+
 | 检查 | 结论与依据 |
 | --- | --- |
 | 正确性 | ✓ UUID来源登记、pending/closing、错误账号拒绝、迟到完成不覆盖新选择、来源先关闭无复活；Rust26与最终原生15项通过。父代理统一environment真实API及失败code。 |

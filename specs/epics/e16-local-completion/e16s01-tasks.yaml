@@ -1,41 +1,70 @@
 type: implementation-status
-context: e16 local subset verified; full encrypted login migration and real user acceptance remain incomplete
+context: local subset verified; process-exit scheduling and complete login migration not implemented
+updated_at: "2026-12-12"
 story: e16s01
 base_commit: c6e0e34479c72fde63d96cc03db7e6ffe765e9a9
-status: in-progress
+product_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+status: blocked-incomplete-objective
 report: specs/verifications/e16-local-completion.md
+verification_policy: evidence-is-per-commit; docs-sync-does-not-rerun-product-gates
 tasks:
   - id: lifecycle
-    status: passing
+    status: passing-synthetic
     risk: P0
+    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     verify: "npm run test:coverage; cargo test --locked; scratch native-probe.cjs"
+    unverified: real-Muse-drafts-and-rebuild-restart-login
   - id: delivery-recovery
     status: passing-synthetic
     risk: P0
+    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     verify: "npm run test:sites; npm run test:coverage; cargo test --locked; scratch native-probe.cjs"
     unverified: real-Muse-DOM-and-server-recovery
   - id: local-task-approval
-    status: passing
+    status: passing-synthetic
     risk: P0
-    verify: "npm run test:coverage; cargo test --locked"
-    boundary: runtime-only; no-background-service-or-unknown-resubmission
+    evidence_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+    verify: "npm run test:coverage"
+    module_tests: 17
+    boundary: runtime-only; no-unknown-resubmission; late-callback-over60s-missed-and-approval-cleared
+  - id: process-exit-scheduling
+    status: not-implemented
+    risk: P0
+    prerequisite: explicit-Windows-wake-stop-revoke-lockscreen-sleep-and-expiry-contract
+    boundary: no-service-or-scheduled-task-installed; tray-hide-is-not-process-exit
   - id: encrypted-workdata
     status: passing-synthetic
     risk: P0
     security: high
+    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     verify: "npm run test:coverage; cargo test --locked; native-workdata-probe.cjs"
+    boundary: selected-organization-favorites-groups; no-login-material
     unverified: physical-two-device-acceptance
   - id: encrypted-login-migration
     status: not-implemented
     risk: P0
-    boundary: old-cookie-only-draft-removed; not-a-complete-profile-migration
+    prerequisite: supported-session-handoff-contract-and-second-device
+    boundary: old-cookie-only-draft-removed; profile-copy-is-not-authentication-evidence
   - id: measured-pool
     status: passing-synthetic
     risk: P1
+    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     verify: "node tests/e2e/native-pool-probe.cjs (dedicated empty scratch WebView2)"
-    evidence: "specs/verifications/e16-webview2-prewarm.md"
+    evidence: specs/verifications/e16-webview2-prewarm.md
+  - id: unified-ui
+    status: passing-synthetic
+    risk: P1
+    implementation_commit: 7295472db2063ff2aea87635129e5a67a9a3d2d4
+    last_verification_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+    verify: "npm run build; node --test tests/e2e/ui-theme.test.cjs tests/e2e/ui-routes.test.cjs"
+    boundary: built-shell-with-mocked-IPC; not-real-native-visual-or-accessibility-certification
+  - id: source-sync
+    status: completed
+    evidence: normal-push-and-ls-remote-exact-match-702c4da-on-2026-12-12
+    boundary: no-merge-or-publish; current-PR-CI-not-rechecked
   - id: delivery
-    status: in-progress
+    status: blocked
     risk: P0
-    verify: "typecheck, lint, build, Rust fmt/clippy/test; git diff --check; sensitive-file-check; normal commit/push"
-    unverified: MSI-install-upgrade; real-Muse-AB-authentication
+    verify: "current-commit-Release-build; rollback-safe-MSI-install-upgrade; real-Muse-acceptance"
+    boundary: old111ffef-MSI-not-signed; recently-opened-cache-Release-source-unverified
+    unverified: latest-Release-MSI; real-Muse-AB; physical-two-devices; installer-upgrade
