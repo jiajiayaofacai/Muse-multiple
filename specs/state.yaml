@@ -1,23 +1,27 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
 updated_at: "2026-12-13"
-active_flow: local_source_verified
+active_flow: fix_bug
+active_bug_id: BUG-2026-12-13T193135
+bug_cycle:
+  current_step: 5
+  completed_steps: [1, 2, 3, 4]
 active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: 9842af1d299b887e066692111938fcfdd2d8e1d9
+  hash: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
   hash_basis: last_product_commit_before_documentation_sync
-  remote_product_head: 9842af1d299b887e066692111938fcfdd2d8e1d9
+  remote_product_head: c5c13fb3c8886785545822cc5386d651a04b5f6b
   remote_verified_at: "2026-12-13"
-  remote_evidence: normal-push-and-ls-remote-exact-match
+  remote_evidence: last-confirmed-c5c13fb; final-product-sync-not-yet-verified-after-HTTPS-timeouts
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: account-profile-and-inflight-rename-verified-synthetic
-  account_probe: owned-agent-name-and-avatar-saved-independently; manual-account-fields-preserved
+  status: local-release-built-opened-awaiting-real-account-retest
+  account_probe: identifier-required-name-and-note-optional; four-field-sidebar; owned-name-and-avatar-persist-separately; classified-failures
   feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
@@ -48,13 +52,22 @@ current:
       passing: {rust: 107, account_probe_sites: 13, focused_ui: 76}
       builds: fmt-clippy-debug-passed
       not_rerun: full-frontend-coverage-and-scratch-webview2
+    owner_controls_and_identifier:
+      commit: 8cdaf8d
+      red_commits: [f023117, e42fa1f, fdbae32]
+      vitest: 333
+      coverage_percent: {statements: 88.39, branches: 82.77}
+      passing: {sites: 61, account_probe_sites: 19, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23}
+      same_machine_workdata: five-passed-at-c5c13fb-not-rerun-at-8cdaf8d
     prewarm_measurement: historical-111ffef-only-not-rerun
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: window-responding-add-account-visible-port9224-not-listening
+    last_open_observation: exact-path-and-SHA256-matched-visible-responding-not-minimized-not-foreground-port9224-closed
     account_or_login_verified: false
     existing_release_version: "0.1.0"
-    existing_release_source_commit: unverified
+    existing_release_source_commit: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
+    existing_release_sha256: ACD31EF2405260A5655971F54F82FEC00A7319046B99F62879809CDC72649F76
+    existing_release_bytes: 13250048
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
@@ -64,12 +77,12 @@ current:
     - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
     - real-delivery-original-task-recovery-quota-and-proxy-exit
     - physical-two-device-workdata-and-authentication-acceptance
-    - new-commit-bound-release-and-rollback-safe-MSI-install-upgrade
+    - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: profile-and-manual-rename-fixes-pushed-and-read-back-at-9842af1
-  current_task: real-account-acceptance-requires-commit-bound-Release
-  next_action: verify-live-agent-name-and-avatar-by-user-operated-probe-without-CDP
+  last_step_completed: release-8cdaf8d-built-opened-verified-default-data
+  current_task: user-operated-real-account-retest-and-remote-sync-readback
+  next_action: compare-one-previous-success-and-failure-to-original-Muse-page-report-redacted-classification-only
   open_decisions: []
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行

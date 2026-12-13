@@ -1,12 +1,12 @@
 ---
 type: execution-plan
 status: approved-local-subset-implemented-full-objective-incomplete
-context: Windows Muse workspace; product commit 9842af1; historical gates and live acceptance are recorded separately
+context: Windows Muse workspace; local product release 8cdaf8d; historical gates and live acceptance are recorded separately
 ---
 
 # Muse-multiple 正式应用执行计划
 
-状态（2026-12-13）：`feat/local-completion` 已同步至产品提交 `9842af1`。账号支持分别编辑账号标识、名称和备注；探测可写回所属智能体的名称和头像，并保留探测期间的手工改名。已做合成验证，尚未在真实 Muse 账号验收，日常 Release 未更新。
+状态（2026-12-13）：功能分支已生成并打开本机 Release `8cdaf8d`。对话账号行只显示头像、账号、名称和额度；新增与编辑均仅账号必填。已复现并修复所属控件及迟到头像漏读，探测反馈区分会话、资料和额度。真实账号需要用户在对应 Muse 原页复测；本轮未安装 MSI。
 
 M0–M6 及四项扩展的旧计划与数字按历史保留。“先整合再统一测试”的阶段条件已完成，不再阻止已实现功能的缺陷复现与回归。当前文档更新不新增开发范围，不安装服务或迁移真实登录资料。
 
@@ -344,4 +344,4 @@ Pop-Location
 
 `70d9b31` 将账号标识、名称和备注分开。用户点击“探测账号”后，只有可归属给当前账号智能体的有效名称、头像才分别写入档案。缺少字段或返回 401 时保留已存资料，不将头像或名称当作登录成功证据。
 
-`9842af1` 保留探测期间保存的手工名称，不影响有效头像更新。此提交已在功能分支回读确认；没有合并、发布、安装或替换日常 Release。分提交的测试数及真实账号验收边界见[验证记录](verifications/e16-local-completion.md)。
+`9842af1` 保留探测期间保存的手工名称，不影响有效头像更新。`8cdaf8d` 的修复、合成回归、独立 Release 与真实账号复测步骤见[验证记录](verifications/e16-local-completion.md)。

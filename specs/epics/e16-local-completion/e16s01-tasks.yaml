@@ -3,7 +3,7 @@ context: E16 follow-up verified in the current isolated worktree; real Muse, phy
 updated_at: "2026-12-13"
 story: e16s01
 base_commit: c6e0e34479c72fde63d96cc03db7e6ffe765e9a9
-product_commit: 9842af1d299b887e066692111938fcfdd2d8e1d9
+product_commit: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
 status: local-implementation-gates-passed-real-acceptance-pending-objective-incomplete
 report: specs/verifications/e16-local-completion.md
 verification_policy: evidence-is-per-commit; current-worktree-gates-recorded-separately-from-commit-history
@@ -62,7 +62,9 @@ tasks:
     boundary: built-shell-with-mocked-IPC; not-real-native-visual-or-accessibility-certification
   - id: account-probe-profile
     status: passing-synthetic
-    evidence_commit: 70d9b31919908ccacd19609825afe32c86685239
+    evidence_commit: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
+    red_commits: [f023117, e42fa1f, fdbae32]
+    passing: {vitest: 333, sites: 61, account_probe_sites: 19, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23}
     verify: account-probe.test.cjs; workspace.test.ts; scratch native-probe.cjs
     boundary: current-agent-fields-only; no-reauth-from-persisted-profile
     unverified: real-Muse-agent-field-availability
@@ -73,12 +75,13 @@ tasks:
     verify: cargo test --offline --locked --lib manual_rename_during_probe
     boundary: later-manual-name-preserved; valid-avatar-updated-independently
   - id: source-sync
-    status: completed
-    evidence: normal-push-and-ls-remote-exact-match-9842af1-on-2026-12-13
+    status: final-remote-readback-pending
+    evidence: last-confirmed-c5c13fb; final-8cdaf8d-readback-interrupted-by-github-443-timeouts
     boundary: no-merge-or-publish; current-PR-CI-not-rechecked
   - id: delivery
     status: real-acceptance-pending
     risk: P0
     verify: "current-commit-Release-build; rollback-safe-MSI-install-upgrade; real-Muse-acceptance"
     boundary: no-merge-or-publish; historical-111ffef-MSI-not-signed-or-installed
-    unverified: latest-Release-MSI; real-Muse-AB; physical-two-devices; installer-upgrade
+    release_verified: 8cdaf8d-independent-EXE-default-data-visible-responding-debug-port-closed
+    unverified: real-Muse-AB; physical-two-devices; MSI-installer-upgrade
