@@ -272,3 +272,11 @@ test('positive evidence is required; login surfaces and either session-check 401
     assert.deepEqual(result, { auth: 'reauthRequired', workspace: 'unknown', vm: 'unknown', name: '', avatar: '', state: 'unknown', remaining: '', code: 'reauth' });
   }
 });
+
+test('probe diagnostics distinguish unavailable owner fields, refused requests and unreadable avatars', async () => {
+  assert.equal((await probe({ session: assigned })).wire.detail, 'profile-missing');
+  assert.equal((await probe({ session: 403, auth: 403 })).wire.detail, 'session-forbidden');
+  assert.equal((await probe({ session: 429, auth: 429 })).wire.detail, 'session-rate-limited');
+  assert.equal((await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } }, imageError: true })).wire.detail, 'avatar-unreadable');
+  assert.equal((await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } } })).wire.detail, 'complete');
+});

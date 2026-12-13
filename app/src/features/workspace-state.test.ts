@@ -63,6 +63,14 @@ describe('独立账号资料输入与显示', () => {
     state.runtimes[0].sessionStatus = 'reauthRequired';
     expect(accountProbeMessage(state, 'a')).toContain('请在此账号的 Muse 页重新登录');
   });
+
+  it('探测失败的安全原因只在独立反馈区出现，不当作需要重新登录', () => {
+    const state = snapshot(1);
+    state.accounts = [{ id: 'a', name: '', accountIdentifier: 'fixture@example.test', note: '', lastUsedAt: 0 }];
+    state.runtimes = [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'unavailable', activeTabId: null, protectionReasons: [], probeMessage: '会话接口返回 403；请在原页查看访问或安全验证提示。' }];
+    expect(accountProbeMessage(state, 'a')).toContain('403');
+    expect(accountProbeMessage(state, 'a')).not.toContain('会话已失效');
+  });
 });
 
 describe('地址输入', () => {
