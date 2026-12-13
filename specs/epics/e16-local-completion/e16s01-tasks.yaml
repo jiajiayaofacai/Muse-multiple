@@ -75,8 +75,8 @@ tasks:
     verify: cargo test --offline --locked --lib manual_rename_during_probe
     boundary: later-manual-name-preserved; valid-avatar-updated-independently
   - id: source-sync
-    status: final-remote-readback-pending
-    evidence: last-confirmed-c5c13fb; final-8cdaf8d-readback-interrupted-by-github-443-timeouts
+    status: completed
+    evidence: fast-forward push and ls-remote confirmed b37370a with unchanged app since 8cdaf8d on 2026-12-13
     boundary: no-merge-or-publish; current-PR-CI-not-rechecked
   - id: delivery
     status: real-acceptance-pending

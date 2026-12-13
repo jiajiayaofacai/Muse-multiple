@@ -12,9 +12,9 @@ git:
   branch: feat/local-completion
   hash: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
   hash_basis: last_product_commit_before_documentation_sync
-  remote_product_head: c5c13fb3c8886785545822cc5386d651a04b5f6b
+  remote_product_head: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
   remote_verified_at: "2026-12-13"
-  remote_evidence: last-confirmed-c5c13fb; final-product-sync-not-yet-verified-after-HTTPS-timeouts
+  remote_evidence: fast-forward push and ls-remote confirmed b37370a56a6d23dd0583ef73fa0c723ab6b50325 with unchanged app since 8cdaf8d
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
@@ -81,7 +81,7 @@ current:
   report: specs/verifications/e16-local-completion.md
 handoff:
   last_step_completed: release-8cdaf8d-built-opened-verified-default-data
-  current_task: user-operated-real-account-retest-and-remote-sync-readback
+  current_task: user-operated-real-account-retest
   next_action: compare-one-previous-success-and-failure-to-original-Muse-page-report-redacted-classification-only
   open_decisions: []
   latest_user_choices:
