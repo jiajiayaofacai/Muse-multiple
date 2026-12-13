@@ -196,12 +196,13 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       const isSelected = account.id === selected;
       const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
       const { quota, museProfile } = runtime ?? {};
-      const summary = `额度：${quotaBalance(quota)}`;
+      const balance = quota && ['available', 'depleted', 'unlimited'].includes(quota.state) ? quotaBalance(quota) : '';
+      const summary = /^(?:\d+%|无限)$/.test(balance) ? balance : '';
       const identifier = displayAccountIdentifier(account);
       const name = account.name.trim() === identifier ? '' : account.name.trim();
       const label = esc(accountLabel(account));
       return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([identifier, name, summary].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        ${accountAvatar(name || identifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy"><span class="account-identifier">账号：${esc(identifier || '未填写账号')}</span>${name ? `<span class="account-name">${esc(name)}</span>` : ''}<small class="account-probe-summary">${esc(summary)}</small></span></button>
+        ${accountAvatar(name || identifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy">${identifier ? `<span class="account-identifier">${esc(identifier)}</span>` : ''}${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}</span></button>
         <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
     }).join('')}${accounts.length && !visibleAccounts.length ? '<p class="sidebar-empty">没有匹配的账号</p>' : ''}${!accounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : ''}`;
   }
@@ -211,8 +212,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const accounts = snapshot?.accounts ?? [];
     const menu = find<HTMLElement>('#account-menu');
     sidebar.innerHTML = `<button class="nav-button ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
-      <div class="account-group"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话 / 账号</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button>
-      ${accounts.length ? `<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索账号或名称" value="${esc(accountSearch)}">` : ''}
+      <div class="account-group"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button>
+      ${accounts.length ? `<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索…" value="${esc(accountSearch)}">` : ''}
       <div id="account-list" class="accounts">${accountRowsMarkup()}</div></div>
       <button class="nav-button add-nav" data-action="add-account" title="添加 Muse 账号${ready ? '' : '（需连接原生运行时）'}" ${ready ? '' : 'disabled'}>${icon('plus')}<span class="nav-label">添加 Muse 账号</span></button>
       <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>

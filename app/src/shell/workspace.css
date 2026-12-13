@@ -72,7 +72,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .account-copy small { display: block; color: var(--muted); margin-top: 4px; font-size: 9px; }
 .account-probe-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-identifier, .recent-identifier { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-copy > .account-identifier { font-size: 12px; }
+.account-copy > .account-identifier { font-size: 12px; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .account-copy > .account-name { margin-top: 3px; color: var(--muted); font-size: 11px; }
 .account-copy > .account-probe-summary { font-size: 10px; }
 .recent-identifier, .overview-account small { display: block; color: var(--muted); font-size: 11px; }

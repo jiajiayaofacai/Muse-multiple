@@ -409,7 +409,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   const untouchedA = (await savedAccounts()).find(entry => entry.id === a.id);
   assert.equal(untouchedA.name, a.name);
   await probeFromMenu();
-  await waitFor(async () => (await rowB.textContent()).includes('额度：37%'), 'combined native result shown');
+  await waitFor(async () => (await rowB.locator('.account-probe-summary').textContent()) === '37%', 'known native balance shown without a label');
   await waitFor(async () => (await rowB.locator('.account-name').textContent()) === name, 'agent name replaces B display name');
   assert((await rowB.textContent()).includes(identifier));
   await waitFor(() => rowB.evaluate(row => row.querySelector('img')?.naturalWidth === 40), 'native PNG thumbnail decoded');
@@ -465,7 +465,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   signedIn = false;
   await probeFromMenu();
   await waitFor(async () => (await snapshot()).runtimes.find(item => item.accountId === b.id)?.sessionStatus === 'reauthRequired', 'synthetic 401 applied');
-  await waitFor(async () => (await rowB.textContent()).includes('额度：未知'), '401 clears prior balance');
+  await waitFor(async () => (await rowB.locator('.account-probe-summary').count()) === 0, '401 hides unavailable balance');
   assert.doesNotMatch(await rowB.textContent(), /37%/);
   assert.equal(await rowB.locator('.account-name').textContent(), name);
   assert.equal(await rowB.locator('img').getAttribute('src'), stored.avatarDataUrl);

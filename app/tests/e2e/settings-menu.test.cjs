@@ -47,7 +47,7 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
               quota: { state: 'available', remainingPercent: 37, checkedAt: Date.now(), safeMessage: null },
             });
             const { museProfile } = snapshot.runtimes.find(item => item.accountId === args.action.accountId);
-            Object.assign(snapshot.accounts.find(item => item.id === args.action.accountId), { name: '本地名称', accountIdentifier: 'a@example.test', avatarDataUrl: museProfile.avatarDataUrl });
+            Object.assign(snapshot.accounts.find(item => item.id === args.action.accountId), { name: '本地名称', accountIdentifier: 'legacy-qq-fixture-012345678901234567890@qq.com', avatarDataUrl: museProfile.avatarDataUrl });
           }
           ++snapshot.revision;
           return structuredClone(snapshot);
@@ -56,6 +56,8 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
     };
   });
   await page.goto(shell);
+  await expect(page.locator('.account-row .account-probe-summary')).toHaveCount(0);
+  await expect(page.locator('#account-list')).not.toContainText(/账号[：:]|名称[：:]|额度[：:]|尚未查询|查询中|已过期|未知|未填写/);
   await expect(page.locator('.recent-card').first()).not.toContainText(/登录状态|认证进行中|需要重新认证/);
   await page.locator('.recent-card').first().click();
   const activeAccountRow = page.locator('.account-row[aria-current="page"]');
@@ -77,7 +79,11 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   const rowB = page.locator('.account-row[data-id="B"]');
   await expect(rowA.getByText('本地名称', { exact: true })).toBeVisible();
   await expect(rowA.getByText('37%', { exact: false })).toBeVisible();
-  await expect(rowA.getByText('a@example.test', { exact: false })).toBeVisible();
+  await expect(rowA.locator('.account-identifier')).toHaveText('legacy-qq-fixture-012345678901234567890@qq.com');
+  await expect(rowA.locator('.account-probe-summary')).toHaveText('37%');
+  await expect(rowA).not.toContainText(/账号[：:]|名称[：:]|额度[：:]/);
+  const emailLayout = await rowA.locator('.account-identifier').evaluate(node => ({ whiteSpace: getComputedStyle(node).whiteSpace, wrap: getComputedStyle(node).overflowWrap, fits: node.scrollWidth <= node.clientWidth + 1 }));
+  assert.deepEqual(emailLayout, { whiteSpace: 'normal', wrap: 'anywhere', fits: true });
   await expect(rowA.locator('img')).toBeVisible();
   await expect(rowA).not.toContainText('测试昵称');
   await expect.poll(() => rowA.locator('img').evaluate(img => img.naturalWidth)).toBe(1);
