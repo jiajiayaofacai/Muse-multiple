@@ -33,7 +33,7 @@ pub(super) struct Registry {
     pub opened: HashSet<String>,
     pub bounds: Option<ContentBounds>,
     pending_popups: HashSet<String>,
-    pending_session_probes: HashMap<String, (String, String, bool)>,
+    pending_session_probes: HashMap<String, (String, String, bool, String)>,
     pending_quota_probes: HashMap<String, (String, String)>,
     pending_agent_profiles: HashMap<String, PendingAgentProfile>,
     navigation_versions: HashMap<String, u64>,
@@ -162,6 +162,7 @@ impl Registry {
                 "此账号已有会话检查进行中",
             ));
         }
+        let previous_name = self.snapshot.accounts[self.account(account)?].name.clone();
         let runtime = self
             .snapshot
             .runtimes
@@ -177,7 +178,12 @@ impl Registry {
         runtime.quota = Some(super::quota::checking());
         self.pending_session_probes.insert(
             nonce.to_owned(),
-            (account.to_owned(), tab.to_owned(), agent_source),
+            (
+                account.to_owned(),
+                tab.to_owned(),
+                agent_source,
+                previous_name,
+            ),
         );
         self.changed();
         Ok(())
@@ -189,12 +195,14 @@ impl Registry {
         tab: &str,
         result: logic::SessionProbeResult,
     ) -> bool {
-        if self
-            .pending_session_probes
-            .get(&result.nonce)
-            .is_none_or(|owner| {
-                owner.0 != account || owner.1 != tab || (result.agent_profile && !owner.2)
-            })
+        let Some((owner_account, owner_tab, agent_source, previous_name)) =
+            self.pending_session_probes.get(&result.nonce).cloned()
+        else {
+            return false;
+        };
+        if owner_account != account
+            || owner_tab != tab
+            || (result.agent_profile && !agent_source)
             || self.tab(account, tab).is_err()
         {
             return false;
@@ -203,14 +211,13 @@ impl Registry {
         if result.agent_profile
             && result.session_status == "confirmed"
             && let Some(profile) = &result.profile
-            && let Ok(index) = self.account(account)
         {
             self.pending_agent_profiles.insert(
                 account.into(),
                 PendingAgentProfile {
                     nonce: result.nonce,
                     tab: tab.into(),
-                    previous_name: self.snapshot.accounts[index].name.clone(),
+                    previous_name,
                     profile: profile.clone(),
                 },
             );
@@ -900,7 +907,10 @@ mod tests {
         let accounts = super::super::storage::load(&state.root).unwrap();
         assert_eq!(accounts[0].name, "手工名称");
         assert_eq!(accounts[0].note, "探测中保存的备注");
-        assert_eq!(accounts[0].account_identifier.as_deref(), Some("manual@example.test"));
+        assert_eq!(
+            accounts[0].account_identifier.as_deref(),
+            Some("manual@example.test")
+        );
         assert_eq!(accounts[0].avatar_data_url.as_deref(), Some(png));
         assert_eq!(accounts[1].name, "合成账号");
 
@@ -908,7 +918,6 @@ mod tests {
         drop(state);
         std::fs::remove_dir_all(root).unwrap();
     }
-
 
     #[test]
     fn failed_or_deleted_profile_write_never_publishes_an_unsaved_account() {
