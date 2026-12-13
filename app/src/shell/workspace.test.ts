@@ -572,6 +572,25 @@ describe('工作台编辑与清理路径', () => {
     expect(root.querySelector<HTMLInputElement>('#dialog-input')?.value).toBe('');
   });
 
+  it('名称留空时关页、休眠与删除的确认都标明目标账号，取消后不分派', async () => {
+    await mount(true);
+    const snapshot = snapshotWithActiveTab();
+    snapshot.revision = 2;
+    snapshot.accounts[0] = { ...snapshot.accounts[0], name: '', accountIdentifier: 'local-A' };
+    snapshot.activeAccountId = 'b';
+    snapshot.runtimes[0].lifecycle = 'background';
+    runtime.receive?.(snapshot);
+    const confirm = vi.fn(() => false);
+    window.confirm = confirm;
+    for (const action of ['close-account-tabs', 'sleep-account', 'delete-account']) {
+      click(root, '.account-menu-trigger[data-id="a"]');
+      click(root, `#account-menu [data-action="${action}"]`);
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('local-A'));
+      confirm.mockClear();
+    }
+    expect(runtime.actions).toEqual([]);
+  });
+
   it('清理确认取消不执行命令，确认后重试且移除提示', async () => {
     await mount(true);
     const snapshot = { ...runtime.snapshot!, revision: 2, diagnostics: [

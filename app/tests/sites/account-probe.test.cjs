@@ -312,3 +312,28 @@ test('an explicitly owned control that renders after auth/check still updates bo
   assert.equal(wire.agentName, 'Late Muse');
   assert.equal(wire.agentAvatar, avatar);
 });
+
+test('a late avatar belongs to the same labelled control even without an agent id', async t => {
+  const doc = page(t, `<nav>${labeledOwner('Luna (your Muse)', 'Agent avatar')}</nav>`);
+  const photo = doc.querySelector('#own-photo');
+  photo.hidden = true;
+  const timer = setTimeout(() => { photo.hidden = false; }, 25);
+  t.after(() => clearTimeout(timer));
+  const { wire, drawn } = await probe({ session: assigned, doc });
+  assert.equal(wire.agentName, 'Luna');
+  assert.equal(wire.agentAvatar, avatar);
+  assert.deepEqual(drawn, ['own-photo']);
+});
+
+test('a different control with the same label cannot supply a late avatar', async t => {
+  const doc = page(t, `<nav><button title="Luna (your Muse)"></button><div hidden>${labeledOwner('Luna (your Muse)', 'Agent avatar')}</div></nav>`);
+  const timer = setTimeout(() => {
+    doc.querySelector('nav > button').remove();
+    doc.querySelector('nav > div').hidden = false;
+  }, 25);
+  t.after(() => clearTimeout(timer));
+  const { wire, drawn } = await probe({ session: assigned, doc });
+  assert.equal(wire.agentName, 'Luna');
+  assert.equal(wire.agentAvatar, '');
+  assert.deepEqual(drawn, []);
+});
