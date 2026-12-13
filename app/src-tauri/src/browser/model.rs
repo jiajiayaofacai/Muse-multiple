@@ -202,6 +202,8 @@ pub enum Action {
         name: String,
         #[serde(default)]
         note: String,
+        #[serde(default)]
+        account_identifier: Option<String>,
     },
     UpdateAccount {
         account_id: String,

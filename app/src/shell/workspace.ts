@@ -194,17 +194,14 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       .filter(account => !search || [account.name, displayAccountIdentifier(account), account.note, account.groupName, ...(account.tags ?? [])].some(value => value?.toLocaleLowerCase().includes(search)));
     return `${visibleAccounts.map(account => {
       const isSelected = account.id === selected;
-      const organization = [...(account.groupName ? [account.groupName] : []), ...(account.tags ?? []).map(tag => `#${tag}`)].join(' · ');
-      const note = [account.note, organization].filter(Boolean).join(' · ');
       const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
       const { quota, museProfile } = runtime ?? {};
-      const summary = quota ? `余额：${quotaBalance(quota)}` : '';
-      const museName = museProfile?.displayName && museProfile.displayName !== account.name ? `页面昵称：${museProfile.displayName}` : '';
+      const summary = `额度：${quotaBalance(quota)}`;
       const identifier = displayAccountIdentifier(account);
-      const details = [summary, museName, quota?.safeMessage].filter(Boolean).join(' · ');
+      const name = account.name.trim() === identifier ? '' : account.name.trim();
       const label = esc(accountLabel(account));
-      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([accountLabel(account), isSelected ? '当前账号' : '', details].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        ${accountAvatar(account.name, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy"><span class="account-name">${esc(account.name)}${account.pinned ? ' · 置顶' : ''}</span>${identifier ? `<small class="account-identifier">账号：${esc(identifier)}</small>` : ''}${summary || museName ? `<small class="account-probe-summary">${esc([summary, museName].filter(Boolean).join(' · '))}</small>` : ''}${note ? `<small class="account-note">${esc(note)}</small>` : ''}</span>${isSelected ? '<span class="current-label">当前</span>' : ''}</button>
+      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([identifier, name, summary].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
+        ${accountAvatar(name || identifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy"><span class="account-identifier">账号：${esc(identifier || '未填写账号')}</span>${name ? `<span class="account-name">${esc(name)}</span>` : ''}<small class="account-probe-summary">${esc(summary)}</small></span></button>
         <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
     }).join('')}${accounts.length && !visibleAccounts.length ? '<p class="sidebar-empty">没有匹配的账号</p>' : ''}${!accounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : ''}`;
   }
@@ -400,16 +397,18 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (editing && !account) return;
       dialogKind = kind;
       const accountDialog = kind !== 'tab';
-      const identifierField = account ? `<label for="dialog-account">账号（可选）</label><input id="dialog-account" name="accountIdentifier" value="${esc(displayAccountIdentifier(account))}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="identifier-hint dialog-error"><small id="identifier-hint">本机账号标识，例如邮箱。请勿填写密码或验证码。</small>` : '';
+      const identifier = account ? displayAccountIdentifier(account) : '';
+      const name = account?.name.trim() === identifier ? '' : account?.name ?? '';
+      const identifierField = accountDialog ? `<label for="dialog-account">账号（必填）</label><input id="dialog-account" name="accountIdentifier" value="${esc(identifier)}" required maxlength="254" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-invalid="false" aria-describedby="identifier-hint"><small id="identifier-hint">本机账号标识，例如邮箱。请勿填写密码或验证码。</small>` : '';
       dialog.innerHTML = `<form class="dialog-form" novalidate><header><span class="eyebrow">${accountDialog ? 'LOCAL ACCOUNT' : 'NEW TAB'}</span><button type="button" class="icon-button" data-action="close-dialog" aria-label="取消">${icon('close')}</button></header>
         <h2 id="dialog-title">${editing ? '编辑账号' : accountDialog ? '添加 Muse 账号' : '新建网页标签'}</h2>
         <p>${accountDialog ? '修改本机资料不会更换账号的浏览资料。' : '网页在当前账号的原生浏览资料中打开，仅支持 HTTP / HTTPS。'}</p>
-        ${identifierField}<label for="dialog-input">${editing ? '名称（必填）' : accountDialog ? '账号名称（必填）' : '网页地址（必填）'}</label><input id="dialog-input" name="${accountDialog ? 'name' : 'value'}" ${accountDialog ? `value="${esc(account?.name ?? '')}" placeholder="例如：工作账号"` : 'value="https://muse.ai/"'} autocomplete="off" spellcheck="false" aria-describedby="dialog-hint dialog-error" required>
+        ${identifierField}<label for="dialog-input">${accountDialog ? '名称（可选）' : '网页地址（必填）'}</label><input id="dialog-input" name="${accountDialog ? 'name' : 'value'}" ${accountDialog ? `value="${esc(name)}" placeholder="可由探测账号自动更新" maxlength="80"` : 'value="https://muse.ai/" required'} autocomplete="off" spellcheck="false" aria-invalid="false" aria-describedby="dialog-hint">
         ${accountDialog ? `<label for="dialog-note">备注（可选）</label><textarea id="dialog-note" name="note" maxlength="2000" rows="3" aria-describedby="dialog-error">${esc(account?.note ?? '')}</textarea>` : ''}
-        <small id="dialog-hint">${accountDialog ? nameHint(account?.name ?? '') : '也可使用 http://127.0.0.1:4317 验证本地合成站点。'}</small><p id="dialog-error" class="input-error" role="alert"></p>
+        <small id="dialog-hint">${accountDialog ? nameHint(name) : '也可使用 http://127.0.0.1:4317 验证本地合成站点。'}</small><p id="dialog-error" class="input-error" role="alert"></p>
         <footer>${editing && runtime?.lifecycle === 'background' ? '<button type="button" class="secondary" data-action="sleep-account">休眠账号</button>' : ''}${editing ? '<button type="button" class="danger-button" data-action="delete-account">删除此账号</button>' : ''}<button type="button" class="secondary" data-action="close-dialog">取消</button><button class="primary" type="submit">${editing ? '保存修改' : accountDialog ? '创建账号档案' : '打开标签'}</button></footer></form>`;
       dialog.showModal();
-      find<HTMLInputElement>(editing ? '#dialog-account' : '#dialog-input').focus();
+      find<HTMLInputElement>(accountDialog ? '#dialog-account' : '#dialog-input').focus();
     } catch (error) { showLayoutError(error); }
     finally {
       openingDialog = false;
@@ -608,21 +607,22 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const identifier = identifierField ? accountIdentifierInput(identifierField.value) : null;
     const navigation = dialogKind === 'tab' ? navigationUrl(input.value) : null;
     const error = find('#dialog-error');
-    const invalid = metadata && !metadata.ok ? metadata : identifier && !identifier.ok ? identifier : navigation && !navigation.ok ? navigation : null;
+    const invalid = identifier && !identifier.ok ? identifier : metadata && !metadata.ok ? metadata : navigation && !navigation.ok ? navigation : null;
     if (invalid) {
       error.textContent = invalid.message;
       const invalidField = invalid === identifier && identifierField ? identifierField : input;
       invalidField.setAttribute('aria-invalid', 'true');
+      invalidField.setAttribute('aria-describedby', `${invalidField.id === 'dialog-account' ? 'identifier-hint' : 'dialog-hint'} dialog-error`);
       invalidField.focus();
       return;
     }
-    input.removeAttribute('aria-invalid');
-    identifierField?.removeAttribute('aria-invalid');
+    input.setAttribute('aria-invalid', 'false');
+    identifierField?.setAttribute('aria-invalid', 'false');
     error.textContent = '';
     const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     submit.disabled = true;
-    const action: WorkspaceAction | null = dialogKind === 'account' && metadata?.ok
-      ? { type: 'createAccount', name: metadata.name, note: metadata.note }
+    const action: WorkspaceAction | null = dialogKind === 'account' && metadata?.ok && identifier?.ok
+      ? { type: 'createAccount', name: metadata.name, note: metadata.note, accountIdentifier: identifier.value }
       : dialogKind === 'edit-account' && metadata?.ok && identifier?.ok && editingAccountId
         ? { type: 'updateAccount', accountId: editingAccountId, name: metadata.name, note: metadata.note, accountIdentifier: identifier.value }
         : dialogKind === 'tab' && navigation?.ok && selectedAccountId
@@ -634,7 +634,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       dialog.close();
       if (action?.type === 'updateAccount') {
         probeFeedbackId = null;
-        accountFeedback(`账号「${action.name}」的本机资料已保存。`);
+        accountFeedback(`账号「${action.name || action.accountIdentifier}」的本机资料已保存。`);
       }
     } else error.textContent = dialogKind === 'edit-account' ? '修改未保存，请查看错误提示后重试。' : '操作未完成，请查看错误提示后重试。';
   }
@@ -659,6 +659,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       accountSearch = target.value;
       if (!composingAccountSearch) find('.accounts').innerHTML = accountRowsMarkup();
       return;
+    }
+    if (target instanceof HTMLInputElement && ['dialog-account', 'dialog-input'].includes(target.id)) {
+      target.setAttribute('aria-invalid', 'false');
+      target.setAttribute('aria-describedby', target.id === 'dialog-account' ? 'identifier-hint' : 'dialog-hint');
+      find('#dialog-error').textContent = '';
     }
     if (!(target instanceof HTMLInputElement) || target.id !== 'dialog-input' || dialogKind === 'tab') return;
     find('#dialog-hint').textContent = nameHint(target.value);

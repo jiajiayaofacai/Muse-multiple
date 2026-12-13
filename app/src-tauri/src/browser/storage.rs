@@ -70,6 +70,7 @@ fn valid_accounts(accounts: &[Account]) -> bool {
             logic::canonical_id(&a.id)
                 && ids.insert(a.id.as_str())
                 && logic::account_name(&a.name).as_ref() == Ok(&a.name)
+                && (!a.name.is_empty() || a.account_identifier.is_some())
                 && logic::account_note(&a.note).as_ref() == Ok(&a.note)
                 && a.account_identifier
                     .as_ref()

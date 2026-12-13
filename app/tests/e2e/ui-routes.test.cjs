@@ -69,8 +69,8 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
     try {
       await page.locator('.hero [data-action=add-account]').click();
       const dialog = page.locator('.workspace-dialog:modal');
-      await expect(dialog.locator('#dialog-input')).toBeFocused();
-      for (const field of ['#dialog-input', '#dialog-note']) {
+      await expect(dialog.locator('#dialog-account')).toBeFocused();
+      for (const field of ['#dialog-account', '#dialog-input', '#dialog-note']) {
         await expect(dialog.locator(field)).toHaveCSS('background-color', 'rgb(32, 39, 53)');
         await expect(dialog.locator(field)).toHaveCSS('color', 'rgb(219, 227, 242)');
       }

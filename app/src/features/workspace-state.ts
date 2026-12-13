@@ -11,7 +11,6 @@ export type AccountMetadataResult = { ok: true; name: string; note: string } | {
 export function accountMetadata(nameInput: string, noteInput: string): AccountMetadataResult {
   const name = nameInput.trim();
   const note = noteInput.trim();
-  if (!name) return { ok: false, message: '请填写账号名称，不能只输入空格。' };
   if (Array.from(name).length > 80 || /[\u0000-\u001f\u007f]/.test(name)) {
     return { ok: false, message: '账号名称最多 80 个字符，且不能包含控制字符。' };
   }
@@ -36,7 +35,8 @@ export function displayAccountIdentifier(account: AccountPresentation): string {
 
 export function accountLabel(account: AccountPresentation): string {
   const identifier = displayAccountIdentifier(account);
-  return identifier && identifier !== account.name ? `${account.name}（${identifier}）` : account.name;
+  const name = account.name.trim();
+  return name && name !== identifier ? `${name}${identifier ? `（${identifier}）` : ''}` : identifier || name || '未填写账号';
 }
 
 export function isBoundedPngDataUrl(value: unknown): value is string {
@@ -50,6 +50,7 @@ export function accountAvatarDataUrl(account: AccountPresentation, runtimeAvatar
 
 export function accountIdentifierInput(input: string): InputResult {
   const value = input.trim();
+  if (!value) return { ok: false, message: '请填写账号，不能只输入空格。' };
   if (Array.from(value).length > 254 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) {
     return { ok: false, message: '账号最多 254 个字符，且不能包含控制字符。' };
   }

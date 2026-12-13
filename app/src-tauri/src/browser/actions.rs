@@ -14,7 +14,11 @@ const MAX_IDLE_PREWARMS: usize = 2;
 
 pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
     match action {
-        Action::CreateAccount { name, note } => create_account(app, name, note).map(|_| ()),
+        Action::CreateAccount {
+            name,
+            note,
+            account_identifier,
+        } => create_account(app, name, note, account_identifier).map(|_| ()),
         Action::UpdateAccount {
             account_id,
             name,
@@ -281,11 +285,15 @@ pub(super) fn create_account(
     app: &AppHandle,
     name: String,
     note: String,
+    requested_identifier: Option<String>,
 ) -> Result<String, AppError> {
     let name = super::logic::account_name(&name)
         .map_err(|message| AppError::new("invalid_name", message))?;
     let note = super::logic::account_note(&note)
         .map_err(|message| AppError::new("invalid_note", message))?;
+    let identifier =
+        super::logic::required_account_identifier(requested_identifier.as_deref().unwrap_or(&name))
+            .map_err(|message| AppError::new("invalid_account_identifier", message))?;
     let state = app.state::<BrowserState>();
     let mut accounts = registry::lock(app)?.snapshot.accounts.clone();
     if accounts.len() >= 1000 {
@@ -295,7 +303,7 @@ pub(super) fn create_account(
     let duplicate = accounts.iter().any(|a| a.name == name);
     accounts.push(Account {
         id: id.clone(),
-        account_identifier: super::logic::initial_account_identifier(&name),
+        account_identifier: Some(identifier),
         avatar_data_url: None,
         name,
         note,
@@ -354,6 +362,14 @@ fn update_account(
             requested_identifier.as_deref(),
         )
         .map_err(|message| AppError::new("invalid_account_identifier", message))?;
+        if requested_identifier.is_some() && account_identifier.is_none()
+            || account_identifier.is_none() && name.is_empty()
+        {
+            return Err(AppError::new(
+                "invalid_account_identifier",
+                "请填写账号，不能只输入空格",
+            ));
+        }
         let duplicate = accounts
             .iter()
             .any(|entry| entry.id != account && entry.name == name);

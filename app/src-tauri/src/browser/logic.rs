@@ -2,8 +2,8 @@
 
 pub(crate) fn account_name(input: &str) -> Result<String, &'static str> {
     let name = input.trim();
-    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
-        return Err("账号名称须为 1–80 个字符，且不能含控制字符");
+    if name.chars().count() > 80 || name.chars().any(char::is_control) {
+        return Err("账号名称最多 80 个字符，且不能含控制字符");
     }
     Ok(name.to_owned())
 }
@@ -77,6 +77,10 @@ pub(super) fn updated_account_identifier(
         return Ok(initial_account_identifier(old_name));
     }
     Ok(None)
+}
+
+pub(super) fn required_account_identifier(input: &str) -> Result<String, &'static str> {
+    account_identifier(input)?.ok_or("请填写账号，不能只输入空格")
 }
 
 pub(crate) fn canonical_id(input: &str) -> bool {
@@ -330,7 +334,7 @@ pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
     };
     let display_name = account_name(raw_name)
         .ok()
-        .filter(|name| !name.contains('@'));
+        .filter(|name| !name.is_empty() && !name.contains('@'));
     let avatar_data_url = validated_avatar(raw_avatar.trim());
     let profile = (session_status == "confirmed"
         && (display_name.is_some() || avatar_data_url.is_some()))
@@ -433,10 +437,18 @@ mod tests {
     #[test]
     fn name_trim_and_unicode() {
         assert_eq!(account_name("  工作账号 A  "), Ok("工作账号 A".into()));
-        assert!(account_name("").is_err());
-        assert!(account_name(" \t ").is_err());
+        assert_eq!(account_name(""), Ok(String::new()));
+        assert_eq!(account_name(" \t "), Ok(String::new()));
         assert!(account_name("a\nb").is_err());
         assert!(account_name(&"字".repeat(81)).is_err());
+        assert!(required_account_identifier("").is_err());
+        assert!(required_account_identifier(" \t ").is_err());
+        assert_eq!(
+            required_account_identifier(" owner@example.test "),
+            Ok("owner@example.test".into())
+        );
+        assert!(required_account_identifier(&"x".repeat(255)).is_err());
+        assert!(required_account_identifier("bad\nidentifier").is_err());
     }
 
     #[test]

@@ -11,7 +11,7 @@ export interface WorkspaceSnapshot { revision: number; accounts: AccountDto[]; t
 export interface CommandError { code: string; safeMessage: string; retryable: boolean }
 export interface ContentBounds { x: number; y: number; width: number; height: number; visible: boolean; layoutSeq: number }
 export type WorkspaceAction =
-  | { type: 'createAccount'; name: string; note?: string }
+  | { type: 'createAccount'; name: string; note?: string; accountIdentifier?: string }
   | { type: 'activateAccount'; accountId: string }
   | { type: 'prewarmAccount'; accountId: string }
   | { type: 'updateAccount'; accountId: string; name: string; note: string; accountIdentifier?: string }

@@ -404,7 +404,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
     await shell.getByRole('menuitem', { name: '探测账号' }).click();
   };
   await probeFromMenu();
-  await waitFor(async () => (await rowB.textContent()).includes('余额：37%'), 'combined native result shown');
+  await waitFor(async () => (await rowB.textContent()).includes('额度：37%'), 'combined native result shown');
   await waitFor(async () => (await rowB.locator('.account-name').textContent()) === name, 'agent name replaces B display name');
   assert((await rowB.textContent()).includes(identifier));
   await waitFor(() => rowB.evaluate(row => row.querySelector('img')?.naturalWidth === 40), 'native PNG thumbnail decoded');
@@ -459,7 +459,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   signedIn = false;
   await probeFromMenu();
   await waitFor(async () => (await snapshot()).runtimes.find(item => item.accountId === b.id)?.sessionStatus === 'reauthRequired', 'synthetic 401 applied');
-  await waitFor(async () => (await rowB.textContent()).includes('余额：未知'), '401 clears prior balance');
+  await waitFor(async () => (await rowB.textContent()).includes('额度：未知'), '401 clears prior balance');
   assert.doesNotMatch(await rowB.textContent(), /37%/);
   assert.equal(await rowB.locator('.account-name').textContent(), name);
   assert.equal(await rowB.locator('img').getAttribute('src'), stored.avatarDataUrl);
