@@ -338,6 +338,54 @@ describe('工作台活动标签与账号菜单', () => {
     expect(runtime.actions.at(-1)).toEqual({ type: 'closeAllTabs', accountId: 'a' });
   });
 
+  it('账号行只显示已知值，未查、失败、查询中和失效额度不生成占位', async () => {
+    await mount(true);
+    const now = Date.now();
+    const cases: Array<[WorkspaceSnapshot['runtimes'][number]['quota'], string]> = [
+      [undefined, ''], [null, ''],
+      [{ state: 'checking', remainingPercent: null, checkedAt: null, safeMessage: null }, ''],
+      [{ state: 'unknown', remainingPercent: null, checkedAt: now, safeMessage: '网络错误' }, ''],
+      [{ state: 'unknown', remainingPercent: 37, checkedAt: now, safeMessage: null }, ''],
+      [{ state: 'available', remainingPercent: null, checkedAt: now, safeMessage: null }, ''],
+      [{ state: 'available', remainingPercent: 37, checkedAt: null, safeMessage: null }, ''],
+      [{ state: 'available', remainingPercent: 37, checkedAt: now - 300_001, safeMessage: null }, ''],
+      [{ state: 'available', remainingPercent: 37, checkedAt: now + 60_000, safeMessage: null }, ''],
+      [{ state: 'available', remainingPercent: 37, checkedAt: now, safeMessage: null }, '37%'],
+      [{ state: 'depleted', remainingPercent: 0, checkedAt: now, safeMessage: null }, '0%'],
+      [{ state: 'unlimited', remainingPercent: null, checkedAt: now, safeMessage: null }, '无限'],
+    ];
+    for (const [quota, value] of cases) {
+      const snapshot = runtime.snapshot!;
+      runtime.snapshot = { ...snapshot, revision: snapshot.revision + 1,
+        accounts: snapshot.accounts.map(account => account.id === 'a' ? { ...account, accountIdentifier: 'local-A', name: '' } : account),
+        runtimes: snapshot.runtimes.map(item => item.accountId === 'a' ? { ...item, quota } : item) };
+      runtime.receive?.(runtime.snapshot);
+      const row = root.querySelector('.account-row[data-id="a"]')!;
+      expect(row.querySelector('.account-identifier')?.textContent).toBe('local-A');
+      expect(row.querySelector('.account-name')).toBeNull();
+      expect(row.querySelector('.account-probe-summary')?.textContent ?? '').toBe(value);
+      if (!value) expect(row.querySelector('.account-probe-summary')).toBeNull();
+      expect(row.textContent).not.toMatch(/账号[：:]|名称[：:]|额度[：:]|尚未查询|查询中|已过期|未知|未填写/);
+    }
+  });
+
+  it('旧 QQ 邮箱完整显示一次，切换只使用原 UUID 且不修改邮箱', async () => {
+    await mount(true);
+    const email = 'legacy-qq-fixture-012345678901234567890@qq.com';
+    runtime.snapshot = { ...runtime.snapshot!, revision: 2,
+      accounts: runtime.snapshot!.accounts.map(account => account.id === 'a' ? { ...account, name: email } : account) };
+    runtime.receive?.(runtime.snapshot);
+    const row = root.querySelector('.account-row[data-id="a"]')!;
+    expect(row.querySelector('.account-identifier')?.textContent).toBe(email);
+    expect(row.querySelector('.account-name')).toBeNull();
+    expect(row.textContent?.split(email)).toHaveLength(2);
+    expect(row.getAttribute('title')).toBe(email);
+    click(root, '.account-row[data-id="a"]');
+    await settle();
+    expect(runtime.actions).toEqual([{ type: 'activateAccount', accountId: 'a' }]);
+    expect(runtime.snapshot!.accounts[0].name).toBe(email);
+  });
+
   it('从账号菜单探测：侧栏只展示持久资料和额度，诊断仍在独立反馈区', async () => {
     await mount(true);
     runtime.snapshot = { ...snapshotWithActiveTab(), revision: 2 };
