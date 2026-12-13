@@ -19,6 +19,58 @@ export function accountMetadata(nameInput: string, noteInput: string): AccountMe
   return { ok: true, name, note };
 }
 
+export interface AccountPresentation {
+  name: string;
+  accountIdentifier?: string;
+  avatarDataUrl?: string | null;
+}
+
+const obviousEmail = /^[A-Z0-9._%+'-]+@(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+[A-Z]{2,}$/i;
+const boundedPngDataUrl = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
+
+export function displayAccountIdentifier(account: AccountPresentation): string {
+  if (account.accountIdentifier !== undefined) return account.accountIdentifier.trim();
+  const name = account.name.trim();
+  return obviousEmail.test(name) ? name : '';
+}
+
+export function accountLabel(account: AccountPresentation): string {
+  const identifier = displayAccountIdentifier(account);
+  return identifier && identifier !== account.name ? `${account.name}（${identifier}）` : account.name;
+}
+
+export function isBoundedPngDataUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 10000 && boundedPngDataUrl.test(value);
+}
+
+export function accountAvatarDataUrl(account: AccountPresentation, runtimeAvatar?: string | null): string | null {
+  if (isBoundedPngDataUrl(account.avatarDataUrl)) return account.avatarDataUrl;
+  return isBoundedPngDataUrl(runtimeAvatar) ? runtimeAvatar : null;
+}
+
+export function accountIdentifierInput(input: string): InputResult {
+  const value = input.trim();
+  if (Array.from(value).length > 254 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) {
+    return { ok: false, message: '账号最多 254 个字符，且不能包含控制字符。' };
+  }
+  return { ok: true, value };
+}
+
+export function accountProbeMessage(snapshot: WorkspaceSnapshot | null, accountId: string): string | null {
+  const account = snapshot?.accounts.find(item => item.id === accountId);
+  if (!account) return null;
+  const runtime = snapshot?.runtimes.find(item => item.accountId === accountId);
+  const label = `账号「${accountLabel(account)}」`;
+  if (!runtime) return `${label}：暂不能确认登录状态；请打开此账号已就绪的 Muse 主站页面后重试。`;
+  if (runtime.sessionStatus === 'reauthRequired') return `${label}：未登录或会话已失效，请在此账号的 Muse 页重新登录。`;
+  if (runtime.sessionStatus === 'checking' || runtime.sessionStatus === 'authenticating') return `${label}：正在检查登录状态。`;
+  if (runtime.sessionStatus !== 'confirmed') return `${label}：暂不能确认登录状态，请检查此账号的 Muse 页后重试。`;
+  const profile = runtime.museProfile;
+  const missing = [!profile?.displayName?.trim() ? '名称' : '', !isBoundedPngDataUrl(profile?.avatarDataUrl) ? '头像' : ''].filter(Boolean);
+  const detail = missing.length ? `资料部分缺失（本次未确认${missing.join('、')}），保留本机资料。` : '页面已返回名称和头像。';
+  return `${label}：Muse API 报告会话有效；资料结论与额度状态独立。${detail}额度（独立状态）：${quotaBalance(runtime.quota)}。`;
+}
+
 export function navigationUrl(input: string): InputResult {
   const value = input.trim();
   if (!/^https?:\/\//i.test(value)) return { ok: false, message: '请输入完整的 http:// 或 https:// 网页地址。' };
@@ -68,5 +120,13 @@ export function quotaBalance(quota: AccountQuotaDto | null | undefined, now = Da
 }
 
 export function isMuseTab(tab: TabDto | null | undefined): boolean {
-  return tab?.displayUrl === 'https://muse.ai' || tab?.displayUrl === 'https://muse.ai/';
+  if (!tab) return false;
+  try {
+    const url = new URL(tab.displayUrl);
+    return url.protocol === 'https:' && url.origin === 'https://muse.ai' && !url.username && !url.password;
+  } catch { return false; }
+}
+
+export function isReadyMuseTab(tab: TabDto | null | undefined): boolean {
+  return tab?.loadState === 'ready' && isMuseTab(tab);
 }

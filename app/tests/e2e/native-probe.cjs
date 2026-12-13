@@ -367,6 +367,8 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   passed('manual sleep/wake, close-all retention, cleanup retry, and UUID-scoped deletion preserve unrelated B');
   const probeTab = second;
   await act({ type: 'activateTab', accountId: b.id, tabId: probeTab.tab.id });
+  const identifier = 'agent-b@example.test';
+  await act({ type: 'updateAccount', accountId: b.id, accountIdentifier: identifier, name: b.name, note: b.note });
   const source = 'https://muse.ai';
   const chunk = '/_next/static/chunks/subscription-fixture.js';
   const actionId = 'fedcba9876543210fedcba9876543210';
@@ -380,7 +382,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
     const url = new URL(request.url());
     if (url.origin !== source) return route.abort();
     if (url.pathname === '/api/session') return route.fulfill(signedIn
-      ? { json: { status: 'assigned', vm_state: 'RUNNING', muse_profile: { name, profile_picture_url: '/fixture.png' } } }
+      ? { json: { status: 'assigned', vm_state: 'RUNNING', current_agent: { name, avatar_url: '/fixture.png' }, viewer: { name: 'Not the agent' } } }
       : { status: 401, body: '' });
     if (url.pathname === '/fixture.png') return route.fulfill({ contentType: 'image/png', body: png });
     if (url.pathname === chunk) return route.fulfill({ contentType: 'application/javascript', body: `/* createServerReference("${actionId}",a,void 0,b,"fetchSubscriptionAction") */` });
@@ -397,18 +399,25 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   const rowA = shell.locator(`.account-row[data-id="${a.id}"]`);
   const rowB = shell.locator(`.account-row[data-id="${b.id}"]`);
   const probeFromMenu = async () => {
-    shell.once('dialog', dialog => dialog.message().includes('余额') ? dialog.accept() : dialog.dismiss());
-    await shell.getByRole('button', { name: `${b.name} 的账号操作` }).click();
+    shell.once('dialog', dialog => dialog.message().startsWith('探测账号') ? dialog.accept() : dialog.dismiss());
+    await shell.locator(`.account-menu-trigger[data-id="${b.id}"]`).click();
     await shell.getByRole('menuitem', { name: '探测账号' }).click();
   };
   await probeFromMenu();
   await waitFor(async () => (await rowB.textContent()).includes('余额：37%'), 'combined native result shown');
-  assert.equal(await rowB.locator('.account-name').textContent(), b.name);
-  assert((await rowB.textContent()).includes(`Muse：${name}`));
+  await waitFor(async () => (await rowB.locator('.account-name').textContent()) === name, 'agent name replaces B display name');
+  assert((await rowB.textContent()).includes(identifier));
   await waitFor(() => rowB.evaluate(row => row.querySelector('img')?.naturalWidth === 40), 'native PNG thumbnail decoded');
   assert.doesNotMatch(await rowA.textContent(), /37%|原生合成昵称/);
   assert.equal(quotaReads, 1);
-  passed('account menu shows scoped quota, Muse name and decoded thumbnail without renaming B or changing A');
+  const savedAccounts = async () => JSON.parse(await fs.readFile(path.join(dataRoot, 'accounts.json'), 'utf8')).accounts;
+  const stored = (await savedAccounts()).find(entry => entry.id === b.id);
+  assert.equal(stored.name, name);
+  assert.equal(stored.note, b.note);
+  assert.equal(stored.accountIdentifier, identifier);
+  assert.equal(stored.avatarDataUrl, await rowB.locator('img').getAttribute('src'));
+  assert.equal((await savedAccounts()).find(entry => entry.id === a.id).name, a.name);
+  passed('probing B saves its agent name and decoded thumbnail, preserving its identifier, note and unrelated A');
   const syntheticGroupId = await shell.evaluate(() => crypto.randomUUID());
   await invoke('group_save', { group: { id: syntheticGroupId, name: 'Native synthetic delivery', sharedContext: 'Synthetic local context', members: [{ accountId: b.id, role: 'Synthetic receiver' }], createdAt: 0, updatedAt: 0 } });
   const message = 'Synthetic explicit delivery';
@@ -451,9 +460,11 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   await probeFromMenu();
   await waitFor(async () => (await snapshot()).runtimes.find(item => item.accountId === b.id)?.sessionStatus === 'reauthRequired', 'synthetic 401 applied');
   await waitFor(async () => (await rowB.textContent()).includes('余额：未知'), '401 clears prior balance');
-  assert.doesNotMatch(await rowB.textContent(), /37%|原生合成昵称/);
-  assert.equal(await rowB.locator('img').count(), 0);
-  passed('a subsequent session 401 clears stale quota and avatar/name in the native shell');
+  assert.doesNotMatch(await rowB.textContent(), /37%/);
+  assert.equal(await rowB.locator('.account-name').textContent(), name);
+  assert.equal(await rowB.locator('img').getAttribute('src'), stored.avatarDataUrl);
+  assert.deepEqual((await savedAccounts()).find(entry => entry.id === b.id), stored);
+  passed('401 clears stale quota and authentication status but retains saved account details');
   console.log(JSON.stringify({ results, inlineLogin: 'pending-real-user-verification', connectorNewWindows: 'native-synthetic-verified', realMuseAuthentication: 'not-tested', realConnector: 'not-tested' }, null, 2));
   for (const accountBrowser of accountBrowsers.values()) await accountBrowser.close();
   await browser.close();

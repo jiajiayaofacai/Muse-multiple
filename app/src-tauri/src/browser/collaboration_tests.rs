@@ -11,6 +11,8 @@ fn fixture() -> (Registry, Pending) {
                 id: id.into(),
                 name: "合成账号".into(),
                 note: String::new(),
+                account_identifier: None,
+                avatar_data_url: None,
                 last_used_at: 0,
                 tags: vec![],
                 group_name: None,

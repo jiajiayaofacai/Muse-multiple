@@ -274,18 +274,33 @@ fn build_with_features(
     let builder = builder
         .on_navigation(move |target| {
             if target.scheme() == "muse-status" {
-                let completed =
-                    logic::parse_session_probe_url(target.as_str()).is_some_and(|result| {
-                        registry::lock(&navigation_app).is_ok_and(|mut state| {
-                            state.complete_session_probe(
-                                &navigation_account,
-                                &navigation_tab,
-                                result,
-                            )
-                        })
+                if let Some(result) = logic::parse_session_probe_url(target.as_str()) {
+                    let save_nonce = result.agent_profile.then(|| result.nonce.clone());
+                    let completed = registry::lock(&navigation_app).is_ok_and(|mut r| {
+                        r.complete_session_probe(&navigation_account, &navigation_tab, result)
                     });
-                if completed {
-                    let _ = emit(&navigation_app);
+                    if completed {
+                        if let Some(nonce) = save_nonce {
+                            let app = navigation_app.clone();
+                            let account = navigation_account.clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                let state = app.state::<BrowserState>();
+                                if state.save_agent_profile(&account, &nonce).is_err()
+                                    && let Ok(mut r) = registry::lock(&app)
+                                {
+                                    r.diagnostic(
+                                        Some(&account),
+                                        "agent_profile_save_failed",
+                                        "智能体资料未能保存；原账号档案未更改，请重新检查。",
+                                    );
+                                    r.changed();
+                                }
+                                let _ = emit(&app);
+                            });
+                        } else {
+                            let _ = emit(&navigation_app);
+                        }
+                    }
                 }
                 return false;
             }

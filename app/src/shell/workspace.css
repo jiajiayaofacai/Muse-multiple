@@ -71,6 +71,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .account-name { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-copy small { display: block; color: var(--muted); margin-top: 4px; font-size: 9px; }
 .account-probe-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-identifier, .recent-identifier { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-identifier, .overview-account small { display: block; color: var(--muted); font-size: 11px; }
+.account-feedback { padding: 8px 22px; color: var(--ink); background: var(--soft); overflow-wrap: anywhere; }
 .current-label { color: var(--accent); font-size: 9px; white-space: nowrap; }
 .sidebar-empty { margin: 12px 13px; font-size: 11px; color: var(--muted); }
 .add-nav { color: var(--muted); margin-top: 14px; flex-shrink: 0; }
@@ -206,12 +209,13 @@ td { padding: 17px 20px; border-top: 1px solid var(--line); overflow-wrap: anywh
 .dialog-form h2 { font-size: 21px; font-weight: 600; margin: 11px 0 12px; }
 .dialog-form > p:not(.input-error) { color: #8290a7; font-size: 12px; line-height: 1.9; margin-bottom: 23px; }
 .dialog-form label { display: block; font-size: 12px; margin-bottom: 10px; }
+.dialog-form :is(input, small) + label { margin-top: 14px; }
 .dialog-form input { width: 100%; border: 1px solid #dce4f1; border-radius: 7px; padding: 11px 12px; font-size: 12px; color: #495e7f; background: #fbfcff; }
 .dialog-form input[aria-invalid="true"] { border-color: #d59b9b; }
 .dialog-form small { display: block; color: #98a5b8; font-size: 10px; line-height: 1.8; margin-top: 10px; }
 .dialog-form textarea { width: 100%; resize: vertical; border: 1px solid #dce4f1; border-radius: 7px; padding: 9px 12px; font: inherit; font-size: 12px; color: #495e7f; background: #fbfcff; }
 .input-error { min-height: 20px; font-size: 11px; line-height: 1.7; color: #bd6666; }
-.dialog-form footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 23px; }
+.dialog-form footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 23px; }
 .workspace-shell.compact { grid-template-columns: 66px minmax(0, 1fr); }
 .compact .sidebar { padding-left: 8px; padding-right: 8px; }
 .compact .nav-label, .compact .account-copy, .compact .sidebar-empty, .compact .nav-count { display: none; }
@@ -284,6 +288,8 @@ td { padding: 17px 20px; border-top: 1px solid var(--line); overflow-wrap: anywh
 .account-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 9px; text-align: left; font-size: 11px; }
 .account-menu button small { font-size: 9px; color: var(--muted); }
 .account-menu button:disabled { display: none; }
+.account-menu [data-action="check-account-session"]:disabled { display: flex; }
+.compact .account-menu button > span { display: none; }
 /* Tune only settings page typography, not the home/dashboard page scale. */
 .settings-page { font-size: 12px; }
 .settings-page .setting-row strong { font-size: 11px; }

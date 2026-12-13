@@ -328,6 +328,9 @@ describe('工作台活动标签与账号菜单', () => {
     click(root, '#account-menu [data-action="check-account-session"]');
     await settle();
     expect(runtime.actions).toEqual([{ type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' }]);
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('账号「A」');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('暂不能确认登录状态');
+    expect(root.querySelector('.account-feedback')?.textContent).not.toContain('资料部分缺失');
 
     const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==';
     const accountRuntime = {
@@ -335,17 +338,44 @@ describe('工作台活动标签与账号菜单', () => {
       quota: { state: 'available' as const, remainingPercent: 37, checkedAt: Date.now(), safeMessage: null },
       museProfile: { displayName: 'Muse <蓝>', avatarDataUrl: avatar },
     };
-    runtime.snapshot = { ...runtime.snapshot, revision: runtime.snapshot.revision + 1, runtimes: [accountRuntime, runtime.snapshot.runtimes[1]] };
+    const syncedAccount = { ...runtime.snapshot.accounts[0], name: '智能体甲', accountIdentifier: 'local-A', avatarDataUrl: avatar };
+    accountRuntime.museProfile.avatarDataUrl = 'https://untrusted.example.test/runtime.png';
+    runtime.snapshot = { ...runtime.snapshot, revision: runtime.snapshot.revision + 1, accounts: [syncedAccount, runtime.snapshot.accounts[1]], runtimes: [accountRuntime, runtime.snapshot.runtimes[1]] };
     runtime.receive?.(runtime.snapshot);
     const row = root.querySelector('.account-row[data-id="a"]');
-    expect(row?.querySelector('.account-name')?.textContent).toBe('A');
+    expect(row?.querySelector('.account-name')?.textContent).toBe('智能体甲');
+    expect(row?.querySelector('.account-identifier')?.textContent).toContain('local-A');
     expect(row?.textContent).toContain('Muse <蓝>');
     expect(row?.textContent).toContain('余额：37%');
     expect(row?.querySelector('img')?.getAttribute('src')).toBe(avatar);
     expect(row?.querySelector('img')?.getAttribute('alt')).toBe('');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('额度状态独立');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('Muse API 报告会话有效');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('资料部分缺失');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('保留本机资料');
     const otherRow = root.querySelector('.account-row[data-id="b"]');
     expect(otherRow?.textContent).not.toContain('37%');
     expect(otherRow?.querySelector('img')).toBeNull();
+    expect(otherRow?.textContent).not.toContain('智能体甲');
+    expect(root.innerHTML).not.toContain('untrusted.example.test');
+    const recent = root.querySelector('.recent-card[data-id="a"]')!;
+    expect(recent.getAttribute('aria-label')).toContain('智能体甲（local-A）');
+    expect(recent.querySelector('img')?.getAttribute('src')).toBe(avatar);
+    row!.querySelector('img')!.dispatchEvent(new Event('error'));
+    expect(row!.querySelector('img')).toBeNull();
+    expect(row!.querySelector('.avatar')?.textContent).toBe('智');
+    expect(recent.querySelector('img')).not.toBeNull();
+    const search = root.querySelector<HTMLInputElement>('.account-search')!;
+    search.value = 'LOCAL-A';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect([...root.querySelectorAll<HTMLElement>('.account-row')].map(item => item.dataset.id)).toEqual(['a']);
+    click(root, '.top-actions [data-action="dashboard"]');
+    await settle();
+    const [target, other] = root.querySelectorAll('.overview-account');
+    expect(target.textContent).toContain('智能体甲');
+    expect(target.querySelector('img')?.getAttribute('src')).toBe(avatar);
+    expect(other.textContent).not.toContain('local-A');
+    expect(other.querySelector('img')).toBeNull();
   });
 
   it('搜索和中文输入法组合期间不重建账号列表，组合结束后应用过滤', async () => {
@@ -434,11 +464,14 @@ describe('工作台错误与确认分支', () => {
   });
 });
 describe('工作台编辑与清理路径', () => {
-  it('编辑账号展示备注、提示同名并保存修剪后的名称', async () => {
+  it('从非当前账号编辑：旧邮箱回填，三个字段独立保存到原 UUID 且保留头像', async () => {
     await mount(true);
     const snapshot = baseSnapshot();
     snapshot.revision = 2;
     snapshot.activeAccountId = 'a';
+    const savedAvatar = 'data:image/png;base64,AA==';
+    snapshot.accounts[1].name = 'legacy@example.test';
+    Object.assign(snapshot.accounts[1], { avatarDataUrl: savedAvatar });
     snapshot.runtimes[1] = { accountId: 'b', lifecycle: 'background', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] };
     runtime.snapshot = snapshot;
     runtime.receive?.(snapshot);
@@ -447,17 +480,55 @@ describe('工作台编辑与清理路径', () => {
     root.querySelector<HTMLButtonElement>('#account-menu [data-action="edit-account"]')!.click();
     await settle();
     const form = root.querySelector<HTMLFormElement>('.dialog-form')!;
+    const identifier = form.querySelector<HTMLInputElement>('[name="accountIdentifier"]')!;
     const name = form.querySelector<HTMLInputElement>('#dialog-input')!;
-    expect(name.value).toBe('B');
+    expect([...form.querySelectorAll('label')].map(label => [label.htmlFor, label.textContent])).toEqual([
+      [identifier.id, '账号（可选）'], [name.id, '名称（必填）'], ['dialog-note', '备注（可选）'],
+    ]);
+    expect(identifier.value).toBe('legacy@example.test');
+    expect(identifier.required).toBe(false);
+    expect(name.value).toBe('legacy@example.test');
+    expect(name.required).toBe(true);
     expect(form.querySelector<HTMLTextAreaElement>('#dialog-note')?.value).toBe('work');
+    identifier.value = 'A';
+    identifier.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(root.querySelector('#dialog-hint')?.textContent).not.toContain('已有同名');
     name.value = 'A';
     name.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(root.querySelector('#dialog-hint')?.textContent).toContain('已有同名账号');
+    expect(root.querySelector('#dialog-hint')?.textContent).toContain('已有同名');
+    identifier.value = ' local-B ';
     name.value = ' Renamed ';
     (form.querySelector<HTMLTextAreaElement>('#dialog-note')!).value = ' note ';
     submit(form);
     await settle();
-    expect(runtime.actions.at(-1)).toEqual({ type: 'updateAccount', accountId: 'b', name: 'Renamed', note: 'note' });
+    expect(runtime.actions).toEqual([{ type: 'updateAccount', accountId: 'b', accountIdentifier: 'local-B', name: 'Renamed', note: 'note' }]);
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('Renamed');
+    const updatedAccount = { ...runtime.snapshot!.accounts[1], name: 'Renamed', note: 'note', accountIdentifier: 'local-B' };
+    const updated = { ...runtime.snapshot!, revision: runtime.snapshot!.revision + 1, accounts: runtime.snapshot!.accounts.map(account => account.id === 'b' ? updatedAccount : account) };
+    runtime.snapshot = updated;
+    runtime.receive?.(updated);
+    const updatedRow = root.querySelector('.account-row[data-id="b"]')!;
+    expect(updatedRow.querySelector('.account-name')?.textContent).toBe('Renamed');
+    expect(updatedRow.querySelector('.account-identifier')?.textContent).toContain('local-B');
+    expect(updatedRow.querySelector('img')?.getAttribute('src')).toBe(savedAvatar);
+  });
+
+  it('普通旧别名不回填为账号；仅填账号也不能绕过名称必填', async () => {
+    await mount(true);
+    click(root, '.account-menu-trigger[data-id="b"]');
+    click(root, '#account-menu [data-action="edit-account"]');
+    await settle();
+    const form = root.querySelector<HTMLFormElement>('.dialog-form')!;
+    const identifier = form.querySelector<HTMLInputElement>('[name="accountIdentifier"]')!;
+    expect(identifier.value).toBe('');
+    identifier.value = 'local-only';
+    const name = form.querySelector<HTMLInputElement>('#dialog-input')!;
+    name.value = '  ';
+    submit(form);
+    await settle();
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(name);
+    expect(runtime.actions).toEqual([]);
   });
 
   it('清理确认取消不执行命令，确认后重试且移除提示', async () => {

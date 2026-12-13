@@ -1,11 +1,11 @@
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import { escapeHtml as esc, icon } from '../ui/markup';
-import { isMuseTab, lifecycleLabels, quotaBalance, sessionLabels, workspaceCounts } from './workspace-state';
+import { accountAvatarDataUrl, accountLabel, displayAccountIdentifier, isBoundedPngDataUrl, isReadyMuseTab, lifecycleLabels, quotaBalance, sessionLabels, workspaceCounts } from './workspace-state';
 
 const heading = (eyebrow: string, title: string, note: string) => `<header class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1></div><span class="quiet-pill">${icon('shield')}${note}</span></header>`;
 
 export function accountAvatar(alias: string, avatar: string | null | undefined): string {
-  const image = avatar && avatar.length <= 10000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar)
+  const image = isBoundedPngDataUrl(avatar)
     ? `<img src="${esc(avatar)}" alt="" width="29" height="29" data-account-avatar>` : '';
   return `<span class="avatar" aria-hidden="true">${esc(Array.from(alias)[0] ?? 'M')}${image}</span>`;
 }
@@ -17,7 +17,9 @@ export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): st
     <div class="section-heading"><h2>最近使用</h2><span>不会在启动时自动加载网页</span></div>
     ${accounts.length ? `<div class="card-grid">${accounts.map(account => {
       const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
-      return `<button class="recent-card" data-action="select-account" data-id="${esc(account.id)}" ${ready ? '' : 'disabled'}><span class="card-top">${accountAvatar(account.name, runtime?.museProfile?.avatarDataUrl)}<small>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</small></span><strong>${esc(account.name)}</strong><span class="card-footer">打开工作空间 ${icon('forward')}</span></button>`;
+      const identifier = displayAccountIdentifier(account);
+      const label = accountLabel(account);
+      return `<button class="recent-card" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${esc(label)}" ${ready ? '' : 'disabled'}><span class="card-top">${accountAvatar(account.name, accountAvatarDataUrl(account, runtime?.museProfile?.avatarDataUrl))}<small>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</small></span><strong>${esc(account.name)}</strong>${identifier ? `<small class="recent-identifier">账号：${esc(identifier)}</small>` : ''}<span class="card-footer">打开工作空间 ${icon('forward')}</span></button>`;
     }).join('')}</div>` : `<div class="home-empty">${icon('plus')}<strong>${snapshot ? '还没有账号档案' : '等待原生工作区连接'}</strong><p>${snapshot ? '点击上方按钮，为第一个账号填写名称。此处没有预置演示账号。' : '普通浏览器只展示应用壳；请通过 Tauri 桌面应用管理账号。'}</p></div>`}
     <div class="section-heading"><h2>工作台说明</h2></div>
     <div class="notice-row"><span class="notice-icon">${icon('shield')}</span><div><strong>原页登录与外部授权分开验证</strong><p>Muse 电话/邮箱 → 验证码 → 可选两步验证，在该账号原标签完成；页面就绪不等于已登录。连接第三方应用的外部授权使用来源账号内的新标签；授权后标签可能自动关闭，结果以 Muse 原页为准，标签关闭不代表连接成功。普通外链也在来源账号内打开标签，不自动转到系统浏览器。新窗口能力不是普通登录的前置条件，真实登录、第三方授权、账号隔离与重启恢复仍需实测。</p></div><button class="text-button" data-action="dashboard">查看仪表盘 ${icon('forward')}</button></div>
@@ -43,9 +45,11 @@ export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true):
       const balance = quotaBalance(quota);
       const quotaText = balance.endsWith('%') ? `余量 ${balance}` : balance;
       const quotaDetail = quota?.safeMessage ?? (quota?.checkedAt ? new Date(quota.checkedAt).toLocaleString('zh-CN') : '');
-      const canRefresh = isMuseTab(activeTab);
+      const canRefresh = isReadyMuseTab(activeTab);
       const profile = runtime?.museProfile;
-      return `<tr><td><div class="overview-account">${accountAvatar(account.name, profile?.avatarDataUrl)}<div>${esc(account.name)}${profile?.displayName ? `<small>Muse：${esc(profile.displayName)}</small>` : ''}</div></div></td><td>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</td><td>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}</td><td>${esc(quotaText)}${quotaDetail ? `<small>${esc(quotaDetail)}</small>` : ''}</td><td>${snapshot.tabs.filter(tab => tab.accountId === account.id).length}</td><td><button type="button" class="text-button" data-action="refresh-quota" data-id="${esc(account.id)}" ${ready && canRefresh && quota?.state !== 'checking' ? '' : 'disabled'} title="${canRefresh ? '使用此账号当前 Muse 标签刷新额度' : '请先在此账号打开 Muse 主站标签'}">刷新额度</button></td></tr>`;
+      const identifier = displayAccountIdentifier(account);
+      const label = esc(accountLabel(account));
+      return `<tr><td><div class="overview-account">${accountAvatar(account.name, accountAvatarDataUrl(account, profile?.avatarDataUrl))}<div>${esc(account.name)}${identifier ? `<small>账号：${esc(identifier)}</small>` : ''}${profile?.displayName && profile.displayName !== account.name ? `<small>页面昵称：${esc(profile.displayName)}</small>` : ''}</div></div></td><td>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</td><td>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}</td><td>${esc(quotaText)}${quotaDetail ? `<small>${esc(quotaDetail)}</small>` : ''}</td><td>${snapshot.tabs.filter(tab => tab.accountId === account.id).length}</td><td><button type="button" class="text-button" data-action="refresh-quota" data-id="${esc(account.id)}" aria-label="刷新 ${label} 的额度" ${ready && canRefresh && quota?.state !== 'checking' ? '' : 'disabled'} title="${label}：${canRefresh ? '刷新此账号的额度' : '请打开 Muse 主站并等待页面就绪'}">刷新额度</button></td></tr>`;
     }).join('') : '<tr><td colspan="6" class="table-empty">暂无可显示的账号状态</td></tr>'}</tbody></table></div>
     <div class="notice-row gate-status"><span class="notice-icon">${icon('shield')}</span><div><strong>原生状态</strong><p>${snapshot ? esc(snapshot.gateStatus) : '尚未收到原生状态。'} · 不代表真实 Muse 认证与免重复登录已验证。</p></div></div></div>`;
 }
@@ -69,5 +73,5 @@ export function settingsPage(snapshot: WorkspaceSnapshot | null, updateStatus = 
       <footer class="settings-actions"><span class="settings-save-status" role="status"></span><button class="primary" type="submit">保存设置</button></footer>
     </form>
     ${cleanupPending ? '<section class="settings-card"><p>有账号浏览资料清理未完成；相关账号元数据已提交。可重试清理已移出账号列表的暂存资料。</p><button class="secondary" data-action="retry-profile-cleanup">重试资料清理</button></section>' : ''}
-    <div class="section-heading"><h2>当前功能边界</h2></div><section class="settings-card"><p class="boundary-copy">账号创建、名称与备注编辑、名称/备注搜索、原生网页标签、固定项目外链、本机设置保存、安全诊断和单账号资料删除已接入。历史按钮提交页面前进/后退请求，不显示可靠的引擎历史可用性。页面就绪不代表认证成功，真实账号隔离、第三方授权与会话恢复须单独验收。</p></section></div>`;
+    <div class="section-heading"><h2>当前功能边界</h2></div><section class="settings-card"><p class="boundary-copy">账号创建、本机账号标识、名称与备注的编辑和搜索、原生网页标签、固定项目外链、本机设置保存、安全诊断和单账号资料删除已接入。历史按钮提交页面前进/后退请求，不显示可靠的引擎历史可用性。页面就绪不代表认证成功，真实账号隔离、第三方授权与会话恢复须单独验收。</p></section></div>`;
 }

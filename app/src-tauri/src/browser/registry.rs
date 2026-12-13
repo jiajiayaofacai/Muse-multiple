@@ -21,13 +21,21 @@ pub(super) struct BrowserState {
     pub feature_store: Mutex<()>,
 }
 
+struct PendingAgentProfile {
+    nonce: String,
+    tab: String,
+    previous_name: String,
+    profile: MuseProfile,
+}
+
 pub(super) struct Registry {
     pub snapshot: Snapshot,
     pub opened: HashSet<String>,
     pub bounds: Option<ContentBounds>,
     pending_popups: HashSet<String>,
-    pending_session_probes: HashMap<String, (String, String)>,
+    pending_session_probes: HashMap<String, (String, String, bool)>,
     pending_quota_probes: HashMap<String, (String, String)>,
+    pending_agent_profiles: HashMap<String, PendingAgentProfile>,
     navigation_versions: HashMap<String, u64>,
     closing: HashSet<String>,
     diagnostic_seq: u64,
@@ -92,6 +100,7 @@ impl Registry {
             pending_popups: HashSet::new(),
             pending_session_probes: HashMap::new(),
             pending_quota_probes: HashMap::new(),
+            pending_agent_profiles: HashMap::new(),
             navigation_versions: HashMap::new(),
             closing: HashSet::new(),
             diagnostic_seq: 0,
@@ -135,6 +144,17 @@ impl Registry {
         tab: &str,
         nonce: &str,
     ) -> Result<(), AppError> {
+        // Only the bundled full-account probe returns agent-specific fields.
+        self.begin_session_probe_with_source(account, tab, nonce, true)
+    }
+
+    fn begin_session_probe_with_source(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+        agent_source: bool,
+    ) -> Result<(), AppError> {
         self.tab(account, tab)?;
         if !logic::canonical_id(nonce) || self.probing(account) {
             return Err(AppError::new(
@@ -155,8 +175,10 @@ impl Registry {
         runtime.vm_state = "unknown";
         runtime.muse_profile = None;
         runtime.quota = Some(super::quota::checking());
-        self.pending_session_probes
-            .insert(nonce.to_owned(), (account.to_owned(), tab.to_owned()));
+        self.pending_session_probes.insert(
+            nonce.to_owned(),
+            (account.to_owned(), tab.to_owned(), agent_source),
+        );
         self.changed();
         Ok(())
     }
@@ -170,12 +192,29 @@ impl Registry {
         if self
             .pending_session_probes
             .get(&result.nonce)
-            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
+            .is_none_or(|owner| {
+                owner.0 != account || owner.1 != tab || (result.agent_profile && !owner.2)
+            })
             || self.tab(account, tab).is_err()
         {
             return false;
         }
         self.pending_session_probes.remove(&result.nonce);
+        if result.agent_profile
+            && result.session_status == "confirmed"
+            && let Some(profile) = &result.profile
+            && let Ok(index) = self.account(account)
+        {
+            self.pending_agent_profiles.insert(
+                account.into(),
+                PendingAgentProfile {
+                    nonce: result.nonce,
+                    tab: tab.into(),
+                    previous_name: self.snapshot.accounts[index].name.clone(),
+                    profile: profile.clone(),
+                },
+            );
+        }
         if let Some(runtime) = self
             .snapshot
             .runtimes
@@ -230,10 +269,15 @@ impl Registry {
         }
     }
     fn probing(&self, account: &str) -> bool {
-        self.pending_session_probes
-            .values()
-            .chain(self.pending_quota_probes.values())
-            .any(|owner| owner.0 == account)
+        self.pending_agent_profiles.contains_key(account)
+            || self
+                .pending_session_probes
+                .values()
+                .any(|owner| owner.0 == account)
+            || self
+                .pending_quota_probes
+                .values()
+                .any(|owner| owner.0 == account)
     }
 
     pub(super) fn navigation_version(&self, tab: &str) -> u64 {
@@ -246,6 +290,13 @@ impl Registry {
     }
 
     pub fn cancel_probes(&mut self, account: &str, tab: &str) {
+        if self
+            .pending_agent_profiles
+            .get(account)
+            .is_some_and(|pending| pending.tab == tab)
+        {
+            self.pending_agent_profiles.remove(account);
+        }
         if let Some(nonce) = self
             .pending_session_probes
             .iter()
@@ -522,6 +573,7 @@ impl Registry {
             .retain(|_, owner| owner.0 != account);
         self.pending_quota_probes
             .retain(|_, owner| owner.0 != account);
+        self.pending_agent_profiles.remove(account);
         self.snapshot.accounts.remove(index);
         self.snapshot
             .runtimes
@@ -644,6 +696,67 @@ impl Registry {
     }
 }
 
+impl BrowserState {
+    // Off the WebView thread. All workspace account writers take operation before registry.
+    pub(super) fn save_agent_profile(&self, account: &str, nonce: &str) -> Result<(), AppError> {
+        let _writer = self.operation.lock().map_err(|_| super::busy())?;
+        let lock = || self.registry.lock().map_err(|_| super::busy());
+        let (accounts, index) = {
+            let mut r = lock()?;
+            if !r
+                .pending_agent_profiles
+                .get(account)
+                .is_some_and(|p| p.nonce == nonce)
+            {
+                return Ok(());
+            }
+            let Some(pending) = r.pending_agent_profiles.remove(account) else {
+                return Ok(());
+            };
+            if r.tab(account, &pending.tab).is_err() {
+                return Ok(());
+            }
+            let index = r.account(account)?;
+            let current = &r.snapshot.accounts[index];
+            let name = pending
+                .profile
+                .display_name
+                .filter(|name| current.name == pending.previous_name && name != &current.name);
+            let avatar = pending
+                .profile
+                .avatar_data_url
+                .filter(|url| current.avatar_data_url.as_ref() != Some(url));
+            if name.is_none() && avatar.is_none() {
+                return Ok(());
+            }
+            let mut accounts = r.snapshot.accounts.clone();
+            let entry = &mut accounts[index];
+            if let Some(name) = name {
+                if entry.account_identifier.is_none() {
+                    entry.account_identifier = logic::initial_account_identifier(&entry.name);
+                }
+                entry.name = name;
+            }
+            if let Some(avatar) = avatar {
+                entry.avatar_data_url = Some(avatar);
+            }
+            (accounts, index)
+        };
+        super::storage::save(&self.root, &accounts)?;
+        let mut r = lock()?;
+        let target = r.account(account)?;
+        let saved = &accounts[index];
+        let entry = &mut r.snapshot.accounts[target];
+        entry.name.clone_from(&saved.name);
+        entry
+            .account_identifier
+            .clone_from(&saved.account_identifier);
+        entry.avatar_data_url.clone_from(&saved.avatar_data_url);
+        r.changed();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,6 +773,8 @@ mod tests {
                     id: id.into(),
                     name: "合成账号".into(),
                     note: String::new(),
+                    account_identifier: None,
+                    avatar_data_url: None,
                     last_used_at: 0,
                     tags: Vec::new(),
                     group_name: None,
@@ -684,6 +799,121 @@ mod tests {
             r.select(account, Some(tab.into()));
         }
         r
+    }
+
+    fn profile_state() -> BrowserState {
+        let root = std::env::temp_dir().join(format!("muse-agent-{}", uuid::Uuid::new_v4()));
+        let mut r = two_accounts_with_tabs();
+        r.snapshot.accounts[0].name = "old@example.test".into();
+        BrowserState {
+            _instance_lock: super::super::storage::acquire_instance_lock(&root).unwrap(),
+            root,
+            #[cfg(windows)]
+            startup_proxy: ProxySettings::default(),
+            registry: Mutex::new(r),
+            operation: Mutex::new(()),
+            feature_store: Mutex::new(()),
+        }
+    }
+
+    fn agent_receipt(nonce: &str, name: &str, avatar: &str) -> logic::SessionProbeResult {
+        let mut url = tauri::Url::parse(&format!("muse-status://result/{nonce}")).unwrap();
+        url.query_pairs_mut().extend_pairs([
+            ("auth", "confirmed"),
+            ("workspace", "assigned"),
+            ("vm", "unknown"),
+            ("agentName", name),
+            ("agentAvatar", avatar),
+            ("state", "unknown"),
+            ("remaining", ""),
+            ("code", "unsupported"),
+        ]);
+        logic::parse_session_probe_url(url.as_str()).unwrap()
+    }
+
+    #[test]
+    fn confirmed_agent_fields_merge_independently_and_reload_without_reauthenticating() {
+        let state = profile_state();
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        {
+            let mut r = state.registry.lock().unwrap();
+            r.begin_session_probe_with_source(A, T, T, false).unwrap();
+            assert!(!r.complete_session_probe(
+                A,
+                T,
+                agent_receipt(T, "Viewer claiming agent", png)
+            ));
+            r.cancel_probes(A, T);
+            r.begin_session_probe(A, T, U).unwrap();
+            assert!(!r.complete_session_probe(B, U, agent_receipt(U, "Wrong owner", png)));
+            assert!(r.complete_session_probe(
+                A,
+                T,
+                agent_receipt(U, "  Agent One  ", "https://example.test/avatar")
+            ));
+            r.snapshot.accounts[0].note = "edited after receipt".into();
+            r.snapshot.accounts[1].name = "Other account".into();
+        }
+        state.save_agent_profile(A, B).unwrap();
+        assert!(!state.root.join("accounts.json").exists());
+        state.save_agent_profile(A, U).unwrap();
+        {
+            let mut r = state.registry.lock().unwrap();
+            assert_eq!(r.snapshot.accounts[0].name, "Agent One");
+            assert!(r.snapshot.accounts[0].avatar_data_url.is_none());
+            r.begin_session_probe(A, T, B).unwrap();
+            assert!(r.complete_session_probe(A, T, agent_receipt(B, " ", png)));
+        }
+        state.save_agent_profile(A, B).unwrap();
+        let cold = Registry::new(super::super::storage::load(&state.root).unwrap());
+        let saved = &cold.snapshot.accounts[0];
+        assert_eq!(saved.name, "Agent One");
+        assert_eq!(saved.note, "edited after receipt");
+        assert_eq!(
+            saved.account_identifier.as_deref(),
+            Some("old@example.test")
+        );
+        assert_eq!(saved.avatar_data_url.as_deref(), Some(png));
+        assert_eq!(cold.snapshot.accounts[1].name, "Other account");
+        assert_eq!(cold.snapshot.runtimes[0].session_status, "unknown");
+        let root = state.root.clone();
+        drop(state);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_or_deleted_profile_write_never_publishes_an_unsaved_account() {
+        let state = profile_state();
+        let path = state.root.join("accounts.json");
+        std::fs::write(&path, b"malformed synthetic metadata").unwrap();
+        {
+            let mut r = state.registry.lock().unwrap();
+            r.begin_session_probe_with_source(A, T, U, true).unwrap();
+            assert!(r.complete_session_probe(A, T, agent_receipt(U, "Agent One", "")));
+        }
+        assert!(state.save_agent_profile(A, U).is_err());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"malformed synthetic metadata"
+        );
+        {
+            let mut r = state.registry.lock().unwrap();
+            assert_eq!(r.snapshot.accounts[0].name, "old@example.test");
+            assert!(r.snapshot.accounts[0].account_identifier.is_none());
+            r.begin_session_probe_with_source(A, T, B, true).unwrap();
+            assert!(r.complete_session_probe(A, T, agent_receipt(B, "Late", "")));
+            assert!(r.forget_tab(A, T));
+            r.forget_account(A).unwrap();
+        }
+        state.save_agent_profile(A, B).unwrap();
+        assert!(state.registry.lock().unwrap().account(A).is_err());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"malformed synthetic metadata"
+        );
+        let root = state.root.clone();
+        drop(state);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -795,14 +1025,20 @@ mod tests {
     }
 
     #[test]
-    fn account_probe_reports_quota_for_the_owning_tab_without_renaming_the_account() {
+    fn viewer_profile_stays_transient_and_never_renames_or_cross_updates_accounts() {
         let mut registry = two_accounts_with_tabs();
-        let alias = registry.snapshot.accounts[0].name.clone();
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        registry.snapshot.accounts[0].name = "owner@example.test".into();
+        registry.snapshot.accounts[0].note = "manual note".into();
+        registry.snapshot.accounts[0].avatar_data_url = Some(png.into());
+        registry.snapshot.accounts[1].account_identifier = Some("other@example.test".into());
+        let other_before = serde_json::to_value(&registry.snapshot.accounts[1]).unwrap();
         registry.begin_session_probe(A, T, U).unwrap();
         let result = || {
             logic::parse_session_probe_url(&format!(
-            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
-        )).expect("valid combined probe result")
+                "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
+            ))
+            .expect("valid combined probe result")
         };
         assert!(!registry.complete_session_probe(B, U, result()));
         assert!(registry.complete_session_probe(A, T, result()));
@@ -814,8 +1050,44 @@ mod tests {
         );
         assert!(data["runtimes"][1].get("museProfile").is_none());
         assert!(data["runtimes"][1].get("quota").is_none());
-        assert_eq!(registry.snapshot.accounts[0].name, alias);
+        assert_eq!(registry.snapshot.accounts[0].name, "owner@example.test");
+        assert_eq!(registry.snapshot.accounts[0].note, "manual note");
+        assert!(registry.snapshot.accounts[0].account_identifier.is_none());
+        assert_eq!(
+            registry.snapshot.accounts[0].avatar_data_url.as_deref(),
+            Some(png)
+        );
+        assert_eq!(
+            serde_json::to_value(&registry.snapshot.accounts[1]).unwrap(),
+            other_before
+        );
         assert!(!registry.complete_session_probe(A, T, result()));
+    }
+
+    #[test]
+    fn reauthentication_receipt_invalidates_runtime_but_preserves_persisted_account_fields() {
+        let mut registry = two_accounts_with_tabs();
+        registry.snapshot.accounts[0].name = "owner@example.test".into();
+        registry.snapshot.accounts[0].account_identifier = Some("owner@example.test".into());
+        registry.snapshot.accounts[0].avatar_data_url = Some(
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=".into(),
+        );
+        let account_before = serde_json::to_value(&registry.snapshot.accounts[0]).unwrap();
+        registry.begin_session_probe(A, T, U).unwrap();
+        let result = logic::parse_session_probe_url(&format!(
+            "muse-status://result/{U}?auth=reauthRequired&workspace=unknown&vm=unknown&name=Muse+User&avatar=&state=unknown&remaining=&code=reauth"
+        ))
+        .unwrap();
+        assert!(registry.complete_session_probe(A, T, result));
+        assert_eq!(
+            registry.snapshot.runtimes[0].session_status,
+            "reauthRequired"
+        );
+        assert!(registry.snapshot.runtimes[0].muse_profile.is_none());
+        assert_eq!(
+            serde_json::to_value(&registry.snapshot.accounts[0]).unwrap(),
+            account_before
+        );
     }
 
     #[test]
@@ -847,6 +1119,8 @@ mod tests {
             id: A.into(),
             name: "合成账号".into(),
             note: String::new(),
+            account_identifier: None,
+            avatar_data_url: None,
             last_used_at: 0,
             tags: Vec::new(),
             group_name: None,
@@ -1205,6 +1479,8 @@ mod tests {
             id: A.into(),
             name: "合成账号".into(),
             note: String::new(),
+            account_identifier: None,
+            avatar_data_url: None,
             last_used_at: 0,
             tags: Vec::new(),
             group_name: None,
@@ -1243,6 +1519,8 @@ mod tests {
                     id: id.into(),
                     name: "合成账号".into(),
                     note: String::new(),
+                    account_identifier: None,
+                    avatar_data_url: None,
                     last_used_at: 0,
                     tags: Vec::new(),
                     group_name: None,

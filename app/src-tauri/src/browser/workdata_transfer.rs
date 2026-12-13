@@ -865,12 +865,19 @@ pub async fn workdata_export(
             return Err(invalid());
         }
         identity::pairing_code(&vault.device_id, &vault.identity, &unlock)?;
-        let known = super::snapshot(app)?
-            .accounts
-            .into_iter()
-            .map(|account| account.id)
-            .collect::<HashSet<_>>();
-        let payload = checked_export_payload(&payload_json, &known)?;
+        let accounts = super::snapshot(app)?.accounts;
+        let known = accounts.iter().map(|account| account.id.clone()).collect();
+        let mut payload = checked_export_payload(&payload_json, &known)?;
+        // A legacy display label may itself be an email or a private local identifier.
+        let private: HashSet<_> = accounts
+            .iter()
+            .filter_map(|account| account.account_identifier.as_deref())
+            .collect();
+        for entry in &mut payload.accounts {
+            if entry.account_name.contains('@') || private.contains(entry.account_name.trim()) {
+                entry.account_name = "本地账号".into();
+            }
+        }
         let binding = Binding {
             source_device_id: vault.device_id.clone(),
             target_device_id,

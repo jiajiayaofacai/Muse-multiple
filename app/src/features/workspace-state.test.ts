@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { accountName, navigationUrl, acceptSnapshot, workspaceCounts, accountNewWindowDiagnostic } from './workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountProbeMessage, displayAccountIdentifier, navigationUrl, acceptSnapshot, workspaceCounts, accountNewWindowDiagnostic } from './workspace-state';
 
 const snapshot = (revision: number): WorkspaceSnapshot => ({
   revision, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -18,6 +18,46 @@ describe('账号名称', () => {
   });
   it('允许同名；名称不作为存储身份', () => {
     expect(accountName('同名')).toEqual(accountName(' 同名 '));
+  });
+});
+
+describe('独立账号资料输入与显示', () => {
+  it('账号标识可选且独立修剪，不覆盖必填名称或备注', () => {
+    expect(accountIdentifierInput('  owner@example.test  ')).toEqual({ ok: true, value: 'owner@example.test' });
+    expect(accountIdentifierInput('   ')).toEqual({ ok: true, value: '' });
+    expect(accountMetadata(' 新名称 ', ' 本地备注 ')).toEqual({ ok: true, name: '新名称', note: '本地备注' });
+    expect(accountMetadata(' ', '')).toMatchObject({ ok: false });
+  });
+
+  it('只把旧邮箱名称兼容显示为标识，不把普通别名冒充标识', () => {
+    expect(displayAccountIdentifier({ name: 'owner@example.test' })).toBe('owner@example.test');
+    expect(displayAccountIdentifier({ name: '工作账号' })).toBe('');
+    expect(displayAccountIdentifier({ name: '工作账号', accountIdentifier: ' muse-id ' })).toBe('muse-id');
+    expect(displayAccountIdentifier({ name: 'old@example.test', accountIdentifier: '' })).toBe('');
+  });
+
+  it('头像只接收有界 PNG，并优先持久化头像；profile 仅作回退', () => {
+    const avatar = 'data:image/png;base64,AA==';
+    expect(accountAvatarDataUrl({ name: 'A', avatarDataUrl: avatar }, 'data:image/png;base64,Ag==')).toBe(avatar);
+    expect(accountAvatarDataUrl({ name: 'A' }, 'data:image/png;base64,Ag==')).toBe('data:image/png;base64,Ag==');
+    expect(accountAvatarDataUrl({ name: 'A', avatarDataUrl: 'data:image/svg+xml;base64,AA==' })).toBeNull();
+    expect(accountAvatarDataUrl({ name: 'A' }, `data:image/png;base64,${'A'.repeat(10000)}`)).toBeNull();
+  });
+
+  it('探测结果关联目标账号并将登录、资料和额度状态分开描述', () => {
+    const state = snapshot(1);
+    state.accounts = [{ id: 'a', name: 'Alice', note: '', lastUsedAt: 0 }, { id: 'b', name: 'Bob', note: '', lastUsedAt: 0 }];
+    state.runtimes = [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'unknown', remainingPercent: null, checkedAt: null, safeMessage: '额度暂不可用' } }];
+    expect(accountProbeMessage(state, 'a')).toContain('账号「Alice」');
+    expect(accountProbeMessage(state, 'a')).toContain('资料部分缺失');
+    expect(accountProbeMessage(state, 'a')).not.toContain('额度暂不可用');
+    expect(accountProbeMessage(state, 'b')).toContain('暂不能确认');
+    expect(accountProbeMessage(state, 'b')).toContain('已就绪的 Muse 主站页面');
+    state.runtimes[0].museProfile = { displayName: '页面名称', avatarDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==' };
+    expect(accountProbeMessage(state, 'a')).toContain('页面已返回名称和头像');
+    expect(accountProbeMessage(state, 'a')).not.toContain('部分缺失');
+    state.runtimes[0].sessionStatus = 'reauthRequired';
+    expect(accountProbeMessage(state, 'a')).toContain('请在此账号的 Muse 页重新登录');
   });
 });
 

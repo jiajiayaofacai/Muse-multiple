@@ -286,6 +286,8 @@ mod tests {
                 name: "synthetic".into(),
                 note: String::new(),
                 last_used_at: 0,
+                account_identifier: None,
+                avatar_data_url: None,
                 tags: vec![],
                 group_name: None,
                 pinned: false,

@@ -20,6 +20,65 @@ pub(crate) fn account_note(input: &str) -> Result<String, &'static str> {
     Ok(note.to_owned())
 }
 
+pub(super) fn account_identifier(input: &str) -> Result<Option<String>, &'static str> {
+    let identifier = input.trim();
+    if identifier.is_empty() {
+        return Ok(None);
+    }
+    if identifier.chars().count() > 254 || identifier.chars().any(char::is_control) {
+        return Err("账号标识最多 254 个字符，且不能含控制字符");
+    }
+    Ok(Some(identifier.to_owned()))
+}
+
+pub(super) fn initial_account_identifier(name: &str) -> Option<String> {
+    let name = name.trim();
+    let (local, domain) = name.split_once('@')?;
+    if local.is_empty()
+        || local.len() > 64
+        || local.contains('@')
+        || !local
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'))
+    {
+        return None;
+    }
+    let labels = domain.split('.').collect::<Vec<_>>();
+    if labels.len() < 2
+        || labels.iter().any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || !label.as_bytes()[0].is_ascii_alphanumeric()
+                || !label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+        || name.len() > 254
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+pub(super) fn updated_account_identifier(
+    old_name: &str,
+    old_identifier: Option<&str>,
+    new_name: &str,
+    requested: Option<&str>,
+) -> Result<Option<String>, &'static str> {
+    if let Some(requested) = requested {
+        return account_identifier(requested);
+    }
+    if let Some(identifier) = old_identifier {
+        return account_identifier(identifier);
+    }
+    if old_name != new_name {
+        return Ok(initial_account_identifier(old_name));
+    }
+    Ok(None)
+}
+
 pub(crate) fn canonical_id(input: &str) -> bool {
     let bytes = input.as_bytes();
     bytes.len() == 36
@@ -196,6 +255,7 @@ pub(super) struct SessionProbeResult {
     pub workspace_status: &'static str,
     pub vm_state: &'static str,
     pub profile: Option<super::model::MuseProfile>,
+    pub agent_profile: bool,
     pub quota: super::model::AccountQuota,
 }
 
@@ -256,16 +316,29 @@ pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
         "unknown" => "unknown",
         _ => return None,
     };
-    let display_name = account_name(values.get("name")?)
+    // The legacy name/avatar pair may come from auth/check or the account menu.
+    // Only the agent-specific pair is eligible for local account metadata.
+    let (raw_name, raw_avatar, agent_fields) = match (
+        values.get("agentName"),
+        values.get("agentAvatar"),
+        values.get("name"),
+        values.get("avatar"),
+    ) {
+        (Some(name), Some(avatar), None, None) => (name, avatar, true),
+        (None, None, Some(name), Some(avatar)) => (name, avatar, false),
+        _ => return None,
+    };
+    let display_name = account_name(raw_name)
         .ok()
         .filter(|name| !name.contains('@'));
-    let avatar_data_url = validated_avatar(values.get("avatar")?);
-    let profile = (session_status != "reauthRequired"
+    let avatar_data_url = validated_avatar(raw_avatar.trim());
+    let profile = (session_status == "confirmed"
         && (display_name.is_some() || avatar_data_url.is_some()))
     .then_some(super::model::MuseProfile {
         display_name,
         avatar_data_url,
     });
+    let agent_profile = agent_fields && profile.is_some();
     let mut quota = super::quota::parse_fields(
         values.get("state")?,
         values.get("remaining")?,
@@ -281,11 +354,12 @@ pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
         workspace_status,
         vm_state,
         profile,
+        agent_profile,
         quota,
     })
 }
 
-fn validated_avatar(input: &str) -> Option<String> {
+pub(super) fn validated_avatar(input: &str) -> Option<String> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     if input.len() > 10_000 {
         return None;
@@ -301,6 +375,14 @@ fn validated_avatar(input: &str) -> Option<String> {
     let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
     let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
     ((1..=64).contains(&width) && (1..=64).contains(&height)).then(|| input.to_owned())
+}
+
+pub(super) fn valid_account_identifier(input: &str) -> bool {
+    account_identifier(input).is_ok_and(|value| value.as_deref() == Some(input))
+}
+
+pub(super) fn valid_avatar(input: &str) -> bool {
+    validated_avatar(input).is_some()
 }
 
 #[cfg(test)]
@@ -355,6 +437,61 @@ mod tests {
         assert!(account_name(" \t ").is_err());
         assert!(account_name("a\nb").is_err());
         assert!(account_name(&"字".repeat(81)).is_err());
+    }
+
+    #[test]
+    fn account_identifier_is_private_metadata_trimmed_and_migrated_only_from_clear_emails() {
+        assert_eq!(
+            initial_account_identifier("person+studio@example.test"),
+            Some("person+studio@example.test".into())
+        );
+        for alias in [
+            "Team Muse",
+            "user@localhost",
+            "a@@example.test",
+            "name@bad..test",
+        ] {
+            assert_eq!(initial_account_identifier(alias), None, "{alias}");
+        }
+        assert_eq!(
+            updated_account_identifier("owner@example.test", None, "Muse Agent", None),
+            Ok(Some("owner@example.test".into()))
+        );
+        assert_eq!(
+            updated_account_identifier("My Alias", None, "Muse Agent", None),
+            Ok(None)
+        );
+        assert_eq!(
+            updated_account_identifier("Old name", Some("saved@example.test"), "New name", None),
+            Ok(Some("saved@example.test".into()))
+        );
+        assert_eq!(
+            updated_account_identifier("Old name", None, "New name", Some("  id-42  ")),
+            Ok(Some("id-42".into()))
+        );
+        assert_eq!(
+            updated_account_identifier("Old name", Some("saved"), "New name", Some("  ")),
+            Ok(None)
+        );
+        assert!(account_identifier(&"x".repeat(255)).is_err());
+        assert!(account_identifier("bad\nidentifier").is_err());
+    }
+
+    #[test]
+    fn persisted_avatar_accepts_only_small_png_data_urls() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        assert!(valid_avatar(png));
+        for unsafe_avatar in [
+            "https://muse.ai/avatar.png",
+            "data:image/jpeg;base64,AAAA",
+            "",
+        ] {
+            assert!(!valid_avatar(unsafe_avatar), "{unsafe_avatar}");
+        }
+        assert!(!valid_avatar(&format!(
+            "data:image/png;base64,{}",
+            "A".repeat(10_000)
+        )));
     }
 
     #[test]

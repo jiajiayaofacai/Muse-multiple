@@ -19,7 +19,8 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             account_id,
             name,
             note,
-        } => update_account(app, &account_id, name, note),
+            account_identifier,
+        } => update_account(app, &account_id, name, note, account_identifier),
         Action::UpdateAccountOrganization { entries } => update_account_organization(app, entries),
         Action::UpdateSettings { settings, .. } => update_settings(app, settings),
         Action::DeleteAccount { account_id } => delete_account(app, &account_id),
@@ -294,6 +295,8 @@ pub(super) fn create_account(
     let duplicate = accounts.iter().any(|a| a.name == name);
     accounts.push(Account {
         id: id.clone(),
+        account_identifier: super::logic::initial_account_identifier(&name),
+        avatar_data_url: None,
         name,
         note,
         last_used_at: 0,
@@ -333,6 +336,7 @@ fn update_account(
     account: &str,
     name: String,
     note: String,
+    requested_identifier: Option<String>,
 ) -> Result<(), AppError> {
     let name = super::logic::account_name(&name)
         .map_err(|message| AppError::new("invalid_name", message))?;
@@ -343,11 +347,19 @@ fn update_account(
         let r = registry::lock(app)?;
         let index = r.account(account)?;
         let mut accounts = r.snapshot.accounts.clone();
+        let account_identifier = super::logic::updated_account_identifier(
+            &accounts[index].name,
+            accounts[index].account_identifier.as_deref(),
+            &name,
+            requested_identifier.as_deref(),
+        )
+        .map_err(|message| AppError::new("invalid_account_identifier", message))?;
         let duplicate = accounts
             .iter()
             .any(|entry| entry.id != account && entry.name == name);
         accounts[index].name = name;
         accounts[index].note = note;
+        accounts[index].account_identifier = account_identifier;
         (accounts, duplicate)
     };
     storage::save(&state.root, &accounts)?;

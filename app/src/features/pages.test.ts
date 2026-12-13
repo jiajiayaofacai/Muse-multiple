@@ -57,6 +57,34 @@ describe('阶段标记文案', () => {
     expect(dashboard).toContain('不代表真实 Muse 认证与免重复登录已验证');
   });
 });
+
+describe('最近账号卡片与仪表盘资料', () => {
+  it('用持久化账号名、标识和有界头像渲染，并拒绝 runtime 外链头像', () => {
+    const avatar = 'data:image/png;base64,AA==';
+    const account = Object.assign(
+      { id: 'a', name: '智能体甲', note: '', lastUsedAt: 5 },
+      { accountIdentifier: 'agent-A', avatarDataUrl: avatar },
+    );
+    const state: WorkspaceSnapshot = {
+      ...snapshot,
+      accounts: [account],
+      runtimes: [{
+        accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [],
+        museProfile: { displayName: '用户昵称', avatarDataUrl: 'https://avatar.example.test/user.png' },
+      }],
+    };
+    const home = homePage(state, true);
+    const dashboard = dashboardPage(state);
+    expect(home).toContain('aria-label="打开账号 智能体甲（agent-A）"');
+    expect(home).toContain('<strong>智能体甲</strong>');
+    expect(home).toContain(`src="${avatar}"`);
+    expect(dashboard).toContain('智能体甲');
+    expect(dashboard).toContain('账号：agent-A');
+    expect(dashboard).toContain('页面昵称：用户昵称');
+    expect(dashboard).toContain(`src="${avatar}"`);
+    expect(home + dashboard).not.toContain('avatar.example.test');
+  });
+});
 const accountStatusSnapshot: WorkspaceSnapshot = {
   ...snapshot,
   accounts: [{ id: 'a', name: 'A', note: '', lastUsedAt: 0 }],

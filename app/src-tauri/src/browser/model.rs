@@ -6,6 +6,10 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_identifier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_data_url: Option<String>,
     pub last_used_at: u64,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -203,6 +207,8 @@ pub enum Action {
         account_id: String,
         name: String,
         note: String,
+        #[serde(default)]
+        account_identifier: Option<String>,
     },
     UpdateAccountOrganization {
         entries: Vec<AccountOrganizationUpdate>,
@@ -360,5 +366,49 @@ mod proxy_compat_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod account_identity_compat_tests {
+    use super::*;
+
+    #[test]
+    fn update_account_accepts_legacy_omission_and_exposes_identity_fields_in_camel_case() {
+        let legacy: Action = serde_json::from_str(
+            r#"{"type":"updateAccount","accountId":"6ee7080e-e0ba-4a70-bd01-df306c2d351f","name":"Agent","note":"kept"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            legacy,
+            Action::UpdateAccount {
+                account_identifier: None,
+                ..
+            }
+        ));
+
+        let updated: Action = serde_json::from_str(
+            r#"{"type":"updateAccount","accountId":"6ee7080e-e0ba-4a70-bd01-df306c2d351f","name":"Agent","note":"kept","accountIdentifier":"owner@example.test"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            updated,
+            Action::UpdateAccount { account_identifier: Some(ref value), .. }
+                if value == "owner@example.test"
+        ));
+
+        let account: Account = serde_json::from_str(
+            r#"{"id":"6ee7080e-e0ba-4a70-bd01-df306c2d351f","name":"Agent","note":"kept","lastUsedAt":0,"tags":[],"groupName":null,"pinned":false,"sortOrder":0}"#,
+        )
+        .unwrap();
+        assert!(account.account_identifier.is_none());
+        assert!(account.avatar_data_url.is_none());
+        let mut account = account;
+        account.account_identifier = Some("owner@example.test".into());
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        account.avatar_data_url = Some(png.into());
+        let serialized = serde_json::to_value(account).unwrap();
+        assert_eq!(serialized["accountIdentifier"], "owner@example.test");
+        assert_eq!(serialized["avatarDataUrl"], png);
     }
 }

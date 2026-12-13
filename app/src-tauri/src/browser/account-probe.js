@@ -8,7 +8,8 @@
   const blankSession = { auth: 'error', workspace: 'unknown', vm: 'unknown', name: '', avatar: '' };
   const unknownQuota = code => ({ state: 'unknown', remaining: '', code });
   const knownQuota = (state, remaining = '') => ({ state, remaining, code: '' });
-  const session = blankSession;
+  const session = { ...blankSession };
+  let currentAgent = false;
   let quota = unknownQuota('timeout');
   let sent = false;
   const report = () => {
@@ -17,29 +18,108 @@
     clearTimeout(timer);
     controller.abort();
     if (location.origin !== origin) return;
-    const fields = full ? { ...session, ...(session.auth === 'reauthRequired' ? unknownQuota('reauth') : quota) } : quota;
+    if (full && (session.name || session.avatar) && !profilePage()) session.name = session.avatar = '';
+    const { name, avatar, ...status } = session;
+    const identity = currentAgent && session.auth === 'confirmed' && (name || avatar)
+      ? { agentName: name, agentAvatar: avatar } : { name, avatar };
+    const fields = full ? { ...status, ...identity, ...(session.auth === 'reauthRequired' ? unknownQuota('reauth') : quota) } : quota;
     location.href = `muse-${full ? 'status' : 'quota'}://result/${nonce}?${new URLSearchParams(fields)}`;
   };
   const timer = setTimeout(report, 12000);
 
+  function profilePage() {
+    return location.origin === origin && !/(?:^|\/)(?:log-?in|sign-?in|sign-?up|log-?out|auth|oauth2?)(?:\/|$)/i.test(location.pathname) &&
+      !document.querySelector('[data-testid="login-page"], [data-testid="login-form"], form[action="/login"], input[type="password"], input[autocomplete="one-time-code"]');
+  }
   const profileName = value => {
     if (typeof value !== 'string') return '';
     const name = value.trim();
-    return name && Array.from(name).length <= 80 && !/[@\u0000-\u001f\u007f-\u009f]/u.test(name) ? name : '';
+    const normalized = name.normalize('NFKC');
+    if (!name || Array.from(name).length > 80 || /[@\u0000-\u001f\u007f-\u009f]/u.test(normalized) ||
+        /^(?:https?:\/\/|data:|blob:|tel:|mailto:)/i.test(normalized) ||
+        (/\p{Nd}/u.test(normalized) && /^[\p{Nd}\s+().*#x•…\p{Pd}]+$/iu.test(normalized))) return '';
+    return name;
   };
+  function avatarSource(value, loaded = false) {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    // Local image sources are only for repainting a loaded, owner-scoped element. Never fetch or forward them.
+    if (loaded && value.length <= 10000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
+    if (value.length > 3000) return '';
+    try {
+      const url = new URL(value, origin);
+      if (loaded && url.protocol === 'blob:' && url.origin === origin) return url.href;
+      const host = url.hostname;
+      return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+        (host === 'muse.ai' || host.endsWith('.fbcdn.net') || host.endsWith('.cdninstagram.com') || host.endsWith('.fbsbx.com')) ? url.href : '';
+    } catch (_) { return ''; }
+  }
+  // Used for comparison within this invocation only; IDs are never reported or used to construct requests.
+  const agentId = value => typeof value === 'string' && value.trim() ? value.trim() : Number.isSafeInteger(value) ? String(value) : '';
   function readProfile(body) {
-    for (const root of [body, body?.data]) {
-      if (!root || typeof root !== 'object') continue;
-      // Never search linked/saved accounts or arbitrary nested content for a profile.
-      for (const profile of [root.muse_profile, root.museProfile, root.viewer, root.user, root.profile, root.account?.muse_profile, root.account?.user, root]) {
-        if (!profile || Array.isArray(profile) || typeof profile !== 'object') continue;
-        const url = [profile.profile_picture_url, profile.profile_pic_url, profile.profilePictureUrl, profile.avatar_url, profile.avatarUrl, profile.picture].find(value => typeof value === 'string');
-        const name = [profile.display_name, profile.displayName, profile.full_name, profile.fullName,
-          profile !== root || url || profile.user_id || profile.userId ? profile.name : undefined].map(profileName).find(Boolean) || '';
-        if ((name || url) && (profile !== root || profile.user_id || profile.userId || (name && url))) return { name, url };
+    const roots = [body, body?.data].filter(root => root && typeof root === 'object' && !Array.isArray(root));
+    const expected = roots.map(root => agentId(root.current_agent_id ?? root.currentAgentId)).find(Boolean);
+    function record(p, siteOnly = false) {
+      if (!p || typeof p !== 'object' || Array.isArray(p) || p.is_current === false || p.isCurrent === false ||
+          [p.type, p.kind, p.role].some(tag => typeof tag === 'string' && /^(?:human|user|viewer|member)$/i.test(tag))) return null;
+      const id = agentId(p.agent_id ?? p.agentId ?? p.id);
+      if (expected && id && expected !== id) return null;
+      const name = [p.display_name, p.displayName, p.public_name, p.publicName, p.name].map(profileName).find(Boolean) || '';
+      const url = [p.avatar_url, p.avatarUrl, p.profile_picture_url, p.profilePictureUrl, p.profile_pic_url, p.picture]
+        .map(value => avatarSource(value)).find(Boolean) || '';
+      return { name, url, id, siteOnly };
+    }
+    // These are singleton slots of the two existing account checks, not a recursive search for people or agents.
+    for (const key of ['current_agent', 'currentAgent', 'assigned_agent', 'assignedAgent', 'muse_agent', 'museAgent', 'agent_profile', 'agentProfile', 'agent']) {
+      for (const root of roots) {
+        const agent = record(root[key] ?? root.account?.[key]);
+        if (agent) return agent;
       }
     }
-    return { name: '', url: undefined };
+    if (expected) return { name: '', url: '', id: expected, siteOnly: false };
+    // Compatibility with the existing explicit Muse site profile. Never use a human profile as its fallback.
+    if (roots.some(root => root.viewer || root.user || root.account?.user)) return null;
+    for (const root of roots) {
+      const site = record(root.muse_profile ?? root.museProfile ?? root.account?.muse_profile, true);
+      if (site) return site;
+    }
+    return null;
+  }
+  function accountAgentControl() {
+    const shell = document.querySelector('[data-hatch-boot-surface]');
+    if (!shell) return null;
+    const controls = '[data-testid="account-menu-button"], [data-testid="profile-menu-trigger"], [data-testid="account-agent-profile"], [data-testid="current-agent-profile"]';
+    const excluded = '[hidden], [inert], [aria-hidden="true"], [data-message-role], [role="log"], [role="listbox"], [role="option"], [data-testid="group-member"], [data-testid="group-members"], [data-testid="hatch-side-chats-panel-shell"], [class*="hatch-chat-groupable-bubble"]';
+    const shown = el => !el.closest(excluded) && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+    let found = null;
+    for (const control of shell.querySelectorAll(controls)) {
+      if (!shown(control)) continue;
+      const fields = selector => Array.from(control.querySelectorAll(selector)).filter(el => el.closest(controls) === control && shown(el));
+      const names = fields('[data-testid="agent-name"], [data-agent-name]');
+      const images = fields('img[data-testid="agent-avatar"], img[data-agent-avatar], [data-testid="agent-avatar"] > img');
+      if (names.length > 1 || images.length > 1) return null;
+      const label = names[0];
+      const name = profileName(control.getAttribute('data-agent-name')) || profileName(label?.getAttribute('data-agent-name')) ||
+        (label?.childElementCount === 0 ? profileName(label.textContent) : '');
+      const image = images[0];
+      const url = avatarSource(image?.currentSrc || image?.src, image?.complete);
+      if (!name && !url) continue;
+      if (found) return null; // No first-member/first-visible-profile heuristic.
+      found = { name, url, image, id: agentId(control.getAttribute('data-agent-id')), siteOnly: false };
+    }
+    return found;
+  }
+  function combine(first, other) {
+    if (!first || !other) return first || other;
+    if (first.siteOnly !== other.siteOnly) return first.siteOnly ? other : first;
+    // A name alone cannot override conflicting IDs. With no common key, never splice fields from two records.
+    const bothIds = first.id && other.id;
+    const bothNames = first.name && other.name;
+    if ((bothIds && first.id !== other.id) || (bothNames && first.name !== other.name)) return first;
+    const sameURL = first.url && first.url === other.url;
+    if (!bothIds && !sameURL) return first.name || first.url || first.id ? first : other;
+    const url = first.url || other.url;
+    const image = first.image || ((bothIds || url === other.url) && other.url ? other.image : null);
+    return { ...first, name: first.name || other.name, id: first.id || other.id, url, image };
   }
   function thumbnail(image) {
     const width = image.naturalWidth ?? image.width;
@@ -55,17 +135,13 @@
     return png.length <= 10000 && png.startsWith('data:image/png;base64,') ? png : '';
   }
   async function readAvatar(url, image) {
-    if (image?.complete) {
+    if (image?.complete && avatarSource(image.currentSrc || image.src, true)) {
       try { const png = thumbnail(image); if (png) return png; } catch (_) { /* May be cross-origin. */ }
     }
-    if (!url || url.length > 3000) return '';
+    if (!url || !url.startsWith('https://')) return '';
     let bitmap;
     try {
-      const target = new URL(url, origin);
-      const host = target.hostname;
-      if (target.protocol !== 'https:' || target.username || target.password || target.port ||
-          !(host === 'muse.ai' || host.endsWith('.fbcdn.net') || host.endsWith('.cdninstagram.com') || host.endsWith('.fbsbx.com'))) return '';
-      const response = await request(target, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const response = await request(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
       const type = response.headers.get('content-type')?.split(';')[0]?.toLowerCase();
       if (!response.ok || !['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].includes(type) ||
           Number(response.headers.get('content-length')) > 1048576) return '';
@@ -86,10 +162,11 @@
     finally { bitmap?.close(); }
   }
   async function readAccount() {
-    let profile = {};
+    const reauth = () => { Object.assign(session, blankSession, { auth: 'reauthRequired' }); report(); };
+    let assigned = null;
     try {
       const response = await request('/api/session');
-      if (response.status === 401) { session.auth = 'reauthRequired'; report(); return; }
+      if (response.status === 401) return reauth();
       session.auth = 'unavailable';
       if (response.ok) {
         const body = await response.json();
@@ -97,30 +174,46 @@
           session.auth = 'confirmed';
           session.workspace = 'assigned';
           if (['RUNNING', 'STOPPED', 'DISABLED'].includes(body.vm_state)) session.vm = body.vm_state;
-          profile = readProfile(body);
-          session.name = profile.name;
+          assigned = body;
         }
       }
     } catch (_) { session.auth = 'error'; }
-    if (!profile.name || !profile.url) {
+    if (sent || !profilePage()) return;
+    const fromSession = assigned && readProfile(assigned);
+    const control = assigned && accountAgentControl();
+    let profile = null;
+    let avatarTask;
+    function use(next) {
+      if (!next) return;
+      const previous = profile;
+      profile = next;
+      currentAgent = next.siteOnly === false;
+      session.name = next.name;
+      if (next.url === previous?.url && (!next.image || next.image === previous.image || session.avatar)) return;
+      if (next.url !== previous?.url) session.avatar = '';
+      if (next.url) avatarTask = readAvatar(next.url, next.image).then(png => {
+        if (!sent && profile.url === next.url && png) session.avatar = png;
+      });
+    }
+    use(combine(fromSession, control));
+    if (!profile?.name || !profile.url) {
       try {
-        // Same read-only status request used by the Muse page; it does not change login state.
         const response = await request('/api/auth/check', { method: 'POST', headers: { Accept: 'application/json' } });
+        if (response.status === 401) return reauth();
         if (response.ok) {
           const body = await response.json();
-          if (body?.ok === true) {
-            const details = readProfile(body);
-            profile = { name: profile.name || details.name, url: profile.url || details.url };
-            session.name = profile.name;
+          if (body?.ok === true && !sent && profilePage()) {
+            const checked = combine(combine(fromSession, readProfile(body)), control || accountAgentControl());
+            if (checked?.name || checked?.url) {
+              // Positive auth check plus current identity; this does not imply an assigned workspace or a VM state.
+              session.auth = 'confirmed';
+              use(checked);
+            }
           }
         }
-      } catch (_) { /* Quota and session results remain independent. */ }
+      } catch (_) { /* Keep independently confirmed fields, including an in-flight thumbnail. */ }
     }
-    session.name = profile.name || '';
-    const accountMenu = document.querySelector('[data-testid="account-menu-button"], [data-testid="profile-menu-trigger"], button[aria-label="Account"], button[aria-label="Account menu"], button[aria-label="Profile"], button[aria-label="账号菜单"], button[aria-label="个人资料"]');
-    const image = session.auth === 'confirmed' ? accountMenu?.querySelector('img') : null;
-    if (!session.name && session.auth === 'confirmed') session.name = profileName(accountMenu?.querySelector('[data-testid="account-name"]')?.textContent);
-    session.avatar = await readAvatar(profile.url || image?.currentSrc || image?.src, profile.url ? null : image);
+    await avatarTask;
   }
   function quotaFromResponse(body) {
     function find(value, depth = 0) {
