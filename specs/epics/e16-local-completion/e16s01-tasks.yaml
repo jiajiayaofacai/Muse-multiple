@@ -1,12 +1,12 @@
 type: implementation-status
-context: local subset verified; process-exit scheduling and complete login migration not implemented
-updated_at: "2026-12-12"
+context: E16 follow-up verified in the current isolated worktree; real Muse, physical two-device and installer acceptance remain outstanding
+updated_at: "2026-12-13"
 story: e16s01
 base_commit: c6e0e34479c72fde63d96cc03db7e6ffe765e9a9
-product_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
-status: blocked-incomplete-objective
+product_commit: 9842af1d299b887e066692111938fcfdd2d8e1d9
+status: local-implementation-gates-passed-real-acceptance-pending-objective-incomplete
 report: specs/verifications/e16-local-completion.md
-verification_policy: evidence-is-per-commit; docs-sync-does-not-rerun-product-gates
+verification_policy: evidence-is-per-commit; current-worktree-gates-recorded-separately-from-commit-history
 tasks:
   - id: lifecycle
     status: passing-synthetic
@@ -23,28 +23,30 @@ tasks:
   - id: local-task-approval
     status: passing-synthetic
     risk: P0
-    evidence_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
-    verify: "npm run test:coverage"
-    module_tests: 17
-    boundary: runtime-only; no-unknown-resubmission; late-callback-over60s-missed-and-approval-cleared
+    evidence_commit: 72bab50e5269d46ff91b7b8767ddc1b54102773d
+    verify: "npm run test:coverage; cargo test --offline --locked; native-probe.cjs on dedicated scratch"
+    module_tests: 43
+    boundary: runtime-only; unknown-never-resubmitted; approved-timer-keeps-running-when-route-hidden
+    current_change: owner-and-task-bound-readonly-recovery; expired-request-results-discarded
   - id: process-exit-scheduling
-    status: not-implemented
+    status: out-of-current-scope-by-explicit-user-choice
     risk: P0
-    prerequisite: explicit-Windows-wake-stop-revoke-lockscreen-sleep-and-expiry-contract
+    decision: 保留仅运行时执行
     boundary: no-service-or-scheduled-task-installed; tray-hide-is-not-process-exit
   - id: encrypted-workdata
-    status: passing-synthetic
+    status: passing-synthetic-same-machine
     risk: P0
     security: high
-    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
-    verify: "npm run test:coverage; cargo test --locked; native-workdata-probe.cjs"
+    evidence_commit: 72bab50e5269d46ff91b7b8767ddc1b54102773d
+    same_machine_empty_profile_checks: 5
+    verify: "npm run test:coverage; cargo test --offline --locked; native-workdata-probe.cjs"
     boundary: selected-organization-favorites-groups; no-login-material
     unverified: physical-two-device-acceptance
   - id: encrypted-login-migration
-    status: not-implemented
+    status: not-implemented-in-current-worktree
     risk: P0
-    prerequisite: supported-session-handoff-contract-and-second-device
-    boundary: old-cookie-only-draft-removed; profile-copy-is-not-authentication-evidence
+    boundary: no-cookie-web-storage-indexeddb-or-profile-extraction-transfer-or-replay; new-device-login-remains-on-original-page
+    unverified: any-cross-device-authentication-recovery
   - id: measured-pool
     status: passing-synthetic
     risk: P1
@@ -58,13 +60,25 @@ tasks:
     last_verification_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
     verify: "npm run build; node --test tests/e2e/ui-theme.test.cjs tests/e2e/ui-routes.test.cjs"
     boundary: built-shell-with-mocked-IPC; not-real-native-visual-or-accessibility-certification
+  - id: account-probe-profile
+    status: passing-synthetic
+    evidence_commit: 70d9b31919908ccacd19609825afe32c86685239
+    verify: account-probe.test.cjs; workspace.test.ts; scratch native-probe.cjs
+    boundary: current-agent-fields-only; no-reauth-from-persisted-profile
+    unverified: real-Muse-agent-field-availability
+  - id: manual-rename-during-probe
+    status: passing-synthetic
+    red_commit: 21e70fa
+    evidence_commit: 9842af1d299b887e066692111938fcfdd2d8e1d9
+    verify: cargo test --offline --locked --lib manual_rename_during_probe
+    boundary: later-manual-name-preserved; valid-avatar-updated-independently
   - id: source-sync
     status: completed
-    evidence: normal-push-and-ls-remote-exact-match-702c4da-on-2026-12-12
+    evidence: normal-push-and-ls-remote-exact-match-9842af1-on-2026-12-13
     boundary: no-merge-or-publish; current-PR-CI-not-rechecked
   - id: delivery
-    status: blocked
+    status: real-acceptance-pending
     risk: P0
     verify: "current-commit-Release-build; rollback-safe-MSI-install-upgrade; real-Muse-acceptance"
-    boundary: old111ffef-MSI-not-signed; recently-opened-cache-Release-source-unverified
+    boundary: no-merge-or-publish; historical-111ffef-MSI-not-signed-or-installed
     unverified: latest-Release-MSI; real-Muse-AB; physical-two-devices; installer-upgrade

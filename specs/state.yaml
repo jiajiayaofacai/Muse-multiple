@@ -1,25 +1,26 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-12"
-active_flow: awaiting_scope_decisions_and_real_acceptance
+updated_at: "2026-12-13"
+active_flow: local_source_verified
 active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+  hash: 9842af1d299b887e066692111938fcfdd2d8e1d9
   hash_basis: last_product_commit_before_documentation_sync
-  remote_product_head: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
-  remote_verified_at: "2026-12-12"
+  remote_product_head: 9842af1d299b887e066692111938fcfdd2d8e1d9
+  remote_verified_at: "2026-12-13"
   remote_evidence: normal-push-and-ls-remote-exact-match
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: local-subset-verified-full-objective-incomplete
-  feature_summary: activity-close-guard-pin; per-recipient-confirmed-delivery; original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-workdata; unified-ui; late-timer-guard
-  background_queue: not-implemented-runtime-only-no-Windows-task-or-service
-  login_migration: not-implemented-no-supported-complete-session-transfer-contract
+  status: account-profile-and-inflight-rename-verified-synthetic
+  account_probe: owned-agent-name-and-avatar-saved-independently; manual-account-fields-preserved
+  feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
+  background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
+  login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
   workdata_scope: selected-account-organization-and-optional-favorites-groups-no-login-storage
   queue_timer_grace_ms: 60000
   queue_late_result: missed-approval-cleared-manual-confirmation-required
@@ -27,26 +28,27 @@ current:
   unknown_tasks: never-auto-resend
   verification_codes: user-manual-no-OAuth-or-security-challenge-autoapproval
   external_providers: deferred-by-user
-  frontend_evidence:
-    product_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
-    typecheck_lint_build: passed
-    vitest: 267
-    statements_percent: 87.26
-    branches_percent: 80.58
-    coverage_threshold_each: 80
-    site_tests: 46
-    connector_tests: 4
-    edge_leaf_scenarios: 9
-    edge_node_total_including_parent: 10
-    queue_tests: 17
-    scope: synthetic-no-real-Muse
-  native_evidence:
-    product_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
-    rust_tests: 98
-    fmt_clippy_debug_build: passed-in-that-cycle-not-rerun-for-UI-or-queue
-    native_scratch_tests: 23
-    workdata_same_machine_empty_profiles_tests: 5
-    prewarm_measurement: 0-2-5-10-accounts-two-blank-slots-protected-pages-retained
+  verification_by_commit:
+    lifecycle:
+      commit: 72bab50
+      vitest: 323
+      focused: 144
+      coverage_percent: {statements: 88.13, branches: 82.30}
+      passing: {sites: 46, connectors: 4, edge: 11, rust: 98, scratch_webview2: 23, same_machine_workdata: 5}
+    account_profile:
+      commit: 70d9b31
+      vitest: 330
+      coverage_percent: {statements: 88.28, branches: 82.65}
+      coverage_threshold_each: 80
+      passing: {sites: 55, account_probe_sites: 13, connectors: 4, edge: 11, rust: 106, scratch_webview2: 23}
+      builds: typecheck-lint-frontend-build-fmt-clippy-debug-passed
+    manual_rename:
+      commit: 9842af1
+      red_commit: 21e70fa
+      passing: {rust: 107, account_probe_sites: 13, focused_ui: 76}
+      builds: fmt-clippy-debug-passed
+      not_rerun: full-frontend-coverage-and-scratch-webview2
+    prewarm_measurement: historical-111ffef-only-not-rerun
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
     last_open_observation: window-responding-add-account-visible-port9224-not-listening
@@ -57,27 +59,27 @@ current:
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
   remaining:
-    - exit-after-process-task-execution-needs-lifecycle-contract-and-implementation
-    - complete-cross-device-login-migration-needs-supported-contract-and-implementation
+    - real-Muse-agent-name-and-avatar-on-a-commit-bound-Release
+    - complete-cross-device-login-migration-not-implemented-current-worktree
     - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
     - real-delivery-original-task-recovery-quota-and-proxy-exit
     - physical-two-device-workdata-and-authentication-acceptance
     - new-commit-bound-release-and-rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: updated-and-locally-validated-all-25-owned-documents-against-product-702c4da
-  documentation_checks: repository-links-and-anchors; strict-YAML-and-front-matter; npm-scripts-and-evidence-consistency; no-new-product-test-run
-  current_task: product-implementation-paused; existing-local-subset-available-for-separate-acceptance
-  open_decisions:
-    - explicit-Windows-wake-stop-cancel-lockscreen-sleep-and-expiry-contract-before-background-implementation
-    - supported-login-handoff-contract-and-second-device-before-authentication-migration
+  last_step_completed: profile-and-manual-rename-fixes-pushed-and-read-back-at-9842af1
+  current_task: real-account-acceptance-requires-commit-bound-Release
+  next_action: verify-live-agent-name-and-avatar-by-user-operated-probe-without-CDP
+  open_decisions: []
+  latest_user_choices:
+    process_exit_scheduling: 保留仅运行时执行
+    session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
   required_reading:
     - README.md
     - app/README.md
     - specs/EXECUTION_PLAN.md
     - specs/epics/e16-local-completion/e16s01.md
     - specs/verifications/e16-local-completion.md
-  next_action: agree-exit-scheduling-lifecycle-and-supported-login-handoff-before-implementation; use-Release-for-user-led-acceptance
 
 # 历史 M0–M6 与后续轮次：不要用这些旧分支、数量和缺口覆盖 current。
 

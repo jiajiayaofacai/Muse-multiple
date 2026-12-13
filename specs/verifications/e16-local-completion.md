@@ -1,16 +1,28 @@
 ---
 type: verification
-context: User requested completing partial and documented goals after c6e0e34; encrypted login migration approved, verification codes manual, pre-approval limited to local tasks.
+context: E16 follow-up in the isolated current worktree; account credentials are not used by synthetic verification.
 ---
 # e16 · 本机能力补全与剩余缺口
 
 ## 结论
 
-`feat/local-completion` 已实现以下本机功能并完成合成验证。**两项功能尚未实现：应用进程退出后的任务执行、完整跨设备登录资料迁移。** 真实 Muse、物理双设备和 MSI 安装升级也尚未验收。没有合并、发布、替换既有安装包或迁移真实用户资料。
+当前 E16 本机能力中，原任务只读恢复、设备工作数据迁移、逐成员协作及任务/页面离页保护已接入。**完整跨设备登录资料迁移未实现**；本轮没有接入 Cookie、Web Storage、IndexedDB 或 Profile 的提取/导入/重放代码。退出后任务执行按用户选择仅运行期，不是当前开发缺口。真实 Muse、物理双设备和 MSI 安装升级仍未验收。
 
-基线 `c6e0e34`；`2b1915f` 是红灯快照，`111ffef` 完成本机子集，`7295472` 修复 UI，最新产品提交 `702c4da` 修复队列迟到触发。2026-12-12 再次回读远端 `feat/local-completion` 与 `702c4da` 一致；纯文档更新不改变产品基线。主工作区已有修改保持不动。
+功能分支：`feat/local-completion`。`72bab50` 修复页面生命周期；`70d9b31` 实现账号三字段编辑及智能体资料持久化；`9842af1` 保护探测中的手工改名。已从远端回读确认产品提交 `9842af1d299b887e066692111938fcfdd2d8e1d9`，没有合并、发布或替换日常 Release。
 
-最新前端门禁为 **267 Vitest，语句 87.26%、分支 80.58%；46 站点、4 连接器；9 个具体 Edge 场景（含父测试计 10/10）**，lint/build（含 typecheck）通过。后文 266 项及原生数字有独立提交背景，不是本次文档更新新跑的检查。
+## 按产品提交核对（2026-12-13）
+
+| 产品提交 | 验证对象 | 合成验证结果 |
+| --- | --- | --- |
+| `72bab50` | 离页、迟到回执和原任务只读恢复 | 目标模块 144/144，完整 Vitest 323/323（语句 88.13%、分支 82.30%）；站点 46、连接器 4、Edge 11、Rust 98、隔离 WebView2 23、同机双空档案工作数据 5 项通过。 |
+| `70d9b31` | 账号、名称、备注分别保存；所属智能体名称和头像写回 | Vitest 330/330（语句 88.28%、分支 82.65%），站点 55（含探测 13）、连接器 4、Edge 11、Rust 106、隔离 WebView2 23 项通过。typecheck、lint、生产前端构建、fmt、Clippy 和 Debug 构建均通过。 |
+| `9842af1` | 探测回执不能覆盖探测期间保存的手工改名 | `21e70fa` 在旧实现上读回“探测名称”，期望“手工名称”。同一测试在修复后通过，并从磁盘读回手工标识、名称、备注和新头像。Rust 107/107，账号探测 13/13，相关界面 76/76；fmt、Clippy 和 Debug 构建通过。未在此提交重跑完整前端覆盖率或 WebView2 矩阵。 |
+
+`70d9b31` 的隔离原生测试通过菜单探测合成账号 B，核对落盘的名称、账号、备注和可解码头像，确认 A 不变；随后模拟 401，认证状态失效但已存资料保留。测试没有访问真实账号，不能据此断言线上 Muse 一定提供可识别的智能体资料。
+
+用户验收路径：在包含修复的 Release 中，打开目标账号已登录的 Muse 标签，点击账号菜单 → 探测账号，对照页面智能体检查名称和头像；再打开“编辑账号”确认账号标识和备注未变。当前日常 Release 尚未更新，不以旧包或 Debug 登录代替此项验收。
+
+本轮未实现并明确保留的边界：完整跨设备登录资料迁移；读取/传输/重放 Cookie、Web Storage、IndexedDB 或 Profile；真实 Muse A/B 登录验收。参考源码已只读核查，但其中的快照机制、明文 JSON 导出或服务端 Cookie 重放均不等于完整、可支持的 Muse 登录迁移合同。
 
 ## 能力矩阵
 
@@ -42,7 +54,7 @@ context: User requested completing partial and documented goals after c6e0e34; e
 
 ## 历史本机子集实测（111ffef 周期）
 
-下表命令在 `111ffef` 产品周期从工作树 `app` / `app/src-tauri` 执行，退出码均为 0。合成测试不使用真实凭据。后续 UI/队列修复未改 Rust，未重跑这些原生检查；最新前端结果见本文开头与迟到保护小节。
+下表是 `111ffef` 周期的历史执行记录；命令从 `app` 或 `app/src-tauri` 运行，资料为合成输入。后续 `72bab50`、`70d9b31`、`9842af1` 的实际复测范围分别见本文开头。
 
 | 检查 | 命令 | 111ffef 周期结果 |
 | --- | --- | --- |

@@ -1,11 +1,26 @@
 ---
 type: impact-assessment
-context: Current UI and queue follow-up plus historical pinned Windows connector and local feature assessments
+context: E16 account editing, agent profile persistence and page lifecycle; earlier assessments are historical
 ---
 
 # Muse-multiple 变更影响记录
 
-## 最新影响（702c4da，文档同步 2026-12-12）
+## 最新影响：账号探测与独立编辑（e16s01）
+
+- Target：`70d9b31` 将本机账号标识、名称和备注分开。探测仅将已确认且可归属的智能体名称及受限 PNG 缩略图写回原账号。普通页面昵称不替换本机名称。
+- Dependents：`quota.rs` 发起检查，`views.rs` 调用 `registry.rs` 接收和保存；`actions.rs` 也可在等待期间保存编辑。侧栏、首页和仪表盘读取账号档案，UUID 和 Profile 映射不变。
+- Risk: Medium — 回执与手工改名是同一个字段的两次写入。账号标识和备注须保留，头像更新不能依赖名称是否可改。既有磁盘读回测试未覆盖回执前的编辑。
+- 验证：`21e70fa` 在旧实现上复现回执覆盖手工名称；`9842af1` 改为在探测发起时记录名称，保存时比较。同一用例从磁盘读回手工三字段和新头像；Rust 107/107、探测脚本 13/13、相关界面 76/76 通过。无新增依赖或权限。
+
+## E16 页面生命周期与异步回执（`72bab50`）
+
+- Target：固定队列的手动查询/只读恢复、任务历史、非敏感工作数据迁移、协作预览及设备页离开/重入。只在已有原生调用周围增加请求有效性检查和状态清理；未加 IPC、权限或依赖。
+- Dependents：`workspace.ts`、队列/历史/设备页/协作页。离页只取消当前手动查询 UI 状态，不取消已批准的运行期定时器；已发起的原生持久写入不声称可回滚。已尝试或结果未知的协作投递仍不可重发。
+- Risk: High — 迟到调用可能跨页面复活、错配账号或使用户重复保存/投递。旧结果须按页面请求、账号、任务和预览目标验证后才允许显示或继续。
+- Test Coverage：`72bab50` 完整 Vitest 323/323（语句 88.13%、分支 82.30%），目标回归 144/144，站点 46、连接器 4、Edge 11、Rust 98。typecheck/lint/build、fmt/Clippy/Debug、隔离 WebView2 23 项和同机双空档案工作数据 5 项通过。见[验证记录](verifications/e16-local-completion.md)。
+- 登录资料快照实验不在产品树，本轮未采集/导入/重放认证材料；完整迁移仍未实现。真实 Muse、物理双设备及 MSI 安装升级待验收。
+
+## 历史影响（702c4da，文档同步 2026-12-12）
 
 - Target：`7295472` 的共用主题与生产路由样式、`702c4da` 的队列迟到触发保护。仅前端行为与文档变动，未改 Rust、依赖、权限或 Profile 映射。
 - Dependents：九个 CSS、`creative-library.ts`/`local-task-queue.ts` 的主按钮、队列定时器与 `workspace.ts` 内挂载路径；相关测试 `ui-theme.test.cjs`、`ui-routes.test.cjs`、`local-task-queue.test.ts`。
