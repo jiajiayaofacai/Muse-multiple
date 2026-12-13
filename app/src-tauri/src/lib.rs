@@ -79,7 +79,7 @@ async fn workspace_layout_begin(
 }
 
 fn restore_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("shell") {
+    if let Some(window) = app.get_window("shell") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
