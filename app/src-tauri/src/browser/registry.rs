@@ -882,6 +882,35 @@ mod tests {
     }
 
     #[test]
+    fn manual_rename_during_probe_keeps_manual_account_fields_and_updates_avatar() {
+        let state = profile_state();
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        {
+            let mut r = state.registry.lock().unwrap();
+            r.begin_session_probe(A, T, U).unwrap();
+            let account = &mut r.snapshot.accounts[0];
+            account.name = "手工名称".into();
+            account.note = "探测中保存的备注".into();
+            account.account_identifier = Some("manual@example.test".into());
+            super::super::storage::save(&state.root, &r.snapshot.accounts).unwrap();
+            assert!(r.complete_session_probe(A, T, agent_receipt(U, "探测名称", png)));
+        }
+        state.save_agent_profile(A, U).unwrap();
+
+        let accounts = super::super::storage::load(&state.root).unwrap();
+        assert_eq!(accounts[0].name, "手工名称");
+        assert_eq!(accounts[0].note, "探测中保存的备注");
+        assert_eq!(accounts[0].account_identifier.as_deref(), Some("manual@example.test"));
+        assert_eq!(accounts[0].avatar_data_url.as_deref(), Some(png));
+        assert_eq!(accounts[1].name, "合成账号");
+
+        let root = state.root.clone();
+        drop(state);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
     fn failed_or_deleted_profile_write_never_publishes_an_unsaved_account() {
         let state = profile_state();
         let path = state.root.join("accounts.json");
