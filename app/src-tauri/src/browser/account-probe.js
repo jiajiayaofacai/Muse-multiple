@@ -116,7 +116,7 @@
       const url = avatarSource(image?.currentSrc || image?.src, image?.complete);
       if (!name && !url) continue;
       if (found) return null; // No first-member/first-visible-profile heuristic.
-      found = { name, url, image, id: agentId(control.getAttribute('data-agent-id')), siteOnly: false };
+      found = { name, url, image, control, id: agentId(control.getAttribute('data-agent-id')), siteOnly: false };
     }
     return found;
   }
@@ -128,7 +128,8 @@
     const bothNames = first.name && other.name;
     if ((bothIds && first.id !== other.id) || (bothNames && first.name !== other.name)) return first;
     const sameURL = first.url && first.url === other.url;
-    if (!bothIds && !sameURL) return first.name || first.url || first.id ? first : other;
+    const sameControl = bothNames && first.control && first.control === other.control;
+    if (!bothIds && !sameURL && !sameControl) return first.name || first.url || first.id ? first : other;
     const url = first.url || other.url;
     const image = first.image || ((bothIds || url === other.url) && other.url ? other.image : null);
     return { ...first, name: first.name || other.name, id: first.id || other.id, url, image };

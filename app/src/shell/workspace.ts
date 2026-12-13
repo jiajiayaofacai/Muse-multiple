@@ -480,21 +480,22 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         }
         return;
       }
-      if (action === 'close-account-tabs' && window.confirm(`关闭「${model.account.name}」的全部网页标签？账号及浏览资料会保留。`)) { await perform({ type: 'closeAllTabs', accountId: id }); return; }
-      if (action === 'sleep-account' && window.confirm(`休眠后台账号「${model.account.name}」会关闭它的全部网页标签，登录资料保留。继续？`)) { await perform({ type: 'sleepAccount', accountId: id, automatic: false }); return; }
-      if (action === 'delete-account' && window.confirm(`永久删除账号「${model.account.name}」及其本地浏览资料？此操作不可撤销，其他账号不会受影响。`)) { await perform({ type: 'deleteAccount', accountId: id }); return; }
+      if (action === 'close-account-tabs' && window.confirm(`关闭「${model.label}」的全部网页标签？账号及浏览资料会保留。`)) { await perform({ type: 'closeAllTabs', accountId: id }); return; }
+      if (action === 'sleep-account' && window.confirm(`休眠后台账号「${model.label}」会关闭它的全部网页标签，登录资料保留。继续？`)) { await perform({ type: 'sleepAccount', accountId: id }); return; }
+      if (action === 'delete-account' && window.confirm(`永久删除账号「${model.label}」及其本地浏览资料？此操作不可撤销，其他账号不会受影响。`)) { await perform({ type: 'deleteAccount', accountId: id }); return; }
       return;
     }
     if (action === 'sleep-account' && editingAccountId) {
       const account = snapshot?.accounts.find(item => item.id === editingAccountId);
       if (!account) return;
-      if (!window.confirm(`休眠账号「${account.name}」会关闭它的全部网页标签，未保存内容可能丢失。登录资料会保留；请仅在已切换到其他账号后操作。继续？`)) return;
+      if (!window.confirm(`休眠账号「${accountLabel(account)}」会关闭它的全部网页标签，未保存内容可能丢失。登录资料会保留；请仅在已切换到其他账号后操作。继续？`)) return;
       const slept = await perform({ type: 'sleepAccount', accountId: editingAccountId, automatic: false });
       if (slept) dialog.close();
       return;
     }
     if (action === 'delete-account' && editingAccountId) {
-      if (!window.confirm(`永久删除账号「${snapshot?.accounts.find(account => account.id === editingAccountId)?.name ?? '当前账号'}」及其本地浏览资料？此操作不可撤销，其他账号不会受影响。`)) return;
+      const account = snapshot?.accounts.find(item => item.id === editingAccountId);
+      if (!account || !window.confirm(`永久删除账号「${accountLabel(account)}」及其本地浏览资料？此操作不可撤销，其他账号不会受影响。`)) return;
       const removed = await perform({ type: 'deleteAccount', accountId: editingAccountId });
       if (removed) dialog.close();
       return;
