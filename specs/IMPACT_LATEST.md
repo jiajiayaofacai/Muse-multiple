@@ -5,12 +5,16 @@ context: E16 account editing, agent profile persistence and page lifecycle; earl
 
 # Muse-multiple 变更影响记录
 
-## 最新影响：侧栏四项、账号必填与真实资料来源（2026-12-13）
+## 最新影响：纯值侧栏、旧邮箱和托盘恢复（2026-12-13）
 
 - Target：侧栏只显示头像、账号、名称、额度；创建/编辑统一账号必填、名称/备注可空。保留 UUID、Profile、其他账号和用户已有资料。
+
+- Target：窄侧栏仅显示实际标识、名称、已确认的有效额度；未知/缺失不显示占位。完整QQ邮箱换行。托盘“显示工作台”在多个子WebView共存时仍恢复shell。
+- 用户确认Muse网页本身出现登录框，且旧版账号切换和重启后均曾免登录。默认UUID Profile路径未变化；合成持久状态跨路径重启通过，但不证明服务端会话有效。
+- 验证：`9158c06` 两个RED UI复现；`a1ad66e` GREEN；`b78df9a` 托盘多WebView原生测试修复前RED、修复后GREEN，退出菜单仍能正常退出。335 Vitest、61站点、4连接器、11 Edge、113 Rust通过；独立Release已构建并运行。真实Muse登录原因未归因。详见[本轮缺陷记录](bugs/BUG-2026-12-13T222924-sidebar-profile.md)。
 - Dependents：前端 workspace/state/pages，create/update action DTO，Rust actions/logic/storage；显示名称可空须和智能体资料校验区分，不让空字段清除既有探测资料。
 - Risk: High — 身份来源或归属判断错误会改错账号；参考项目与合成字段不能当作官网契约。只使用有证据的自身资料结构，不遍历聊天或浏览真实认证存储，不放开远程权限。
-- 验证：`f023117` 复现表单和侧栏缺陷；`e42fa1f` 复现缺少具体失败原因；`fdbae32` 复现同一控件头像晚到时漏读及无名称账号确认提示为空。`8cdaf8d` 通过前端、Rust 及隔离 WebView2 检查。同名但不同控件不能互补头像，不新增权限、依赖或认证数据访问。详见[缺陷记录](bugs/BUG-2026-12-13T193135-account-probe.md)。
+验证：`a1ad66e` 的RED-GREEN回归覆盖未知/失效额度无占位、纯值显示、完整QQ邮箱换行及不修改账号的选择行为；335 Vitest、61站点、4连接器、11 Edge通过。`b78df9a` 托盘恢复修复在多WebView临时应用上RED-GREEN。Rust 113测试、fmt、Clippy及Debug/Release构建通过。同默认资料映射跨EXE目录合成重启通过；真实Muse登录框仍未归因。详见[本轮缺陷记录](bugs/BUG-2026-12-13T222924-sidebar-profile.md)。
 
 ## 最新影响：账号探测与独立编辑（e16s01）
 

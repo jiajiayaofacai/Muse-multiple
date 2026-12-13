@@ -3,7 +3,7 @@ context: E16 follow-up verified in the current isolated worktree; real Muse, phy
 updated_at: "2026-12-13"
 story: e16s01
 base_commit: c6e0e34479c72fde63d96cc03db7e6ffe765e9a9
-product_commit: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
+product_commit: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
 status: local-implementation-gates-passed-real-acceptance-pending-objective-incomplete
 report: specs/verifications/e16-local-completion.md
 verification_policy: evidence-is-per-commit; current-worktree-gates-recorded-separately-from-commit-history
@@ -76,12 +76,21 @@ tasks:
     boundary: later-manual-name-preserved; valid-avatar-updated-independently
   - id: source-sync
     status: completed
-    evidence: fast-forward push and ls-remote confirmed b37370a with unchanged app since 8cdaf8d on 2026-12-13
+    evidence: fast-forward push and ls-remote confirmed b78df9ac4a003962d7e80d88ffaadb1f8a07a339 on 2026-12-13
+  - id: sidebar-known-values-and-tray-recovery
+    status: passing-synthetic-real-login-unverified
+    evidence_commit: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
+    red_commit: 9158c06
+    passing: {vitest: 335, sites: 61, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23, synthetic_profile_reopen: two-launch-paths}
+    tray: red-before-fix-show-false; green-after-fix-show-true-exit-true
+    release: independent-exe-open-default-profile-hash-verified
+    unverified: real-Muse-session-validity-and-reuse
     boundary: no-merge-or-publish; current-PR-CI-not-rechecked
   - id: delivery
-    status: real-acceptance-pending
+    status: product-delivered-real-muse-session-unverified
     risk: P0
-    verify: "current-commit-Release-build; rollback-safe-MSI-install-upgrade; real-Muse-acceptance"
-    boundary: no-merge-or-publish; historical-111ffef-MSI-not-signed-or-installed
-    release_verified: 8cdaf8d-independent-EXE-default-data-visible-responding-debug-port-closed
-    unverified: real-Muse-AB; physical-two-devices; MSI-installer-upgrade
+    verify: "b78df9a independent Release default-profile startup, tray red/green regression, real-Muse login prompt classification"
+    boundary: no-merge-or-publish; earlier MSI not-signed-or-installed
+    release_verified: b78df9a-independent-EXE-13249536-bytes-SHA256-C748120FED4C239A15F304EFC2A17A4FF40A6244F3476916F4E7EC0B7249D39C-visible-responding-debug-closed
+    tray_verification: a1ad66e-hidden-shell-get_webview_window-returns-none-with-child; b78df9a-get_window-restored-true-exit-terminated-true
+    unverified: real-Muse-session-validity-and-reuse; physical-two-device-acceptance; MSI-install-upgrade

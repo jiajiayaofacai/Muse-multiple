@@ -1,12 +1,12 @@
 ---
 type: execution-plan
 status: approved-local-subset-implemented-full-objective-incomplete
-context: Windows Muse workspace; local product release 8cdaf8d; historical gates and live acceptance are recorded separately
+context: Windows Muse workspace; current product Release b78df9a; historical gates and real login acceptance recorded separately
 ---
 
 # Muse-multiple 正式应用执行计划
 
-状态（2026-12-13）：功能分支已生成并打开本机 Release `8cdaf8d`。对话账号行只显示头像、账号、名称和额度；新增与编辑均仅账号必填。已复现并修复所属控件及迟到头像漏读，探测反馈区分会话、资料和额度。真实账号需要用户在对应 Muse 原页复测；本轮未安装 MSI。
+状态（2026-12-13）：`b78df9a`独立Release已打开。账号行去标签、有效值才显示、QQ邮箱完整换行；账号UUID与Profile未更改。托盘在多WebView时不能恢复窗口的缺陷已复现并修复。用户确认旧版切换及重启曾复用登录，目前Muse页出现登录框。默认资料路径和合成持久状态验证通过；真实会话有效性/失效原因未验证。
 
 M0–M6 及四项扩展的旧计划与数字按历史保留。“先整合再统一测试”的阶段条件已完成，不再阻止已实现功能的缺陷复现与回归。当前文档更新不新增开发范围，不安装服务或迁移真实登录资料。
 
@@ -344,4 +344,4 @@ Pop-Location
 
 `70d9b31` 将账号标识、名称和备注分开。用户点击“探测账号”后，只有可归属给当前账号智能体的有效名称、头像才分别写入档案。缺少字段或返回 401 时保留已存资料，不将头像或名称当作登录成功证据。
 
-`9842af1` 保留探测期间保存的手工名称，不影响有效头像更新。`8cdaf8d` 的修复、合成回归、独立 Release 与真实账号复测步骤见[验证记录](verifications/e16-local-completion.md)。
+托盘恢复缺陷：添加账号子WebView并隐藏主工作台后，`get_webview_window("shell")`因存在多个WebView而返回None。`b78df9a`改用`get_window("shell")`；隔离原生测试同一场景修复前恢复失败、修复后恢复成功。真实Muse仍显示登录框：同一UUID资料路径和合成cookie跨重启正常，不足以确认服务端会话；原因仍待用户提供脱敏分类和时间顺序。验收见[验证记录](verifications/e16-local-completion.md)。

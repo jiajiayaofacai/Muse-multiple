@@ -2,7 +2,7 @@
 # git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
 updated_at: "2026-12-13"
 active_flow: fix_bug
-active_bug_id: BUG-2026-12-13T193135
+active_bug_id: BUG-2026-12-13T222924
 bug_cycle:
   current_step: 5
   completed_steps: [1, 2, 3, 4]
@@ -10,18 +10,18 @@ active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
+  hash: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
   hash_basis: last_product_commit_before_documentation_sync
-  remote_product_head: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
+  remote_product_head: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
   remote_verified_at: "2026-12-13"
-  remote_evidence: fast-forward push and ls-remote confirmed b37370a56a6d23dd0583ef73fa0c723ab6b50325 with unchanged app since 8cdaf8d
+  remote_evidence: fast-forward-push-and-ls-remote-exact-match-b78df9a
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: local-release-built-opened-awaiting-real-account-retest
-  account_probe: identifier-required-name-and-note-optional; four-field-sidebar; owned-name-and-avatar-persist-separately; classified-failures
+  status: delivered-b78df9a-sidebar-tray-fix-muse-auth-session-unverified
+  user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
   feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
@@ -59,30 +59,40 @@ current:
       coverage_percent: {statements: 88.39, branches: 82.77}
       passing: {sites: 61, account_probe_sites: 19, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23}
       same_machine_workdata: five-passed-at-c5c13fb-not-rerun-at-8cdaf8d
+    a1ad66e_sidebar_values:
+      commit: a1ad66e
+      vitest: 335
+      coverage_percent: {statements: 88.44, branches: 82.86}
+      passing: {sites: 61, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23, synthetic_profile_restart: passed}
+    tray_restore:
+      commit: b78df9a
+      regression: fixed-with-child-webview; temporary-process-red-green
+      builds: fmt-clippy-test-113-debug-release-passed
+      separate_exe_directory_same_synthetic_profile: passed
+      user_session: not-verified
     prewarm_measurement: historical-111ffef-only-not-rerun
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: exact-path-and-SHA256-matched-visible-responding-not-minimized-not-foreground-port9224-closed
+    last_open_observation: b78df9a-exact-SHA256-C748120F-visible-responding-not-minimized-debug-closed
     account_or_login_verified: false
     existing_release_version: "0.1.0"
-    existing_release_source_commit: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
-    existing_release_sha256: ACD31EF2405260A5655971F54F82FEC00A7319046B99F62879809CDC72649F76
-    existing_release_bytes: 13250048
+    existing_release_source_commit: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
+    existing_release_sha256: C748120FED4C239A15F304EFC2A17A4FF40A6244F3476916F4E7EC0B7249D39C
+    existing_release_bytes: 13249536
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
   remaining:
-    - real-Muse-agent-name-and-avatar-on-a-commit-bound-Release
-    - complete-cross-device-login-migration-not-implemented-current-worktree
+    - real-Muse-session-cookie-reuse-switch-and-restart-verification
     - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
     - real-delivery-original-task-recovery-quota-and-proxy-exit
     - physical-two-device-workdata-and-authentication-acceptance
     - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: release-8cdaf8d-built-opened-verified-default-data
-  current_task: user-operated-real-account-retest
-  next_action: compare-one-previous-success-and-failure-to-original-Muse-page-report-redacted-classification-only
+  last_step_completed: b78df9a-release-opened-and-tray-red-green-verified
+  current_task: user-confirmed-real-Muse-login-dialog-classify-and-verify-session-reuse
+  next_action: ask-whether-login-dialog-occurs-after-account-switch-or-complete-app-restart
   open_decisions: []
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行

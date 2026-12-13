@@ -6,9 +6,11 @@ context: E16 follow-up in the isolated current worktree; account credentials are
 
 ## 结论
 
-当前 E16 本机能力中，原任务只读恢复、设备工作数据迁移、逐成员协作及任务/页面离页保护已接入。**完整跨设备登录资料迁移未实现**；本轮没有接入 Cookie、Web Storage、IndexedDB 或 Profile 的提取/导入/重放代码。退出后任务执行按用户选择仅运行期，不是当前开发缺口。真实 Muse、物理双设备和 MSI 安装升级仍未验收。
+当前E16本机能力中，原任务只读恢复、设备工作数据迁移、逐成员协作及任务/页面离页保护已接入。**完整跨设备登录资料迁移未实现**；本轮没有接入Cookie、Web Storage、IndexedDB或Profile的提取/导入/重放代码。退出后任务执行按用户选择仅运行期。真实Muse认证、物理双设备和MSI安装升级仍未验收。
 
-功能分支 `feat/local-completion`。本次运行的 Windows Release 对应产品提交 `8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176`；运行路径和 SHA-256 已核对。历史提交和合成回归记录如下。
+功能分支 `feat/local-completion`，当前托盘修复版产品提交 `b78df9ac4a003962d7e80d88ffaadb1f8a07a339`；运行路径及哈希核对如下。
+
+功能分支 `feat/local-completion`，产品提交 `b78df9ac4a003962d7e80d88ffaadb1f8a07a339`。该提交相对 `a1ad66e` 的应用改动仅为托盘恢复查找方式。独立Release已从干净提交重建。
 
 ## 按产品提交核对（2026-12-13）
 
@@ -17,18 +19,21 @@ context: E16 follow-up in the isolated current worktree; account credentials are
 | `72bab50` | 离页、迟到回执和原任务只读恢复 | 目标模块 144/144，完整 Vitest 323/323（语句 88.13%、分支 82.30%）；站点 46、连接器 4、Edge 11、Rust 98、隔离 WebView2 23、同机双空档案工作数据 5 项通过。 |
 | `70d9b31` | 账号、名称、备注分别保存；所属智能体名称和头像写回 | Vitest 330/330（语句 88.28%、分支 82.65%），站点 55（含探测 13）、连接器 4、Edge 11、Rust 106、隔离 WebView2 23 项通过。typecheck、lint、生产前端构建、fmt、Clippy 和 Debug 构建均通过。 |
 | `9842af1` | 探测回执不能覆盖探测期间保存的手工改名 | `21e70fa` 在旧实现上读回“探测名称”，期望“手工名称”。同一测试在修复后通过，并从磁盘读回手工标识、名称、备注和新头像。Rust 107/107，账号探测 13/13，相关界面 76/76；fmt、Clippy 和 Debug 构建通过。未在此提交重跑完整前端覆盖率或 WebView2 矩阵。 |
-| `c5c13fb` | 仅账号必填、侧栏四项；按所属控件读取资料，独立报告失败原因 | Vitest 332（语句 88.34%、分支 82.59%）、站点 59、连接器 4、Edge 11、Rust 113、隔离 WebView2 23、同机双空档案工作数据 5 项通过。 |
-| `8cdaf8d` | 同一所属控件的迟到头像；无名称账号的关页、休眠和删除确认 | `fdbae32` 复现两处缺陷。最终 Vitest 333（语句 88.39%、分支 82.77%）、站点 61（含探测 19）、连接器 4、Edge 11、Rust 113、隔离 WebView2 23 项通过。typecheck、lint、build、fmt、Clippy、Debug 构建通过；本提交未重跑双空档案工作数据验证。 |
+| `c5c13fb` | 仅账号必填、侧栏四项；按所属控件读取资料，独立报告失败原因 | Vitest 332（语句88.34%、分支82.59%）、站点59、连接器4、Edge11、Rust113、隔离WebView2 23、同机双空档案工作数据5项通过。 |
+| `8cdaf8d` | 同一所属控件的迟到头像；无名称账号的确认标签 | `fdbae32` 复现RED。Vitest333（语句88.39%、分支82.77%）、站点61、连接器4、Edge11、Rust113、隔离WebView2 23；typecheck/lint/build/fmt/Clippy/Debug通过。未在此SHA重跑工作数据5项。 |
+| `a1ad66e` | 不显示无效额度/字段标签，显示完整邮箱 | `9158c06` 两个RED；335 Vitest（语句88.44%、分支82.86%）、站点61、连接器4、Edge11通过。隔离原生探测23及合成Profile跨EXE目录退出重启两阶段通过。 |
+| `b78df9a` | 多WebView托盘恢复，独立产品Release | `get_webview_window`场景RED；改用顶层窗口查找后同一临时测试恢复可见，退出结束进程。Rust113、fmt、Clippy、Debug、Release通过；同一临时应用还显示旧EXE正常退出后，新EXE同默认Profile启动。 |
+`b78df9a` Release：`app/src-tauri/target/release/b78df9a/muse-multiple.exe`，13,249,536字节，SHA-256 `C748120FED4C239A15F304EFC2A17A4FF40A6244F3476916F4E7EC0B7249D39C`。默认资料启动，PID25212窗口可见且响应，9224未监听；旧 `a1ad66e` EXE完整保留，SHA-256 `8A5A864B5555A74FC385EDE0857400358DC0DB5DDB6F3FA66102AEA738101CA5`。未生成或安装MSI。
+默认 `app_data_dir/m0-verification/profiles/UUID`、Tauri identifier在两个发布版相同。为区分二进制所在目录，已用同一二进制的逐字节副本、同一空白scratch根完成write→正常退出→不同EXE目录重启→read两阶段合成测试；Cookie（Max-Age）、localStorage及IndexedDB均按相同A/B UUID读回且相互隔离。未读取用户Profile或认证资料；该测试只证实浏览器存储目录映射，不证实Muse实际登录会话仍有效。
 
-`70d9b31` 的隔离原生测试通过菜单探测合成账号 B，核对落盘的名称、账号、备注和可解码头像，确认 A 不变；随后模拟 401，认证状态失效但已存资料保留。测试没有访问真实账号，不能据此断言线上 Muse 一定提供可识别的智能体资料。
 
-原始用户截图仅在本机提取可见提示类别，没有可归因的 HTTP、登录、网络或资料错误；因此真实账号旧版探测逐账号原因仍未验证。本机诊断状态是运行时状态，不宣称有可供回看的持久探测日志。
 
-Release：从干净提交导出，409 个 Git 文件逐字节验证后构建。产物位于隔离树 `app/src-tauri/target/release/8cdaf8d/muse-multiple.exe`，13,250,048 字节，SHA-256 `ACD31EF2405260A5655971F54F82FEC00A7319046B99F62879809CDC72649F76`。按默认资料启动；窗口可见、未最小化、可响应，9224 未监听。旧版及共享缓存 EXE 的哈希未变。未生成或安装 MSI。
-
+托盘复现边界：独立scratch WebView2里“退出”菜单能正常终止测试进程。用户报告的旧版本“退出无效”未以用户点击场景复现；仅确认“显示工作台”问题及修复，不夸称两个用户报告均在旧版一一复现。
 本机实测：空档案中从菜单探测 B，核对其名称、40px 可解码头像及磁盘记录；账号和备注保留，A 的整条记录不变。模拟 401 后，额度变为未知，已存资料不变。对同名但不同控件，不补用头像。
 
-真实账号待验：在新版中各选一个此前成功和失败的账号，打开对应的 Muse 原页，等页面就绪后点账号菜单 → 探测账号。对照原页的名称和头像，看独立反馈中的登录、资料、额度结论。未读取日常 Profile 或认证内容；不凭合成结果给之前每个账号的失败定因。
+真实登录仍待用户现场核验：对用户打开登录框的现象，尚不能区分服务端会话失效/撤销、认证Cookie跨重启状态、旧进程强制终止时未写完，或其他服务端安全挑战。本轮不读取真实浏览资料、Cookie或网络历史，不向真实账号开启CDP，也不要求重置档案。
+
+最终产品提交 `b78df9ac4a003962d7e80d88ffaadb1f8a07a339` 已快进推送，`git ls-remote`精确回读。纯文档同步后分支头为 `67c246283e67f4d810c87e144e6573cb23d10611`，产品源码树与b78df9a相同；本次更新仍需单独同步。
 
 本轮未实现并明确保留的边界：完整跨设备登录资料迁移；读取/传输/重放 Cookie、Web Storage、IndexedDB 或 Profile；真实 Muse A/B 登录验收。参考源码已只读核查，但其中的快照机制、明文 JSON 导出或服务端 Cookie 重放均不等于完整、可支持的 Muse 登录迁移合同。
 
