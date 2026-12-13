@@ -97,24 +97,19 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       select.addEventListener('change', () => mappingSelections.set(select.dataset.sourceMap!, select.value));
     });
     element.querySelector<HTMLTextAreaElement>('[data-peer-code]')?.addEventListener('input', event => {
-      const peerCode = (event.currentTarget as HTMLTextAreaElement).value;
+      const field = event.currentTarget as HTMLTextAreaElement;
+      const peerCode = field.value;
       peerFingerprint = '';
       const output = element.querySelector<HTMLElement>('[data-computed-fingerprint]');
       if (output) output.textContent = '计算中…';
       if (!device || !peerCode || peerCode.length > 300) { if (output) output.textContent = '输入配对码后计算'; return; }
-      const currentDevice = device;
-      void pairingFingerprint(currentDevice.pairingCode, peerCode).then(value => {
-        if (!disposed && visible && device === currentDevice) {
-          const field = element.querySelector<HTMLTextAreaElement>('[data-peer-code]');
-          if (field?.value === peerCode) { peerFingerprint = value; const label = element.querySelector<HTMLElement>('[data-computed-fingerprint]'); if (label) label.textContent = value; }
-        }
-      });
+      const showFingerprint = (value: string): void => {
+        if (!element.contains(field) || field.value !== peerCode) return;
+        peerFingerprint = value;
+        if (output) output.textContent = value || '指纹计算失败，请重新输入配对码。';
+      };
+      void pairingFingerprint(device.pairingCode, peerCode).then(showFingerprint, () => showFingerprint(''));
     });
-  }
-
-  async function approve(title: string, message: string, signal: AbortSignal): Promise<boolean> {
-    if (signal.aborted || disposed || !visible) return false;
-    return await confirm(title, message, signal) && !signal.aborted && !disposed && visible;
   }
 
   async function run(message: string, action: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -131,12 +126,16 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
 
   async function applyImportedData(result: WorkdataImportResultDto, signal: AbortSignal): Promise<void> {
     const organization = await bridge.accountOrganization();
+    if (signal.aborted) return;
     const merged = new Map(organization.entries.map(entry => [entry.accountId, entry]));
     for (const account of result.payload.accounts) {
       if (!merged.has(account.accountId)) throw new Error('mapped-account-missing');
       merged.set(account.accountId, { accountId: account.accountId, tags: account.tags, groupName: account.groupName, pinned: account.pinned, sortOrder: account.sortOrder });
     }
-    for (const group of result.payload.groups) { if (signal.aborted) throw new Error('cancelled'); await bridge.saveGroup(group); }
+    for (const group of result.payload.groups) {
+      await bridge.saveGroup(group);
+      if (signal.aborted) return;
+    }
     if (result.payload.favorites.length) {
       const favorites = result.payload.favorites.map((favorite: WorkdataFavoriteDto) => ({
         record: {
@@ -148,7 +147,7 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       }));
       await importLibraryFromTransfer(favorites, true);
     }
-    if (signal.aborted) throw new Error('cancelled');
+    if (signal.aborted) return;
     await bridge.updateAccountOrganization([...merged.values()]);
   }
 
@@ -171,11 +170,14 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       const expected = peerFingerprint;
       void run('验证设备配对码…', async signal => {
         if (!device || !devicePassphrase || peerCode.length > 300 || !expected || entered !== expected) throw new Error('invalid-pairing');
-        if (!await approve('确认配对设备', `请确保两台设备显示的 32 位指纹一致。对端配对码将登记在本机，目标设备 ID：${peerCode.split(':')[1] ?? '未知'}`, signal)) { notice = '已取消配对。'; return; }
+        const accepted = await confirm('确认配对设备', `请确保两台设备显示的 32 位指纹一致。对端配对码将登记在本机，目标设备 ID：${peerCode.split(':')[1] ?? '未知'}`, signal);
+        if (signal.aborted) return;
+        if (!accepted) { notice = '已取消配对。'; return; }
         await bridge.pairWorkdataDevice(device.pairingCode, peerCode, expected, devicePassphrase);
         if (signal.aborted) return;
-        device = await bridge.workdataDeviceSummary(devicePassphrase);
+        const summary = await bridge.workdataDeviceSummary(devicePassphrase);
         if (signal.aborted) return;
+        device = summary;
         peerFingerprint = ''; notice = '已在本机登记配对；需在对端也核对并执行反向配对。';
       });
     } else if (form.matches('[data-workdata-export]')) {
@@ -189,10 +191,13 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       const includeGroupData = includeGroups; const includeFavoriteData = includeFavorites;
       void run('准备所选本机工作数据…', async signal => {
         if (!device || !devicePassphrase || !device.peers.some(peer => peer.deviceId === target) || !selected.length || password.length < 12 || password !== confirmation) throw new Error('invalid-export');
-        if (!await approve('确认加密导出工作数据', `目标设备 ${target}；账号：${names.join('、')}；${includeGroupData ? '包含协作组' : '不含协作组'}；${includeFavoriteData ? '包含本机收藏' : '不含本机收藏'}。不包含 Cookie、Profile 或登录凭据。继续？`, signal)) { notice = '已取消导出。'; return; }
+        const accepted = await confirm('确认加密导出工作数据', `目标设备 ${target}；账号：${names.join('、')}；${includeGroupData ? '包含协作组' : '不含协作组'}；${includeFavoriteData ? '包含本机收藏' : '不含本机收藏'}。不包含 Cookie、Profile 或登录凭据。继续？`, signal);
+        if (signal.aborted) return;
+        if (!accepted) { notice = '已取消导出。'; return; }
         const current = snapshot;
         if (!current || selected.some(id => !current.accounts.some(account => account.id === id))) throw new Error('source-changed');
         const org = await bridge.accountOrganization();
+        if (signal.aborted) return;
         const orgById = new Map(org.entries.map(entry => [entry.accountId, entry]));
         const accountData = selected.map(accountId => {
           const account = current.accounts.find(item => item.id === accountId)!;
@@ -201,8 +206,11 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
           return { accountId, accountName: account.name, tags: entry.tags, groupName: entry.groupName, pinned: entry.pinned, sortOrder: entry.sortOrder };
         });
         const selectedIds = new Set(selected);
-        const groupData = includeGroupData ? (await bridge.groups()).filter(group => group.members.length > 0 && group.members.every(member => selectedIds.has(member.accountId))) : [];
+        const groups = includeGroupData ? await bridge.groups() : [];
+        if (signal.aborted) return;
+        const groupData = groups.filter(group => group.members.length > 0 && group.members.every(member => selectedIds.has(member.accountId)));
         const library = includeFavoriteData ? await exportLibraryForTransfer() : [];
+        if (signal.aborted) return;
         const favorites: WorkdataFavoriteDto[] = library.map(item => ({
           id: item.record.id, kind: item.record.kind, title: item.record.title, prompt: item.record.prompt, tags: item.record.tags,
           fileName: item.record.fileName, mime: item.record.mime, blobSize: item.record.blobSize,
@@ -210,7 +218,6 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
         }));
         const payload: WorkdataPayloadDto = { version: 1, accounts: accountData, favorites, groups: groupData };
         if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_WORKDATA_PAYLOAD_BYTES) throw new Error('workdata-payload-too-large');
-        if (signal.aborted) return;
         const signed = await bridge.exportWorkdata(target, payload, password, devicePassphrase);
         if (signal.aborted) return;
         bundle = signed; notice = '已生成签名加密工作数据包。请通过独立渠道传递密文和口令；此包不含登录资料。';
@@ -234,8 +241,12 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
     const peer = button.dataset.workdataRevoke;
     if (peer) {
       void run('撤销本机配对…', async signal => {
-        if (!devicePassphrase || !await approve('撤销设备配对', `阻止本机接受来自设备 ${peer} 的新工作数据包？这不会删除对端已经导入的数据。`, signal)) { notice = '已取消撤销。'; return; }
-        device = await bridge.revokeWorkdataDevice(peer, devicePassphrase);
+        const accepted = devicePassphrase && await confirm('撤销设备配对', `阻止本机接受来自设备 ${peer} 的新工作数据包？这不会删除对端已经导入的数据。`, signal);
+        if (signal.aborted) return;
+        if (!accepted) { notice = '已取消撤销。'; return; }
+        const summary = await bridge.revokeWorkdataDevice(peer, devicePassphrase);
+        if (signal.aborted) return;
+        device = summary;
         if (preview?.sourceDeviceId === peer) preview = null;
         notice = '已撤销该设备在本机的配对。';
       });
@@ -244,12 +255,16 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       const mapping: WorkdataAccountMappingDto[] = source.accounts.map(account => ({ sourceAccountId: account.accountId, targetAccountId: mappingSelections.get(account.accountId) || null }));
       const summary = mapping.map(item => `${source.accounts.find(account => account.accountId === item.sourceAccountId)?.accountName ?? item.sourceAccountId} → ${item.targetAccountId ? snapshot?.accounts.find(account => account.id === item.targetAccountId)?.name ?? item.targetAccountId : '跳过'}`).join('；');
       void run('合并已确认的工作数据…', async signal => {
-        if (!devicePassphrase || !await approve('确认导入工作数据', `来源设备 ${source.sourceDeviceId}；账号映射：${summary || '无'}；收藏 ${source.favoriteCount} 项、协作组 ${source.groupCount} 个。此操作合并本机数据，不导入登录态。`, signal)) { notice = '已取消导入。'; return; }
+        const accepted = devicePassphrase && await confirm('确认导入工作数据', `来源设备 ${source.sourceDeviceId}；账号映射：${summary || '无'}；收藏 ${source.favoriteCount} 项、协作组 ${source.groupCount} 个。此操作合并本机数据，不导入登录态。`, signal);
+        if (signal.aborted) return;
+        if (!accepted) { notice = '已取消导入。'; return; }
+        if (mapping.some(({ targetAccountId }) => targetAccountId && !snapshot?.accounts.some(account => account.id === targetAccountId))) throw new Error('target-changed');
         const result = await bridge.confirmWorkdataImport(source.previewId, mapping, true);
         if (signal.aborted) return;
         await applyImportedData(result, signal);
         if (signal.aborted) return;
         await bridge.commitWorkdataImport(source.previewId);
+        if (signal.aborted) return;
         preview = null; mappingSelections = new Map(); notice = `已导入 ${result.mappedAccounts} 个账号映射、${result.favoriteCount} 项收藏和 ${result.groupCount} 个协作组。`;
       });
     }
@@ -263,11 +278,17 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       const reopening = !visible || !element.hasChildNodes();
       snapshot = next; visible = true;
       if (next && selectionInitialized) selectedAccounts = new Set([...selectedAccounts].filter(id => next.accounts.some(account => account.id === id)));
+      if (accountsChanged) {
+        for (const [sourceId, targetId] of mappingSelections) {
+          if (!next?.accounts.some(account => account.id === targetId)) mappingSelections.delete(sourceId);
+        }
+      }
       if (reopening || (accountsChanged && !busy)) render();
     },
     hide(): void {
       visible = false; operation?.abort(); operation = null; busy = false;
       device = null; devicePassphrase = ''; preview = null; bundle = ''; peerFingerprint = '';
+      notice = ''; error = '';
       mappingSelections.clear(); element.replaceChildren();
     },
     dispose(): void { this.hide(); disposed = true; },

@@ -12,6 +12,7 @@ export interface TaskHistoryBridge {
 export interface TaskHistoryController {
   element: HTMLElement;
   show(accounts: AccountDto[]): Promise<void>;
+  hide(): void;
   dispose(): void;
 }
 
@@ -38,10 +39,12 @@ export function createTaskHistoryPage(
   let busy = false;
   let disposed = false;
   let requestId = 0;
+  const pendingTasks = new Set<string>();
+  const current = (request: number) => !disposed && request === requestId && host.contains(element);
 
   const accountName = (id: string) => accounts.find(account => account.id === id)?.name ?? '已删除账号';
   function render(): void {
-    if (disposed) return;
+    if (disposed || !host.contains(element)) return;
     const query = filter.value.trim().toLocaleLowerCase();
     const matches = (id: string, ...values: string[]) => !query || `${accountName(id)} ${values.join(' ')}`.toLocaleLowerCase().includes(query);
     const shownDownloads = snapshot.downloads
@@ -56,26 +59,31 @@ export function createTaskHistoryPage(
     tasks.innerHTML = shownTasks.length ? shownTasks.map(item => {
       const ownerExists = accounts.some(account => account.id === item.accountId);
       const recoverable = ownerExists && item.threadId && ['unknown', 'failed'].includes(item.status);
-      return `<article data-history-task="${esc(item.id)}"><div><strong>${item.mode === 'image' ? '图片' : '视频'} · ${esc(taskLabels[item.status])}</strong><span>${esc(accountName(item.accountId))}${item.fileName ? ` · ${esc(item.fileName)}` : ''}</span>${item.safeMessage ? `<small>${esc(item.safeMessage)}</small>` : ''}<time>${esc(new Date(item.updatedAt).toLocaleString('zh-CN'))}</time></div><div class="task-history-actions">${item.status === 'saved' ? `<button type="button" data-open-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>打开所在位置</button>` : ''}${recoverable ? `<button type="button" data-recover-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>只读恢复原任务</button>` : ''}${ownerExists && item.status === 'completed' ? `<button type="button" data-save-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>保存原任务结果</button>` : ''}<button type="button" data-activate-history="${esc(item.accountId)}" ${busy || !ownerExists ? 'disabled' : ''}>打开账号检查</button></div></article>`;
+      const disabled = busy || pendingTasks.has(item.id) ? 'disabled' : '';
+      return `<article data-history-task="${esc(item.id)}"><div><strong>${item.mode === 'image' ? '图片' : '视频'} · ${esc(taskLabels[item.status])}</strong><span>${esc(accountName(item.accountId))}${item.fileName ? ` · ${esc(item.fileName)}` : ''}</span>${item.safeMessage ? `<small>${esc(item.safeMessage)}</small>` : ''}<time>${esc(new Date(item.updatedAt).toLocaleString('zh-CN'))}</time></div><div class="task-history-actions">
+        ${item.status === 'saved' ? `<button type="button" data-open-record="${esc(item.id)}" ${busy ? 'disabled' : ''}>打开所在位置</button>` : ''}
+        ${recoverable ? `<button type="button" data-recover-record="${esc(item.id)}" ${disabled}>只读恢复原任务</button>` : ''}
+        ${ownerExists && item.status === 'completed' ? `<button type="button" data-save-record="${esc(item.id)}" ${disabled}>保存原任务结果</button>` : ''}
+        <button type="button" data-activate-history="${esc(item.accountId)}" ${busy || !ownerExists ? 'disabled' : ''}>打开账号检查</button></div></article>`;
     }).join('') : '<p class="task-history-empty">没有创意任务记录。</p>';
     element.querySelector<HTMLButtonElement>('[data-history-refresh]')!.disabled = busy;
   }
 
-  async function refresh(): Promise<void> {
-    if (busy || disposed) return;
+  async function refresh(message?: string): Promise<void> {
+    if (busy || disposed || !host.contains(element)) return;
     busy = true;
     const request = ++requestId;
     status.textContent = '正在读取本机记录…';
     render();
     try {
       const next = await bridge.taskHistory();
-      if (disposed || request !== requestId) return;
+      if (!current(request)) return;
       snapshot = next;
-      status.textContent = `已读取本机记录 · ${snapshot.downloads.length + snapshot.creativeTasks.length} 条`;
+      status.textContent = message ?? `已读取本机记录 · ${snapshot.downloads.length + snapshot.creativeTasks.length} 条`;
     } catch {
-      if (!disposed && request === requestId) status.textContent = '读取任务记录失败；本机数据未更改。';
+      if (current(request)) status.textContent = message ? `${message} 记录刷新失败，请手动刷新。` : '读取任务记录失败；本机数据未更改。';
     } finally {
-      if (!disposed && request === requestId) {
+      if (current(request)) {
         busy = false;
         render();
       }
@@ -84,7 +92,8 @@ export function createTaskHistoryPage(
 
   filter.addEventListener('input', render);
   element.addEventListener('click', event => {
-    if (busy || disposed) return;
+    if (busy || disposed || !host.contains(element)) return;
+    const request = requestId;
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!button) return;
     if (button.hasAttribute('data-history-refresh')) {
@@ -94,24 +103,30 @@ export function createTaskHistoryPage(
     const taskId = button.dataset.recoverRecord ?? button.dataset.saveRecord;
     if (taskId) {
       const task = snapshot.creativeTasks.find(item => item.id === taskId);
-      if (!task || !accounts.some(account => account.id === task.accountId)) return;
+      if (!task || pendingTasks.has(taskId)) return;
+      const hasOwner = () => accounts.some(account => account.id === task.accountId);
+      if (!hasOwner()) return;
       const recovering = button.hasAttribute('data-recover-record');
       if (recovering && (!task.threadId || !['unknown', 'failed'].includes(task.status))) return;
       if (!recovering && task.status !== 'completed') return;
       if (recovering && !window.confirm(`只读恢复账号「${accountName(task.accountId)}」的原任务 ${task.id}？只检查原线程，不会重新提交或改用其他账号。`)) return;
-      if (disposed || !host.contains(element)) return;
+      if (!current(request) || !hasOwner()) return;
+      pendingTasks.add(taskId);
       busy = true;
       status.textContent = recovering ? '正在启动原任务只读恢复…' : '正在保存原任务结果…';
       render();
       const operation = recovering ? bridge.recoverCreativeTask(task.mode, task.id) : bridge.saveCreativeResult(task.mode, task.id);
-      void operation.then(async () => {
-        const next = await bridge.taskHistory();
-        if (disposed) return;
-        snapshot = next;
-        status.textContent = recovering ? '已启动只读恢复；不会重新提交。请稍后刷新记录，再保存已确认的结果。' : '已保存原任务结果。';
+      void operation.then(() => {
+        if (!current(request) || !hasOwner()) return;
+        busy = false;
+        return refresh(recovering ? '已启动只读恢复；不会重新提交。请稍后刷新记录，再保存已确认的结果。' : '已保存原任务结果。');
       }).catch(() => {
-        if (!disposed) status.textContent = recovering ? '未能确认恢复完成；请检查原账号，不会重新提交。' : '未能保存；请先确认原任务结果仍可用。';
-      }).finally(() => { if (!disposed) { busy = false; render(); } });
+        if (current(request)) status.textContent = recovering ? '未能确认恢复完成；请检查原账号，不会重新提交。' : '未能保存；请先确认原任务结果仍可用。';
+      }).finally(() => {
+        pendingTasks.delete(taskId);
+        if (current(request)) busy = false;
+        render();
+      });
       return;
     }
     const recordId = button.dataset.openRecord;
@@ -120,10 +135,10 @@ export function createTaskHistoryPage(
       status.textContent = '正在打开受信保存记录…';
       render();
       void bridge.openDownloadLocation(recordId)
-        .then(() => { if (!disposed) status.textContent = '已请求在文件夹中选中保存文件。'; })
-        .catch(() => { if (!disposed) status.textContent = '文件不存在、位置已失效或无法打开。'; })
+        .then(() => { if (current(request)) status.textContent = '已请求在文件夹中选中保存文件。'; })
+        .catch(() => { if (current(request)) status.textContent = '文件不存在、位置已失效或无法打开。'; })
         .finally(() => {
-          if (!disposed) {
+          if (current(request)) {
             busy = false;
             render();
           }
@@ -138,10 +153,20 @@ export function createTaskHistoryPage(
     element,
     async show(nextAccounts: AccountDto[]): Promise<void> {
       if (disposed) return;
-      accounts = [...nextAccounts];
+      const changed = nextAccounts.length !== accounts.length || nextAccounts.some((account, i) => account.id !== accounts[i]?.id || account.name !== accounts[i]?.name);
+      accounts = nextAccounts;
+      if (host.contains(element)) {
+        if (changed) render();
+        return;
+      }
       host.replaceChildren(element);
-      render();
       await refresh();
+    },
+    hide(): void {
+      if (!host.contains(element)) return;
+      ++requestId;
+      busy = false;
+      element.remove();
     },
     dispose(): void {
       disposed = true;

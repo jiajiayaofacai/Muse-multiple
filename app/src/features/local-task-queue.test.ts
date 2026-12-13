@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDBFactory, IDBObjectStore as FakeStore } from 'fake-indexeddb';
 import type { CreativeTask } from '../../contracts/creative';
+import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import type { LocalQueueBridge } from './local-task-queue';
 
@@ -10,6 +11,8 @@ let bridge: {
   generateImage: ReturnType<typeof vi.fn<LocalQueueBridge['generateImageForAccount']>>;
   generateVideo: ReturnType<typeof vi.fn<LocalQueueBridge['generateVideoForAccount']>>;
   creativeTask: ReturnType<typeof vi.fn<LocalQueueBridge['creativeTask']>>;
+  taskHistory: ReturnType<typeof vi.fn<LocalQueueBridge['taskHistory']>>;
+  recoverCreativeTask: ReturnType<typeof vi.fn<LocalQueueBridge['recoverCreativeTask']>>;
 };
 let pages: Array<{ dispose(): void }> = [];
 const queued: CreativeTask = { id: '10000000-0000-4000-8000-000000000001', mode: 'image', status: 'queued', progress: 0, mediaUrl: null };
@@ -22,6 +25,10 @@ const workspace: WorkspaceSnapshot = {
   tabs: [], runtimes: [], diagnostics: [],
   settings: { closeBehavior: 'exit', theme: 'system', uiZoomPercent: 100, webZoomPercent: 100, autoSleepMinutes: 15, proxy: { enabled: false, scheme: 'http', host: '', port: 0 } },
 };
+const originalHistory: TaskHistorySnapshot = { revision: 1, downloads: [], creativeTasks: [{
+  id: queued.id, mode: 'image', accountId: accountA, threadId: 'original-thread', status: 'unknown',
+  fileName: null, safeMessage: null, createdAt: 1, updatedAt: 1,
+}] };
 function localTime(timestamp: number): string {
   return new Date(timestamp - new Date(timestamp).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
@@ -35,16 +42,21 @@ function fillForm(prompt: string, runAt: string, mode: 'image' | 'video' = 'imag
 }
 async function mount() {
   const { createLocalTaskQueue } = await import('./local-task-queue');
-  const page = createLocalTaskQueue(host, { generateImageForAccount: bridge.generateImage, generateVideoForAccount: bridge.generateVideo, creativeTask: bridge.creativeTask });
+  const page = createLocalTaskQueue(host, { generateImageForAccount: bridge.generateImage, generateVideoForAccount: bridge.generateVideo, creativeTask: bridge.creativeTask, taskHistory: bridge.taskHistory, recoverCreativeTask: bridge.recoverCreativeTask });
   page.update(workspace);
   pages.push(page);
   await page.show();
   return page;
 }
+async function mountUnknownTask() {
+  (await mount()).dispose();
+  await seedQueue(['processing'], 1, { accountId: accountA, taskId: queued.id });
+  return mount();
+}
 async function waitForQueue(count: number) {
   await vi.waitFor(() => expect(host.querySelectorAll('[data-queue-item]')).toHaveLength(count));
 }
-async function seedQueue(states: string[], runAt = 1): Promise<void> {
+async function seedQueue(states: string[], runAt = 1, submitted?: { accountId: string; taskId: string }): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('muse-multiple-local-task-queue');
     request.onsuccess = () => resolve(request.result);
@@ -53,7 +65,7 @@ async function seedQueue(states: string[], runAt = 1): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('queue', 'readwrite');
-      states.forEach((status, i) => tx.objectStore('queue').put({ id: `row-${i}`, mode: 'image', prompt: '本机测试', option: '1024x1024', runAt, status, taskId: null, createdAt: 1, updatedAt: 1, safeMessage: null }));
+      states.forEach((status, i) => tx.objectStore('queue').put({ id: `row-${i}`, mode: 'image', prompt: '本机测试', option: '1024x1024', runAt, status, taskId: null, createdAt: 1, updatedAt: 1, safeMessage: null, ...(submitted && { ...submitted, approval: null }) }));
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
     });
@@ -71,6 +83,8 @@ beforeEach(() => {
     generateImage: vi.fn<LocalQueueBridge['generateImageForAccount']>().mockResolvedValue(queued),
     generateVideo: vi.fn<LocalQueueBridge['generateVideoForAccount']>().mockResolvedValue(videoQueued),
     creativeTask: vi.fn<LocalQueueBridge['creativeTask']>().mockResolvedValue({ ...queued, status: 'completed', progress: 100 }),
+    taskHistory: vi.fn<LocalQueueBridge['taskHistory']>().mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [] }),
+    recoverCreativeTask: vi.fn<LocalQueueBridge['recoverCreativeTask']>().mockResolvedValue({ ...queued, status: 'completed', progress: 100 }),
   };
 });
 afterEach(() => {
@@ -83,6 +97,186 @@ afterEach(() => {
 });
 
 describe('本机一次性创意队列', () => {
+  it.each(['确认', '取消', '不同账号', '无原线程', '不同任务', '不同类型', '查询故障', '恢复回执不符', '恢复类型不符', '恢复处理中', '恢复失败', '历史读取故障'] as const)('重启后仅经确认只读恢复原任务：%s', async scenario => {
+    bridge.creativeTask.mockRejectedValue({ code: scenario === '查询故障' ? 'unavailable' : 'creative_task_unknown' });
+    bridge.taskHistory.mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [{
+      id: scenario === '不同任务' ? videoQueued.id : queued.id, mode: scenario === '不同类型' ? 'video' : 'image', status: 'unknown',
+      accountId: scenario === '不同账号' ? accountB : accountA, threadId: scenario === '无原线程' ? null : 'original-thread',
+      fileName: null, safeMessage: null, createdAt: 1, updatedAt: 1,
+    }] });
+    if (scenario === '恢复回执不符') bridge.recoverCreativeTask.mockResolvedValueOnce({ ...queued, id: videoQueued.id, status: 'completed' });
+    if (scenario === '恢复类型不符') bridge.recoverCreativeTask.mockResolvedValueOnce({ ...queued, mode: 'video', status: 'completed' });
+    if (scenario === '恢复处理中') bridge.recoverCreativeTask.mockResolvedValueOnce({ ...queued, status: 'processing' });
+    if (scenario === '恢复失败') bridge.recoverCreativeTask.mockRejectedValueOnce({ code: 'creative_recovery_unavailable' });
+    if (scenario === '历史读取故障') bridge.taskHistory.mockRejectedValueOnce(new Error('history-unavailable'));
+    await mountUnknownTask();
+    const row = () => host.querySelector('[data-queue-item]')?.textContent;
+    expect(row()).toContain('结果未知');
+    expect(bridge.creativeTask).not.toHaveBeenCalled();
+    expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
+    vi.mocked(window.confirm).mockReturnValue(scenario !== '取消');
+    host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-status]')?.textContent).not.toContain('正在查询'));
+    expect(bridge.creativeTask).toHaveBeenCalledExactlyOnceWith('image', queued.id);
+    expect(bridge.taskHistory).toHaveBeenCalledTimes(scenario === '查询故障' ? 0 : 1);
+    if (['确认', '取消', '恢复回执不符', '恢复类型不符', '恢复处理中', '恢复失败'].includes(scenario)) {
+      expect(window.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(queued.id));
+    } else expect(window.confirm).not.toHaveBeenCalled();
+    if (['确认', '恢复回执不符', '恢复类型不符', '恢复处理中', '恢复失败'].includes(scenario)) expect(bridge.recoverCreativeTask).toHaveBeenCalledExactlyOnceWith('image', queued.id);
+    else expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
+    expect(row()).toContain(scenario === '确认' ? '已完成' : scenario === '恢复处理中' ? '处理中' : '结果未知');
+    expect(bridge.generateImage).not.toHaveBeenCalled();
+    expect(bridge.generateVideo).not.toHaveBeenCalled();
+  });
+
+  it.each(['编号', '模式'] as const)('查询成功但任务%s不符时不更新、不转为恢复', async field => {
+    await mountUnknownTask();
+    bridge.creativeTask.mockResolvedValueOnce({ ...queued, status: 'completed', ...(field === '编号' ? { id: videoQueued.id } : { mode: 'video' as const }) });
+    host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-status]')?.textContent).not.toContain('正在查询'));
+    expect(host.querySelector('[data-queue-item]')?.textContent).toContain('结果未知');
+    expect(bridge.taskHistory).not.toHaveBeenCalled();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
+  });
+
+  it.each(['重复线程记录', '同号不同账号', '空白线程', '历史已完成'] as const)('历史无法唯一确定可恢复任务时不确认：%s', async scenario => {
+    await mountUnknownTask();
+    const [record] = originalHistory.creativeTasks;
+    const history: TaskHistorySnapshot = { ...originalHistory, creativeTasks: [{ ...record }] };
+    if (scenario === '重复线程记录') history.creativeTasks.push({ ...record, threadId: 'other-thread' });
+    if (scenario === '同号不同账号') history.creativeTasks.push({ ...record, accountId: accountB });
+    if (scenario === '空白线程') history.creativeTasks[0].threadId = '  ';
+    if (scenario === '历史已完成') history.creativeTasks[0].status = 'completed';
+    bridge.creativeTask.mockRejectedValueOnce({ code: 'creative_task_unknown' });
+    bridge.taskHistory.mockResolvedValueOnce(history);
+    host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-status]')?.textContent).not.toContain('正在查询'));
+    expect(bridge.taskHistory).toHaveBeenCalledOnce();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-queue-item]')?.textContent).toContain('结果未知');
+  });
+
+  it.each(['查询', '历史'] as const)('等待%s期间离页、关闭或移除账号不会启动只读恢复', async stage => {
+    for (const action of ['离页', '离页后返回', '账号路由隐藏', '关闭', '移除账号', '移除账号后恢复'] as const) {
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      bridge.creativeTask.mockReset().mockImplementationOnce(async () => {
+        if (stage === '查询') await pending;
+        throw { code: 'creative_task_unknown' };
+      });
+      bridge.taskHistory.mockReset().mockImplementationOnce(async () => {
+        if (stage === '历史') await pending;
+        return originalHistory;
+      });
+      const page = await mountUnknownTask();
+      host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
+      await vi.waitFor(() => expect(stage === '查询' ? bridge.creativeTask : bridge.taskHistory).toHaveBeenCalledOnce());
+      if (action === '离页' || action === '离页后返回') {
+        host.replaceChildren();
+        if (action === '离页后返回') await page.show();
+      } else if (action === '账号路由隐藏') host.hidden = true;
+      else if (action === '关闭') page.dispose();
+      else {
+        page.update({ ...workspace, accounts: workspace.accounts.filter(account => account.id !== accountA) });
+        if (action === '移除账号后恢复') page.update(workspace);
+      }
+      release();
+      await pending;
+      await vi.waitFor(() => expect(page.element.querySelector('[data-queue-query]')?.hasAttribute('disabled')).not.toBe(true));
+      host.hidden = false;
+      expect(bridge.taskHistory).toHaveBeenCalledTimes(stage === '查询' ? 0 : 1);
+      if (action !== '关闭') await page.show();
+      expect(window.confirm).not.toHaveBeenCalled();
+      expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
+      expect(bridge.generateImage).not.toHaveBeenCalled();
+      expect(bridge.generateVideo).not.toHaveBeenCalled();
+      page.dispose();
+    }
+  });
+
+  it('确认期间移除原账号，即使确认也不启动恢复', async () => {
+    const page = await mountUnknownTask();
+    bridge.creativeTask.mockRejectedValueOnce({ code: 'creative_task_unknown' });
+    bridge.taskHistory.mockResolvedValueOnce(originalHistory);
+    vi.mocked(window.confirm).mockImplementationOnce(() => {
+      page.update({ ...workspace, accounts: workspace.accounts.filter(account => account.id !== accountA) });
+      return true;
+    });
+    host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
+    await vi.waitFor(() => expect(window.confirm).toHaveBeenCalledOnce());
+    expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-queue-item]')?.textContent).toContain('结果未知');
+  });
+
+  it.each(['查询', '恢复'] as const)('等待%s回执时失效的请求不改写持久队列', async stage => {
+    for (const action of ['关闭', '移除账号', '隐藏后返回'] as const) {
+      const page = await mountUnknownTask();
+      let release!: (task: CreativeTask) => void;
+      const pending = new Promise<CreativeTask>(resolve => { release = resolve; });
+      if (stage === '查询') bridge.creativeTask.mockReturnValueOnce(pending);
+      else {
+        bridge.creativeTask.mockRejectedValueOnce({ code: 'creative_task_unknown' });
+        bridge.taskHistory.mockResolvedValueOnce(originalHistory);
+        bridge.recoverCreativeTask.mockClear().mockReturnValueOnce(pending);
+      }
+      host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
+      if (stage === '恢复') await vi.waitFor(() => expect(bridge.recoverCreativeTask).toHaveBeenCalledOnce());
+      if (action === '隐藏后返回') {
+        page.hide();
+        await page.show();
+      } else if (action === '关闭') page.dispose();
+      else page.update({ ...workspace, accounts: workspace.accounts.filter(account => account.id !== accountA) });
+      release({ ...queued, status: 'completed' });
+      await pending;
+      const reloaded = await mount();
+      expect(host.querySelector('[data-queue-item]')?.textContent).toContain('结果未知');
+      expect(bridge.generateImage).not.toHaveBeenCalled();
+      expect(bridge.generateVideo).not.toHaveBeenCalled();
+      page.dispose();
+      reloaded.dispose();
+    }
+  });
+
+  it('已收到查询结果但仍在核对本机记录时离页，不写入迟到结果', async () => {
+    await mountUnknownTask();
+    const get = FakeStore.prototype.get;
+    const read = vi.spyOn(FakeStore.prototype, 'get').mockImplementationOnce(function (this: IDBObjectStore, key) {
+      const request = get.call(this, key);
+      host.replaceChildren();
+      return request;
+    });
+    host.querySelector<HTMLButtonElement>('[data-queue-query]')!.click();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await mount();
+    expect(host.querySelector('[data-queue-item]')?.textContent).toContain('结果未知');
+  });
+
+  it('同一 DOM 反复隐藏后可立即重新查询，旧查询不能读历史或解锁新查询', async () => {
+    const page = await mountUnknownTask();
+    let rejectFirst!: (error: unknown) => void;
+    let finishSecond!: (task: CreativeTask) => void;
+    const first = new Promise<CreativeTask>((_resolve, reject) => { rejectFirst = reject; });
+    bridge.creativeTask.mockReturnValueOnce(first).mockImplementationOnce(() => new Promise(resolve => { finishSecond = resolve; }));
+    const query = () => host.querySelector<HTMLButtonElement>('[data-queue-query]')!;
+    query().click();
+    page.hide();
+    page.hide();
+    query().click();
+    expect(bridge.creativeTask).toHaveBeenCalledOnce();
+    await page.show();
+    query().click();
+    expect(bridge.creativeTask).toHaveBeenCalledTimes(2);
+    rejectFirst({ code: 'creative_task_unknown' });
+    await first.catch(() => undefined);
+    expect(bridge.taskHistory).not.toHaveBeenCalled();
+    expect(query().disabled).toBe(true);
+    expect(host.querySelector('[data-queue-status]')?.textContent).toContain('正在查询');
+    finishSecond({ ...queued, status: 'completed' });
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-item]')?.textContent).toContain('已完成'));
+  });
+
   it('先持久保存未来任务；取消需确认且不提交生成', async () => {
     await mount();
     fillForm('合成提示词', localTime(Date.now() + 180_000));
@@ -132,11 +326,11 @@ describe('本机一次性创意队列', () => {
     await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledExactlyOnceWith(accountA, '暂停后不自动提交', '1024x1024'));
   });
 
-  it('忙碌时保留到期调度并重试，不把任务标成错过或丢弃', async () => {
+  it.each(['留在队列', '隐藏队列'] as const)('忙碌时保留到期调度并重试，不把任务标成错过或丢弃：%s', async action => {
     let releaseFirst!: (task: CreativeTask) => void;
     bridge.generateImage.mockImplementationOnce(() => new Promise(resolve => { releaseFirst = resolve; }));
     bridge.generateImage.mockResolvedValueOnce({ ...queued, id: '10000000-0000-4000-8000-000000000003' });
-    await mount();
+    const page = await mount();
     vi.useFakeTimers();
     const target = Date.parse(localTime(Date.now() + 180_000));
     fillForm('第一项', localTime(target));
@@ -147,6 +341,11 @@ describe('本机一次性创意队列', () => {
     await waitForQueue(2);
     await vi.advanceTimersByTimeAsync(Math.max(1, target - Date.now() + 1));
     await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledOnce());
+    if (action === '隐藏队列') {
+      page.hide();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(bridge.generateImage).toHaveBeenCalledOnce();
+    }
     expect(host.textContent).not.toContain('错过时间');
     releaseFirst(queued);
     await vi.waitFor(() => expect(host.textContent).toContain('处理中'));

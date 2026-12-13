@@ -317,9 +317,106 @@ describe('协作组失败安全文案、草稿与生命周期', () => {
     expect(host.querySelectorAll('[data-group-copy]')).toHaveLength(0);
     expect(query<HTMLTextAreaElement>(host, '[name="message"]').value).toBe('新问题');
   });
+
+  it.each(['离页返回', '销毁重挂', '切换勾选', '移除账号'] as const)('%s后丢弃迟到的逐成员预览并保留消息草稿', async action => {
+    let finish!: (items: GroupMessagePreview[]) => void;
+    const pending = new Promise<GroupMessagePreview[]>(resolve => { finish = resolve; });
+    const prepareGroupMessages = vi.fn().mockReturnValue(pending);
+    const { host, page } = await pageFor({ prepareGroupMessages });
+    check(host, 'recipient', 'account-b', false);
+    setValue(host, 'message', '检查方案');
+    submit(host, '.group-message-form');
+    expect(prepareGroupMessages).toHaveBeenCalledExactlyOnceWith(group.id, '检查方案', ['account-a']);
+    if (action === '离页返回') { page.hide(); page.show(accounts); }
+    if (action === '销毁重挂') { page.dispose(); page.show(accounts); }
+    if (action === '切换勾选') { check(host, 'recipient', 'account-a', false); check(host, 'recipient', 'account-b', true); }
+    if (action === '移除账号') page.show([accounts[1]]);
+    finish([preview]);
+    await vi.waitFor(() => expect(query<HTMLTextAreaElement>(host, '[name="message"]').disabled).toBe(false));
+    expect(query<HTMLTextAreaElement>(host, '[name="message"]').value).toBe('检查方案');
+    expect(host.querySelector('.group-preview')).toBeNull();
+    expect(query(host, '.feature-notice').textContent).not.toContain('生成预览');
+  });
+
+  it('手动取消勾选立即撤掉原预览，再勾选也要重新生成', async () => {
+    const { host, bridge } = await pageFor();
+    check(host, 'recipient', 'account-b', false);
+    setValue(host, 'message', '检查方案');
+    submit(host, '.group-message-form');
+    await vi.waitFor(() => expect(host.querySelector('[data-group-deliver]')).not.toBeNull());
+    const oldButton = query<HTMLButtonElement>(host, '[data-group-deliver]');
+    check(host, 'recipient', 'account-a', false);
+    expect(host.querySelector('.group-preview')).toBeNull();
+    check(host, 'recipient', 'account-a', true);
+    oldButton.click();
+    expect(bridge.prepareGroupDelivery).not.toHaveBeenCalled();
+    expect(host.querySelector('.group-preview')).toBeNull();
+    expect(query<HTMLTextAreaElement>(host, '[name="message"]').value).toBe('检查方案');
+  });
+
+  it('勾选 Beta 时拒绝返回的 Alpha 预览', async () => {
+    const { host, bridge } = await pageFor({ prepareGroupMessages: vi.fn().mockResolvedValue([preview]) });
+    check(host, 'recipient', 'account-a', false);
+    setValue(host, 'message', '检查方案');
+    submit(host, '.group-message-form');
+    expect(bridge.prepareGroupMessages).toHaveBeenCalledExactlyOnceWith(group.id, '检查方案', ['account-b']);
+    await vi.waitFor(() => expect(query<HTMLTextAreaElement>(host, '[name="message"]').disabled).toBe(false));
+    expect(host.querySelector('.group-preview')).toBeNull();
+    expect(query(host, '.feature-notice').textContent).toContain('请重新生成预览');
+  });
+
+  it('账号移除后只能为仍勾选且存在的成员重新生成预览', async () => {
+    const beta = { ...preview, accountId: 'account-b', accountName: 'Beta', role: '总结建议', prompt: '总结建议：检查方案' };
+    const prepareGroupMessages = vi.fn().mockResolvedValueOnce([preview, beta]).mockResolvedValue([beta]);
+    const { host, page, bridge } = await pageFor({ prepareGroupMessages });
+    setValue(host, 'message', '检查方案');
+    submit(host, '.group-message-form');
+    await vi.waitFor(() => expect(host.querySelectorAll('.group-preview')).toHaveLength(2));
+    const oldButton = query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]');
+    page.show([accounts[1]]);
+    oldButton.click();
+    expect(bridge.prepareGroupDelivery).not.toHaveBeenCalled();
+    expect(host.querySelector('.group-preview')).toBeNull();
+    submit(host, '.group-message-form');
+    expect(prepareGroupMessages).toHaveBeenLastCalledWith(group.id, '检查方案', ['account-b']);
+    await vi.waitFor(() => expect(host.querySelector('[data-group-deliver="account-b"]')).not.toBeNull());
+  });
 });
 
 describe('协作组草稿与忙碌生命周期', () => {
+  it.each(['成功', '失败'] as const)('离页期间导入的新组不受旧读取%s影响', async outcome => {
+    let resolveOld!: (value: CollaborationGroup[]) => void;
+    let rejectOld!: (reason: Error) => void;
+    let resolveNew!: (value: CollaborationGroup[]) => void;
+    const old = new Promise<CollaborationGroup[]>((resolve, reject) => { resolveOld = resolve; rejectOld = reject; });
+    const fresh = new Promise<CollaborationGroup[]>(resolve => { resolveNew = resolve; });
+    const groups = vi.fn().mockReturnValueOnce(old).mockReturnValueOnce(fresh);
+    const { page, host } = mount({ groups });
+    const select = () => query<HTMLSelectElement>(host, '[name="groupId"]');
+    page.hide();
+    host.replaceChildren();
+    page.show(accounts);
+    page.show(accounts);
+    expect(groups).toHaveBeenCalledTimes(2);
+    const imported = { ...group, id: 'imported', name: '新导入的组' };
+    if (outcome === '成功') {
+      resolveNew([imported]);
+      await fresh;
+      expect(select().textContent).toContain(imported.name);
+      resolveOld([group]);
+      await old;
+    } else {
+      rejectOld(new Error('stale'));
+      await old.catch(() => undefined);
+      expect(select().disabled).toBe(true);
+      expect(query(host, '.feature-notice').textContent).not.toBe(genericError);
+      resolveNew([imported]);
+      await fresh;
+    }
+    expect(Array.from(select().options, option => option.value)).toEqual(['', imported.id]);
+    expect(select().disabled).toBe(false);
+  });
+
   it('输入草稿跨账号列表重渲染及 dispose/remount 保留，重复 show 不重复读取', async () => {
     const { host, page, bridge } = await loaded();
     setValue(host, 'groupId', group.id, 'change');
@@ -422,5 +519,42 @@ describe('逐成员一次确认投递', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(window.confirm).not.toHaveBeenCalled();
     expect(bridge.sendGroupDelivery).not.toHaveBeenCalled();
+  });
+
+  it.each(['取消勾选后重新勾选', '移除账号后恢复'] as const)('准备投递期间%s，旧请求不能弹出确认或发送', async action => {
+    const { host, page, bridge } = await withPreview();
+    vi.mocked(window.confirm).mockReturnValue(true);
+    query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').click();
+    expect(bridge.prepareGroupDelivery).toHaveBeenCalledOnce();
+    // 在已返回的 Promise 继续执行前改变目标，再恢复为原值。
+    if (action === '取消勾选后重新勾选') {
+      check(host, 'recipient', 'account-a', false);
+      check(host, 'recipient', 'account-a', true);
+    } else {
+      page.show([accounts[1]]);
+      page.show(accounts);
+    }
+    await vi.waitFor(() => expect(query<HTMLTextAreaElement>(host, '[name="message"]').disabled).toBe(false));
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(bridge.sendGroupDelivery).not.toHaveBeenCalled();
+    expect(host.querySelector('.group-preview')).toBeNull();
+    expect(query(host, '.feature-notice').textContent).not.toContain('核对所选账号');
+  });
+
+  it.each(['已触发一次', '结果未知'] as const)('%s后离页返回，重新生成相同提示也不能重发', async outcome => {
+    const sendGroupDelivery = outcome === '结果未知' ? vi.fn().mockRejectedValue(new Error())
+      : vi.fn().mockResolvedValue({ id: 'delivery-1', status: 'dispatched' });
+    const { host, page, bridge } = await withPreview({ sendGroupDelivery });
+    vi.mocked(window.confirm).mockReturnValue(true);
+    query<HTMLButtonElement>(host, '[data-group-deliver="account-a"]').click();
+    await vi.waitFor(() => expect(host.querySelector('[data-group-deliver]')?.textContent).toContain(outcome));
+    page.hide(); page.show(accounts);
+    expect(host.querySelector('.group-preview')).toBeNull();
+    await vi.waitFor(() => expect(query<HTMLButtonElement>(host, '.group-message-form [type="submit"]').disabled).toBe(false));
+    submit(host, '.group-message-form');
+    await vi.waitFor(() => expect(host.querySelector('[data-group-deliver]')?.textContent).toContain(outcome));
+    expect(query<HTMLButtonElement>(host, '[data-group-deliver]').disabled).toBe(true);
+    expect(bridge.prepareGroupDelivery).toHaveBeenCalledOnce();
+    expect(sendGroupDelivery).toHaveBeenCalledOnce();
   });
 });

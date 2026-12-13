@@ -1,5 +1,6 @@
 import type { CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
+import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import { escapeHtml as esc } from '../ui/markup';
 import './local-task-queue.css';
 
@@ -22,12 +23,15 @@ export interface LocalQueueBridge {
   generateImageForAccount(accountId: string, prompt: string, size: string): Promise<CreativeTask>;
   generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string): Promise<CreativeTask>;
   creativeTask(mode: CreativeMode, id: string): Promise<CreativeTask>;
+  taskHistory(): Promise<TaskHistorySnapshot>;
+  recoverCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask>;
 }
 export interface LocalTaskQueueController {
   element: HTMLElement;
   update(snapshot: WorkspaceSnapshot | null): void;
   start(): Promise<void>;
   show(): Promise<void>;
+  hide(): void;
   dispose(): void;
 }
 
@@ -96,7 +100,7 @@ async function approvalScope(entry: QueueEntry): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function changeEntry(db: IDBDatabase, before: QueueEntry | null, after: QueueEntry | null, result?: AuditResult): Promise<boolean> {
+function changeEntry(db: IDBDatabase, before: QueueEntry | null, after: QueueEntry | null, result?: AuditResult, isCurrent?: () => boolean): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction([STORE, AUDIT], 'readwrite');
     const store = tx.objectStore(STORE);
@@ -120,7 +124,7 @@ function changeEntry(db: IDBDatabase, before: QueueEntry | null, after: QueueEnt
       const read = store.get(before.id);
       read.onsuccess = () => {
         const current = parseEntry(read.result);
-        if (!current || !sameEntry(current, before)) return;
+        if (!current || !sameEntry(current, before) || (isCurrent && !isCurrent())) return;
         if (result === 'approved' && current.runAt <= Date.now()) return;
         if (after) store.put(after);
         else store.delete(before.id);
@@ -205,6 +209,8 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
   let entries: QueueEntry[] = [];
   let ready = false;
   let busy = false;
+  let shown = false;
+  let activeQuery: { accountId: string } | null = null;
   let disposed = false;
   let loaded = false;
   let initialization: Promise<void> | null = null;
@@ -254,13 +260,15 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     } catch { if (!disposed) auditNode.textContent = '本机审计暂无法读取。'; }
   }
 
-  async function persist(before: QueueEntry | null, after: QueueEntry | null, audit?: AuditResult): Promise<boolean> {
+  async function persist(before: QueueEntry | null, after: QueueEntry | null, audit?: AuditResult, isCurrent?: () => boolean): Promise<boolean> {
     const db = await openDatabase();
-    const changed = await changeEntry(db, before, after, audit);
+    const changed = await changeEntry(db, before, after, audit, isCurrent);
     if (audit) await refreshAudit(db);
-    if (disposed) return changed;
+    if (disposed || (isCurrent && !isCurrent())) return changed;
     if (!changed) {
-      entries = queueRows(await readAll(db));
+      const refreshed = queueRows(await readAll(db));
+      if (isCurrent && !isCurrent()) return false;
+      entries = refreshed;
       status.textContent = '队列记录已变化，已刷新；没有重复执行操作。';
     } else if (after) {
       const index = entries.findIndex(current => current.id === after.id);
@@ -484,23 +492,66 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     finally { busy = false; render(); }
   }
 
+  function queryOwner(accountId: string | null) {
+    if (disposed || !shown || host.hidden || !host.contains(element)) return;
+    return snapshot?.accounts.find(account => account.id === accountId);
+  }
+
+  function finishQuery(cancelled: boolean): void {
+    if (!activeQuery) return;
+    activeQuery = null;
+    busy = false;
+    if (cancelled && !disposed) status.textContent = '原查询已结束；没有重新提交。';
+    render();
+  }
+
   async function query(id: string): Promise<void> {
     const entry = entries.find(item => item.id === id);
-    if (!entry || busy || disposed || !entry.taskId || !(entry.status === 'processing' || entry.status === 'unknown')) return;
+    if (!entry || busy || !entry.taskId || !(entry.status === 'processing' || entry.status === 'unknown')) return;
+    const target = queryOwner(entry.accountId);
+    if (!target) return;
+    // A later query can target the same task after leaving and returning to this page.
+    const request = { accountId: target.id };
+    activeQuery = request;
+    const currentOwner = () => activeQuery === request ? queryOwner(request.accountId) : undefined;
+    const isCurrent = () => !!currentOwner();
     busy = true;
     status.textContent = '正在查询已有任务状态；不会重新提交。';
     render();
     try {
-      const task = await bridge.creativeTask(entry.mode, entry.taskId);
+      let task: CreativeTask;
+      try {
+        task = await bridge.creativeTask(entry.mode, entry.taskId);
+      } catch (error) {
+        if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'creative_task_unknown') throw error;
+        if (!isCurrent()) return;
+        const history = await bridge.taskHistory();
+        const owner = currentOwner();
+        if (!owner) return;
+        const matches = history.creativeTasks.filter(item => item.id === entry.taskId);
+        const record = matches[0];
+        if (matches.length !== 1 || record.mode !== entry.mode || record.accountId !== owner.id
+          || !record.threadId?.trim() || !['unknown', 'failed'].includes(record.status)) throw error;
+        const confirmed = window.confirm(`只读恢复账号「${owner.name}」（${owner.id}）的原任务 ${record.id}？只检查原线程，不会重新提交。`);
+        if (!isCurrent()) return;
+        if (!confirmed) {
+          status.textContent = '已取消只读恢复；没有重新提交。';
+          return;
+        }
+        task = await bridge.recoverCreativeTask(entry.mode, entry.taskId);
+      }
+      if (!isCurrent()) return;
       const state = toTaskState(task, entry.mode, entry.taskId);
       if (state === 'unknown') throw new Error('任务编号或类型与本机记录不匹配');
-      if (!await persist(entry, { ...entry, status: state, updatedAt: Date.now(), safeMessage: state === 'processing' ? '原任务仍在处理中。' : state === 'failed' ? 'Muse 已确认任务失败；不会自动重发。' : null })) return;
-      if (!disposed) status.textContent = '已更新原任务状态；没有重新提交。';
+      const updated: QueueEntry = {
+        ...entry, status: state, updatedAt: Date.now(),
+        safeMessage: state === 'processing' ? '原任务仍在处理中。' : state === 'failed' ? 'Muse 已确认任务失败；不会自动重发。' : null,
+      };
+      if (await persist(entry, updated, undefined, isCurrent) && isCurrent()) status.textContent = '已更新原任务状态；没有重新提交。';
     } catch {
-      if (!disposed) status.textContent = '无法查询或本机运行时已无法恢复该任务；请在对应账号检查，不会重新提交。';
+      if (isCurrent()) status.textContent = '无法查询或本机运行时已无法恢复该任务；请在对应账号检查，不会重新提交。';
     } finally {
-      busy = false;
-      render();
+      if (activeQuery === request) finishQuery(!isCurrent());
     }
   }
 
@@ -594,17 +645,25 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       if (disposed) return;
       const changed = snapshot?.accounts.length !== next?.accounts.length || next?.accounts.some((account, index) => account.id !== snapshot?.accounts[index]?.id || account.name !== snapshot?.accounts[index]?.name);
       snapshot = next;
-      if (changed) render();
+      if (activeQuery && !queryOwner(activeQuery.accountId)) finishQuery(true);
+      else if (changed) render();
     },
     start,
     async show(): Promise<void> {
       if (disposed) return;
+      if (!host.contains(element)) finishQuery(true);
+      shown = true;
       host.replaceChildren(element);
       render();
       await start();
     },
+    hide(): void {
+      shown = false;
+      finishQuery(true);
+    },
     dispose(): void {
       disposed = true;
+      finishQuery(true);
       for (const timer of timers.values()) window.clearTimeout(timer);
       timers.clear();
       form.removeEventListener('submit', submitHandler);

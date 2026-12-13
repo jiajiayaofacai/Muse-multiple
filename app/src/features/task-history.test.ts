@@ -112,6 +112,66 @@ describe('本机下载与创意任务历史', () => {
     expect(host.textContent).toBe('');
   });
 
+  it('保存已完成时，随后读取历史失败只提示刷新记录', async () => {
+    bridge.taskHistory.mockResolvedValueOnce({ ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], status: 'completed' }] });
+    await mount();
+    bridge.taskHistory.mockRejectedValueOnce(new Error('read failed'));
+    host.querySelector<HTMLButtonElement>('[data-save-record="c1"]')!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('已保存原任务结果。 记录刷新失败'));
+    expect(bridge.saveCreativeResult).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain('未能保存');
+  });
+
+  it('保存期间切走再返回不重复保存，旧结果不触发额外刷新', async () => {
+    const completed: TaskHistorySnapshot = { ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], status: 'completed' }] };
+    bridge.taskHistory.mockResolvedValueOnce(completed).mockResolvedValueOnce(completed);
+    let finish!: (name: string) => void;
+    bridge.saveCreativeResult.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+    await mount();
+    const save = () => host.querySelector<HTMLButtonElement>('[data-save-record="c1"]')!;
+    save().click();
+    page!.hide();
+    await page!.show(accounts);
+    expect(save().disabled).toBe(true);
+    save().click();
+    finish('synthetic.png');
+    await vi.waitFor(() => expect(save().disabled).toBe(false));
+    expect(bridge.saveCreativeResult).toHaveBeenCalledOnce();
+    expect(bridge.taskHistory).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('已读取本机记录');
+  });
+
+  it('原任务恢复命令在销毁后返回时，停止后续历史读取', async () => {
+    bridge.taskHistory.mockResolvedValueOnce({ ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], threadId: 'original' }] });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    bridge.recoverCreativeTask.mockReturnValueOnce(pending);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await mount();
+    host.querySelector<HTMLButtonElement>('[data-recover-record="c1"]')!.click();
+    expect(bridge.recoverCreativeTask).toHaveBeenCalledOnce();
+    page!.dispose();
+    finish();
+    await pending;
+    expect(bridge.taskHistory).toHaveBeenCalledOnce();
+  });
+
+  it('离开再进入历史页后，前次刷新结果不能覆盖新记录', async () => {
+    let finish!: (value: TaskHistorySnapshot) => void;
+    bridge.taskHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    page = createTaskHistoryPage(host, bridge, vi.fn());
+    const stale = page.show(accounts);
+    page.hide();
+    bridge.taskHistory.mockResolvedValueOnce({ revision: 2, downloads: [], creativeTasks: [] });
+    await page.show(accounts);
+    finish(snapshot);
+    await stale;
+    expect(bridge.taskHistory).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('已读取本机记录 · 0 条');
+    expect(host.querySelector('[data-history-task]')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('[data-history-refresh]')!.disabled).toBe(false);
+  });
+
   it('仅有原线程的未知任务可以手动只读恢复；取消不调用命令', async () => {
     bridge.taskHistory.mockResolvedValueOnce({ ...snapshot, creativeTasks: [{ ...snapshot.creativeTasks[0], threadId: 'original-thread' }, snapshot.creativeTasks[1]] });
     await mount();

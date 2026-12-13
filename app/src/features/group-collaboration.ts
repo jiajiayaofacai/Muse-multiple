@@ -29,6 +29,7 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
   let notice = '';
   let error = '';
   let loading = false;
+  let activeRead: symbol | null = null;
   let loaded = false;
   let draftName = '';
   let draftContext = '';
@@ -42,21 +43,36 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
   let previewMessage = '';
   const deliveryAttempts = new Map<string, string>();
   const deliveryKey = (item: GroupMessagePreview) => JSON.stringify([selectedId, item.accountId, item.prompt]);
+  const hasAccount = (accountId: string) => accounts.some(account => account.id === accountId);
+  const currentRecipient = (item: GroupMessagePreview) => recipients.has(item.accountId)
+    && accounts.some(account => account.id === item.accountId && account.name === item.accountName);
+
+  function invalidatePreviews() {
+    ++deliveryEpoch;
+    if (previews.length) notice = '';
+    previews = [];
+    previewMessage = '';
+  }
+  function previewCurrent(epoch: number, groupId: string, message: string) {
+    return !disposed && visible && element.isConnected && deliveryEpoch === epoch
+      && selectedId === groupId && draftMessage.trim() === message && !groupDraftChanged();
+  }
 
   function loadDraft(group: CollaborationGroup | null) {
     draftName = group?.name ?? '';
     draftContext = group?.sharedContext ?? '';
-    memberIds = new Set(group?.members.map(member => member.accountId) ?? []);
+    memberIds = new Set(group?.members.map(member => member.accountId).filter(hasAccount) ?? []);
     recipients = new Set(memberIds);
     roles = new Map<string, string>();
     group?.members.forEach(member => roles.set(member.accountId, member.role));
     draftMessage = '';
-    previews = [];
+    invalidatePreviews();
   }
   function groupDraftChanged(): boolean {
     const saved = groups.find(group => group.id === selectedId);
-    if (!saved || saved.name !== draftName.trim() || saved.sharedContext !== draftContext.trim() || saved.members.length !== memberIds.size) return true;
-    return saved.members.some(member => !memberIds.has(member.accountId) || (roles.get(member.accountId)?.trim() ?? '') !== member.role);
+    if (!saved || saved.name !== draftName.trim() || saved.sharedContext !== draftContext.trim()) return true;
+    const members = saved.members.filter(member => hasAccount(member.accountId));
+    return members.length !== memberIds.size || members.some(member => !memberIds.has(member.accountId) || (roles.get(member.accountId)?.trim() ?? '') !== member.role);
   }
   function render() {
     const selected = groups.find(group => group.id === selectedId) ?? null;
@@ -96,6 +112,7 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
       if (target instanceof HTMLInputElement && target.name === 'member') {
         if (target.checked) { memberIds.add(target.value); recipients.add(target.value); }
         else { memberIds.delete(target.value); recipients.delete(target.value); }
+        invalidatePreviews();
         render();
       }
     });
@@ -115,12 +132,14 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
       const target = event.target;
       if (target instanceof HTMLInputElement && target.name === 'recipient') {
         if (target.checked) recipients.add(target.value); else recipients.delete(target.value);
+        invalidatePreviews();
+        render();
       }
     });
     messageForm?.addEventListener('submit', event => { event.preventDefault(); void prepare(); });
     element.querySelectorAll<HTMLButtonElement>('[data-group-deliver]').forEach(button => button.addEventListener('click', () => {
       const item = previews.find(candidate => candidate.accountId === button.dataset.groupDeliver);
-      if (item) void deliver(item);
+      if (item && element.contains(button)) void deliver(item);
     }));
     element.querySelector<HTMLButtonElement>('[data-group-delete]')?.addEventListener('click', () => {
       if (selectedId && window.confirm('删除本机协作组及其共享背景和分工？账号浏览资料不会受到影响。')) void deleteGroup();
@@ -146,15 +165,14 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
     const message = draftMessage.trim();
     const key = deliveryKey(item);
     const epoch = deliveryEpoch;
-    if (disposed || !visible || loading || !groupId || deliveryAttempts.has(key) || groupDraftChanged() || message !== previewMessage) return;
-    const current = () => !disposed && visible && element.isConnected && deliveryEpoch === epoch
-      && selectedId === groupId && draftMessage.trim() === message && !groupDraftChanged()
-      && accounts.some(account => account.id === item.accountId && account.name === item.accountName);
+    if (loading || !groupId || deliveryAttempts.has(key) || message !== previewMessage) return;
+    const current = () => previewCurrent(epoch, groupId, message) && currentRecipient(item);
+    if (!current()) return;
     loading = true; error = ''; notice = '核对所选账号的当前标签…'; render();
     try {
       const pending = await bridge.prepareGroupDelivery(groupId, item.accountId, message, item.prompt);
       if (!current()) return;
-      if (pending.accountId !== item.accountId || pending.prompt !== item.prompt || pending.expiresAt <= Date.now()) throw new Error('preview-changed');
+      if (pending.accountId !== item.accountId || pending.accountName !== item.accountName || pending.prompt !== item.prompt || pending.expiresAt <= Date.now()) throw new Error('preview-changed');
       if (!window.confirm(`只向账号「${pending.accountName}」(${pending.accountId}) 的当前标签 ${pending.tabId} 投递一次？\n目标对话：${pending.destination}\n\n完整提示：\n${pending.prompt}\n\n不会覆盖已有草稿，不会自动重试。点击发送不等于服务器已接收。`)) { notice = '已取消本次投递；没有发送。'; return; }
       if (!current() || pending.expiresAt <= Date.now()) return;
       deliveryAttempts.set(key, '正在尝试，不重复发送');
@@ -171,9 +189,13 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
   }
 
   async function refresh() {
+    const request = Symbol();
+    activeRead = request;
     loading = true; error = ''; render();
     try {
-      groups = await bridge.groups();
+      const next = await bridge.groups();
+      if (activeRead !== request) return;
+      groups = next;
       if (selectedId && !groups.some(group => group.id === selectedId)) {
         selectedId = null;
         loadDraft(null);
@@ -181,8 +203,11 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
         loadDraft(groups.find(group => group.id === selectedId) ?? null);
       }
       loaded = true;
-    } catch (reason) { error = safeError(reason); }
-    finally { loading = false; render(); }
+    } catch (reason) {
+      if (activeRead === request) error = safeError(reason);
+    } finally {
+      if (activeRead === request) { activeRead = null; loading = false; render(); }
+    }
   }
   async function saveGroup() {
     if (!draftName.trim() || !memberIds.size) { error = '请填写组名并至少选择一个成员。'; render(); return; }
@@ -211,36 +236,55 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
     finally { loading = false; render(); }
   }
   async function prepare() {
+    if (disposed || !visible || !element.isConnected || loading) return;
+    invalidatePreviews();
+    const epoch = deliveryEpoch;
+    const groupId = selectedId;
     const message = draftMessage.trim();
-    if (!selectedId || !message) { error = '请选择协作组并输入本轮消息。'; render(); return; }
+    if (!groupId || !message) { error = '请选择协作组并输入本轮消息。'; render(); return; }
     if (groupDraftChanged()) { error = '请先保存协作组的背景、成员和分工，再准备本轮消息。'; render(); return; }
-    const savedMembers = new Set(groups.find(group => group.id === selectedId)?.members.map(member => member.accountId) ?? []);
-    const mentionResult = mentionsIn(message, accounts, savedMembers);
+    const mentionResult = mentionsIn(message, accounts, memberIds);
     if (mentionResult.invalid.length) { error = `未知、重名或不属于此组的 @ 提及：${mentionResult.invalid.join('、')}`; render(); return; }
-    const selectedRecipients = mentionResult.accountIds.length ? mentionResult.accountIds : [...recipients].filter(accountId => savedMembers.has(accountId));
+    const selectedRecipients = mentionResult.accountIds.length ? mentionResult.accountIds : [...recipients].filter(accountId => memberIds.has(accountId));
     if (!selectedRecipients.length) { error = '请输入消息并选择接收成员。'; render(); return; }
     recipients = new Set(selectedRecipients);
     loading = true; error = ''; notice = ''; render();
     try {
-      previews = await bridge.prepareGroupMessages(selectedId, message, selectedRecipients);
+      const prepared = await bridge.prepareGroupMessages(groupId, message, selectedRecipients);
+      if (!previewCurrent(epoch, groupId, message)) return;
+      if (!prepared.every(currentRecipient)) { error = '接收账号已变化，请重新生成预览。'; return; }
+      previews = prepared;
       previewMessage = message;
       notice = '已按选定成员的共享背景和角色生成预览；可逐个复制并由你手动发送，也可分别确认后向该成员当前标签投递一次。';
-    } catch (reason) { error = safeError(reason); }
+    } catch (reason) { if (previewCurrent(epoch, groupId, message)) error = safeError(reason); }
     finally { loading = false; render(); }
+  }
+  function hide() {
+    if (!visible) return;
+    visible = false;
+    invalidatePreviews();
+    if (activeRead !== null) { activeRead = null; loading = false; }
+    render();
   }
   return {
     element,
     show(nextAccounts: AccountDto[]) {
       disposed = false; // Explicit remount preserves drafts; deliveryEpoch still invalidates older operations.
+      const entering = !visible;
       visible = true;
       const accountsChanged = accounts.length !== nextAccounts.length || nextAccounts.some(account => !accounts.some(previous => previous.id === account.id && previous.name === account.name));
       const mounted = !element.isConnected;
       accounts = nextAccounts;
+      if (accountsChanged) {
+        invalidatePreviews();
+        memberIds = new Set([...memberIds].filter(hasAccount));
+        recipients = new Set([...recipients].filter(hasAccount));
+      }
       if (mounted) host.replaceChildren(element);
       if (mounted || accountsChanged) render();
-      if ((mounted || !loaded) && !loading) void refresh();
+      if ((entering || mounted || !loaded) && !loading) void refresh();
     },
-    hide() { if (visible) { visible = false; ++deliveryEpoch; } },
-    dispose() { visible = false; disposed = true; ++deliveryEpoch; element.remove(); },
+    hide,
+    dispose() { hide(); disposed = true; element.remove(); },
   };
 }

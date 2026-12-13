@@ -17,6 +17,7 @@ const runtime = vi.hoisted(() => ({
   generateVideo: vi.fn(),
   creativeTask: vi.fn(),
   saveCreativeResult: vi.fn(),
+  taskHistory: vi.fn(),
 }));
 vi.mock('../bridge/native', () => ({
   NativeBridge: class {
@@ -38,6 +39,7 @@ vi.mock('../bridge/native', () => ({
       if (runtime.layoutError) throw runtime.layoutError;
     };
     dispose = vi.fn();
+    taskHistory = runtime.taskHistory;
     generateImage = runtime.generateImage;
     generateVideo = runtime.generateVideo;
     saveCreativeResult = runtime.saveCreativeResult;
@@ -105,6 +107,7 @@ beforeEach(() => {
   runtime.connectError = null;
   runtime.updates = '已是最新正式版（0.1.0）。';
   runtime.checkLatestRelease.mockReset().mockImplementation(async () => runtime.updates);
+  runtime.taskHistory.mockReset().mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [] });
   runtime.generateImage.mockReset().mockResolvedValue({ id: 'image-1', mode: 'image', status: 'completed', progress: 100, mediaUrl: 'http://127.0.0.1:18610/v1/media/result.png' });
   runtime.generateVideo.mockReset().mockResolvedValue({ id: 'video-1', mode: 'video', status: 'queued', progress: 0, mediaUrl: null });
   runtime.creativeTask.mockReset().mockResolvedValue({ id: 'image-1', mode: 'image', status: 'completed', progress: 100, mediaUrl: 'http://127.0.0.1:18610/v1/media/result.png' });
@@ -169,7 +172,7 @@ describe('工作台壳状态与路由', () => {
     expect(runtime.actions[0]).toEqual({ type: 'activateAccount', accountId: 'a' });
     expect(root.querySelector<HTMLElement>('.browser-view')?.hidden).toBe(false);
     expect(root.querySelector('.slot-placeholder')?.textContent).toContain('这里还没有网页标签');
-    click(root, '.top-actions [data-action="home"]');
+    click(root, '.brand[data-action="home"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('首页');
     runtime.receive?.({ ...runtime.snapshot!, revision: 10, accounts: runtime.snapshot!.accounts.filter(account => account.id !== 'a') });
@@ -742,6 +745,42 @@ describe('新增功能路由', () => {
   });
 });
 describe('累计本机功能导航', () => {
+  it('从设备迁移切到账号再返回时重新显示空的解锁表单', async () => {
+    await mount(true);
+    click(root, '.sidebar [data-action="toggle-local-tools"]');
+    click(root, '.sidebar [data-action="device-transfer"]');
+    await settle();
+    const field = () => root.querySelector<HTMLInputElement>('.page-view [name="devicePassphrase"]');
+    field()!.value = 'synthetic-unsent';
+    click(root, '.account-row[data-id="a"]');
+    await settle();
+    expect(root.querySelector<HTMLElement>('.page-view')!.hidden).toBe(true);
+    expect(field()).toBeNull();
+    click(root, '.sidebar [data-action="device-transfer"]');
+    await settle();
+    expect(field()?.value).toBe('');
+  });
+
+  it('历史页同步当前账号，返回时刷新一次，普通工作区更新不重复读取', async () => {
+    await mount(true);
+    runtime.taskHistory.mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [
+      { id: 'old', accountId: 'b', mode: 'image', status: 'unknown', threadId: 'thread', updatedAt: 1 },
+    ] });
+    click(root, '.sidebar [data-action="toggle-local-tools"]');
+    click(root, '.sidebar [data-action="task-history"]');
+    await settle();
+    expect(root.querySelector('[data-recover-record="old"]')).not.toBeNull();
+    runtime.receive!({ ...baseSnapshot(), revision: 2, accounts: baseSnapshot().accounts.slice(0, 1) });
+    expect(root.querySelector('[data-recover-record="old"]')).toBeNull();
+    expect(root.querySelector('[data-history-task="old"]')?.textContent).toContain('已删除账号');
+    expect(runtime.taskHistory).toHaveBeenCalledOnce();
+    click(root, '.account-row[data-id="a"]');
+    await settle();
+    click(root, '.sidebar [data-action="task-history"]');
+    await settle();
+    expect(runtime.taskHistory).toHaveBeenCalledTimes(2);
+  });
+
   it('新增账号整理、任务历史、创意素材库和定时队列均可从侧栏访问', async () => {
     await mount(false);
     click(root, '.sidebar [data-action="toggle-local-tools"]');

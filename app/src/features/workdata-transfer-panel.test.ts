@@ -56,6 +56,14 @@ async function previewImport(): Promise<void> {
 async function idle(): Promise<void> {
   await vi.waitFor(() => expect(panel.element.querySelector<HTMLButtonElement>('[data-workdata-import]')?.disabled).toBe(false));
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+function nextTurn(): Promise<void> { return new Promise(resolve => setTimeout(resolve, 0)); }
+function redrawAccounts(): void { panel.update({ ...snapshot, accounts: [...snapshot.accounts].reverse() }); }
 beforeEach(() => {
   library.export.mockReset().mockResolvedValue([]); library.import.mockReset().mockResolvedValue(1);
   confirm = vi.fn().mockResolvedValue(true);
@@ -151,5 +159,93 @@ describe('非敏感工作数据迁移', () => {
     const fingerprint = panel.element.querySelector('[data-computed-fingerprint]')!.textContent;
     input('[data-peer-code]', `muse-device-v1:${peer}:${publicKey}:challenge-2:signature-2`);
     await vi.waitFor(() => expect(panel.element.querySelector('[data-computed-fingerprint]')?.textContent).toBe(fingerprint));
+  });
+  it('重开后即使输入同一配对码，也只显示本轮计算的指纹', async () => {
+    await unlock();
+    const old = deferred<ArrayBuffer>(); const fresh = deferred<ArrayBuffer>();
+    vi.spyOn(crypto.subtle, 'digest').mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+    const code = `muse-device-v1:${peer}:synthetic:challenge:signature`;
+    input('[data-peer-code]', code); panel.hide(); panel.update(snapshot); await unlock(); input('[data-peer-code]', code);
+    const label = panel.element.querySelector('[data-computed-fingerprint]')!;
+    old.resolve(new ArrayBuffer(32)); await nextTurn();
+    expect(label.textContent).toBe('计算中…');
+    fresh.resolve(new ArrayBuffer(32)); await nextTurn();
+    expect(label.textContent).toBe('0'.repeat(32));
+  });
+  it.each(['pair', 'revoke'] as const)('%s 的旧摘要返回时不能重新解锁已重开的面板', async action => {
+    await unlock();
+    const old = deferred<typeof device>();
+    if (action === 'pair') {
+      bridge.workdataDeviceSummary.mockReturnValueOnce(old.promise);
+      input('[data-peer-code]', `muse-device-v1:${peer}:synthetic:challenge:signature`);
+      const label = panel.element.querySelector('[data-computed-fingerprint]')!;
+      await vi.waitFor(() => expect(label.textContent).toMatch(/^[A-F0-9]{32}$/));
+      input('[data-fingerprint-entry]', label.textContent!); submit('[data-workdata-pair]');
+      await vi.waitFor(() => expect(bridge.workdataDeviceSummary).toHaveBeenCalledTimes(2));
+    } else {
+      bridge.revokeWorkdataDevice.mockReturnValueOnce(old.promise);
+      panel.element.querySelector<HTMLButtonElement>('[data-workdata-revoke]')!.click();
+      await vi.waitFor(() => expect(bridge.revokeWorkdataDevice).toHaveBeenCalledOnce());
+    }
+    panel.hide(); panel.update(snapshot);
+    old.resolve(device); await nextTurn(); redrawAccounts();
+    expect(panel.element.querySelector('[data-workdata-unlock]')).not.toBeNull();
+    expect(panel.element.querySelector('[data-local-pairing-code]')).toBeNull();
+    expect(panel.element.querySelector('[role="status"]')?.textContent).toBe('尚未进行迁移。');
+  });
+  it('上一轮确认迟到时不覆盖新一轮解锁提示', async () => {
+    await unlock(); fillExport();
+    const decision = deferred<boolean>(); confirm.mockReturnValueOnce(decision.promise);
+    submit('[data-workdata-export]'); expect(confirm).toHaveBeenCalledOnce();
+    panel.hide(); panel.update(snapshot); await unlock();
+    decision.resolve(true); await nextTurn(); redrawAccounts();
+    expect(panel.element.querySelector('[role="status"]')?.textContent).toBe('设备密钥已在本机解锁。');
+    expect(bridge.accountOrganization).not.toHaveBeenCalled();
+  });
+  it.each(['accountOrganization', 'groups'] as const)('离页时导出正等待 %s，不继续读取后续数据', async stage => {
+    await unlock(); fillExport();
+    panel.element.querySelector<HTMLInputElement>('[data-include-groups]')!.click();
+    panel.element.querySelector<HTMLInputElement>('[data-include-favorites]')!.click();
+    const old = deferred<typeof organization | typeof imported.payload.groups>();
+    bridge[stage].mockReturnValueOnce(old.promise); submit('[data-workdata-export]');
+    await vi.waitFor(() => expect(bridge[stage]).toHaveBeenCalledOnce());
+    panel.hide(); panel.update(snapshot); old.resolve(stage === 'groups' ? [] : organization);
+    await nextTurn();
+    if (stage === 'accountOrganization') expect(bridge.groups).not.toHaveBeenCalled();
+    expect(library.export).not.toHaveBeenCalled(); expect(bridge.exportWorkdata).not.toHaveBeenCalled();
+  });
+  it.each(['accountOrganization', 'saveGroup'] as const)('销毁时导入正等待 %s，不开始后续收藏、组织写入或 commit', async stage => {
+    await unlock(); await previewImport();
+    if (stage === 'accountOrganization') bridge.confirmWorkdataImport.mockResolvedValueOnce({ ...imported, payload: { ...imported.payload, groups: [] } });
+    const old = deferred<typeof organization | typeof imported.payload.groups>();
+    bridge[stage].mockReturnValueOnce(old.promise);
+    panel.element.querySelector<HTMLButtonElement>('[data-workdata-import]')!.click();
+    await vi.waitFor(() => expect(bridge[stage]).toHaveBeenCalledOnce());
+    panel.dispose(); old.resolve(stage === 'saveGroup' ? imported.payload.groups : organization); await nextTurn();
+    expect(library.import).not.toHaveBeenCalled(); expect(bridge.updateAccountOrganization).not.toHaveBeenCalled();
+    expect(bridge.commitWorkdataImport).not.toHaveBeenCalled(); expect(panel.element.hasChildNodes()).toBe(false);
+  });
+  it.each(['resolve', 'reject'] as const)('旧 commit %s 不清空或覆盖重开后的预览与映射', async outcome => {
+    await unlock(); await previewImport();
+    const old = deferred<void>(); bridge.commitWorkdataImport.mockReturnValueOnce(old.promise);
+    panel.element.querySelector<HTMLButtonElement>('[data-workdata-import]')!.click();
+    await vi.waitFor(() => expect(bridge.commitWorkdataImport).toHaveBeenCalledOnce());
+    panel.hide(); panel.update(snapshot); await unlock(); await previewImport();
+    if (outcome === 'resolve') old.resolve(); else old.reject(new Error('synthetic-commit-failure'));
+    await nextTurn(); redrawAccounts();
+    expect(panel.element.querySelector<HTMLSelectElement>('[data-source-map]')?.value).toBe(accountA);
+    expect(panel.element.querySelector('[role="status"]')?.textContent).toContain('包已验证');
+  });
+  it('确认时已显示跳过的映射，不因本机账号在等待期间重新出现而恢复', async () => {
+    await unlock(); await previewImport();
+    panel.update({ ...snapshot, activeAccountId: accountB, accounts: snapshot.accounts.filter(account => account.id !== accountA) });
+    expect(panel.element.querySelector<HTMLSelectElement>('[data-source-map]')!.value).toBe('');
+    const decision = deferred<boolean>(); confirm.mockReturnValueOnce(decision.promise);
+    bridge.confirmWorkdataImport.mockResolvedValueOnce({ ...imported, mappedAccounts: 0, payload: { ...imported.payload, accounts: [] } });
+    panel.element.querySelector<HTMLButtonElement>('[data-workdata-import]')!.click();
+    panel.update(snapshot); decision.resolve(true);
+    await vi.waitFor(() => expect(bridge.confirmWorkdataImport).toHaveBeenCalledOnce());
+    expect(confirm.mock.calls[0][1]).toContain('来源账号 → 跳过');
+    expect(bridge.confirmWorkdataImport).toHaveBeenCalledWith(previewId, [{ sourceAccountId: source, targetAccountId: null }], true);
   });
 });

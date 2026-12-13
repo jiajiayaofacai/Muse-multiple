@@ -15,8 +15,12 @@ async function shell(browser, mode, hasAccount = true) {
   await page.addInitScript(account => {
     const id = '20000000-0000-4000-8000-000000000001';
     window.isTauri = true;
-    window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async command => {
+    window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (command, args) => {
       if (command === 'workspace_snapshot') return { revision: 1, accounts: account ? [{ id, name: '测试账号', note: '', lastUsedAt: 0 }] : [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null, gateStatus: 'synthetic', settings: { theme: 'system', closeBehavior: 'exit', autoSleepMinutes: 15, uiZoomPercent: 100, webZoomPercent: 100, proxy: { enabled: false, scheme: 'http', host: '', port: 0 } } };
+      if (command === 'workspace_action') {
+        if (args.action.type !== 'activateAccount' || args.action.accountId !== id) throw new Error('Unexpected workspace action');
+        return { ...await window.__TAURI_INTERNALS__.invoke('workspace_snapshot'), revision: 2, activeAccountId: id };
+      }
       if (command === 'workspace_layout_begin') return 0;
       if (command === 'account_organization_snapshot') return { version: 1, entries: [] };
       if (command === 'workdata_device_summary') return { deviceId: id, pairingCode: 'fixture', peers: [{ deviceId: '20000000-0000-4000-8000-000000000002', fingerprint: 'fixture' }] };
@@ -88,6 +92,21 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
       assert.ok(ratio >= 4.5, `cancel hover contrast ${ratio.toFixed(2)}:1`);
       await cancel.click();
       await expect(page.locator('.device-transfer-confirm')).toHaveCount(0);
+    } finally { await page.close(); }
+  });
+  await t.test('device transfer relocks and remounts after visiting an account', async () => {
+    const page = await shell(browser, 'light');
+    try {
+      await route(page, 'device-transfer');
+      await page.locator('#workdata-device-pass').fill('ui-fixture-only');
+      await page.locator('[data-workdata-unlock] button').click();
+      await expect(page.locator('[data-workdata-revoke]')).toBeVisible();
+      await page.locator('.account-row[data-action=select-account]').click();
+      await expect(page.locator('.page-view')).toBeHidden();
+      await route(page, 'device-transfer');
+      await expect(page.locator('#workdata-device-pass')).toBeVisible();
+      await expect(page.locator('#workdata-device-pass')).toHaveValue('');
+      await expect(page.locator('[data-workdata-revoke]')).toHaveCount(0);
     } finally { await page.close(); }
   });
   await t.test('primary actions, disabled queue and organizer hover use distinct states', async () => {

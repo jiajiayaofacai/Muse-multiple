@@ -249,6 +249,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (disposed) return;
     if (route !== 'device-transfer') deviceTransferPage.hide();
     if (route !== 'groups') groupsPage.hide();
+    if (route !== 'task-history') taskHistoryPage.hide();
+    if (route !== 'local-queue') localQueuePage.hide();
     renderSidebar();
     const preferences = snapshot?.settings;
     const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
@@ -256,6 +258,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     shell.dataset.theme = theme;
     shell.style.colorScheme = theme;
     shell.style.zoom = preferences ? `${preferences.uiZoomPercent}%` : '100%';
+    // Account WebViews live outside this host. Detach the old page so returning runs its mount path.
+    if (route === 'account' && !page.hidden) page.replaceChildren();
     page.hidden = route === 'account';
     browser.hidden = route !== 'account';
     if (route === 'creative-image' || route === 'creative-video') {
@@ -273,7 +277,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         if (page.firstElementChild !== accountOrganizer.element) void accountOrganizer.show(snapshot?.accounts ?? []).catch(showError);
       }
       else if (route === 'task-history') {
-        if (page.firstElementChild !== taskHistoryPage.element) void taskHistoryPage.show(snapshot?.accounts ?? []).catch(showError);
+        void taskHistoryPage.show(snapshot?.accounts ?? []).catch(showError);
       } else if (route === 'creative-library') {
         if (page.firstElementChild !== creativeLibraryPage.element) void creativeLibraryPage.show().catch(showError);
       } else if (route === 'local-queue') {
