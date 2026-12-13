@@ -678,6 +678,29 @@ mod tests {
     }
 
     #[test]
+    fn identifier_only_account_round_trip_preserves_empty_name_and_uuid() {
+        let root = std::env::temp_dir().join(format!("muse-required-{}", Uuid::new_v4()));
+        let account = Account {
+            id: Uuid::new_v4().to_string(),
+            name: String::new(),
+            note: String::new(),
+            account_identifier: Some("owner@example.test".into()),
+            avatar_data_url: None,
+            last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
+        };
+        save(&root, std::slice::from_ref(&account)).unwrap();
+        let loaded = load(&root).unwrap();
+        assert_eq!(loaded[0].id, account.id);
+        assert_eq!(loaded[0].name, "");
+        assert_eq!(loaded[0].account_identifier, account.account_identifier);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn invalid_identity_metadata_and_storage_failure_are_rejected_without_overwrite() {
         let account = Account {
             id: Uuid::new_v4().to_string(),

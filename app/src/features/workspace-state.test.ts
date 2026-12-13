@@ -12,21 +12,25 @@ describe('账号名称', () => {
   it('去除首尾空白，保留中文与内部空格', () => {
     expect(accountName('  我的 Muse 账号 \n')).toEqual({ ok: true, value: '我的 Muse 账号' });
   });
-  it('拒绝空名称，不用默认名称偷偷创建', () => {
-    expect(accountName(' \n\t').ok).toBe(false);
-    expect(accountName('').ok).toBe(false);
-  });
   it('允许同名；名称不作为存储身份', () => {
     expect(accountName('同名')).toEqual(accountName(' 同名 '));
   });
 });
 
 describe('独立账号资料输入与显示', () => {
-  it('账号标识可选且独立修剪，不覆盖必填名称或备注', () => {
+  it('账号必填且独立修剪，名称和备注可空', () => {
     expect(accountIdentifierInput('  owner@example.test  ')).toEqual({ ok: true, value: 'owner@example.test' });
-    expect(accountIdentifierInput('   ')).toEqual({ ok: true, value: '' });
+    expect(accountIdentifierInput('').ok).toBe(false);
+    expect(accountIdentifierInput('   ').ok).toBe(false);
     expect(accountMetadata(' 新名称 ', ' 本地备注 ')).toEqual({ ok: true, name: '新名称', note: '本地备注' });
-    expect(accountMetadata(' ', '')).toMatchObject({ ok: false });
+    expect(accountMetadata('', '')).toEqual({ ok: true, name: '', note: '' });
+    expect(accountMetadata('  ', ' 备注 ')).toEqual({ ok: true, name: '', note: '备注' });
+  });
+
+  it('可选名称仍受 80 字符上限约束，且不能含控制字符', () => {
+    expect(accountMetadata('名'.repeat(80), '').ok).toBe(true);
+    expect(accountMetadata('名'.repeat(81), '').ok).toBe(false);
+    expect(accountMetadata('甲\u0000乙', '').ok).toBe(false);
   });
 
   it('只把旧邮箱名称兼容显示为标识，不把普通别名冒充标识', () => {

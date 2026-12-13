@@ -47,7 +47,7 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
               quota: { state: 'available', remainingPercent: 37, checkedAt: Date.now(), safeMessage: null },
             });
             const { museProfile } = snapshot.runtimes.find(item => item.accountId === args.action.accountId);
-            Object.assign(snapshot.accounts.find(item => item.id === args.action.accountId), { name: museProfile.displayName, accountIdentifier: 'a@example.test', avatarDataUrl: museProfile.avatarDataUrl });
+            Object.assign(snapshot.accounts.find(item => item.id === args.action.accountId), { name: '本地名称', accountIdentifier: 'a@example.test', avatarDataUrl: museProfile.avatarDataUrl });
           }
           ++snapshot.revision;
           return structuredClone(snapshot);
@@ -58,9 +58,10 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await page.goto(shell);
   await expect(page.locator('.recent-card').first()).not.toContainText(/登录状态|认证进行中|需要重新认证/);
   await page.locator('.recent-card').first().click();
-  const activeAccountRow = page.locator('.account-row.active');
+  const activeAccountRow = page.locator('.account-row[aria-current="page"]');
   await expect(activeAccountRow).toContainText('A');
-  await expect(activeAccountRow).not.toContainText(/登录状态|认证进行中|需要重新认证/);
+  await expect(activeAccountRow).not.toContainText(/当前|后台|登录状态|认证进行中|需要重新认证/);
+  await expect(activeAccountRow).not.toHaveAttribute('title', /当前|后台/);
   const accountMenuButton = page.getByRole('button', { name: 'A 的账号操作' });
   await expect(accountMenuButton.locator('svg circle')).toHaveCount(3);
   await page.locator('.top-actions [data-action="dashboard"]').click();
@@ -74,11 +75,13 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   assert.deepEqual(probeAction, { type: 'checkAccountSession', accountId: 'A', tabId: 'tab-a' });
   const rowA = page.locator('.account-row[data-id="A"]');
   const rowB = page.locator('.account-row[data-id="B"]');
-  await expect(rowA.locator('.account-name')).toHaveText('测试昵称');
-  await expect(rowA).toContainText('余额：37%');
-  await expect(rowA).toContainText('账号：a@example.test');
+  await expect(rowA.getByText('本地名称', { exact: true })).toBeVisible();
+  await expect(rowA.getByText('37%', { exact: false })).toBeVisible();
+  await expect(rowA.getByText('a@example.test', { exact: false })).toBeVisible();
+  await expect(rowA.locator('img')).toBeVisible();
+  await expect(rowA).not.toContainText('测试昵称');
   await expect.poll(() => rowA.locator('img').evaluate(img => img.naturalWidth)).toBe(1);
-  await expect(rowB).not.toContainText(/37%|测试昵称/);
+  await expect(rowB).not.toContainText(/37%|本地名称|测试昵称/);
   await expect(page.locator('.overview-table')).toContainText('余量 37%');
   await expect(page.locator('dialog')).not.toHaveAttribute('open', '');
   const gear = page.getByRole('button', { name: 'B 的账号操作' });
@@ -93,9 +96,13 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await gear.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(page.locator('#dialog-input')).toHaveValue('B');
-  await expect(page.getByLabel('账号（可选）', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('名称（可选）', { exact: true })).toHaveValue('B');
+  const identifier = page.getByLabel('账号（必填）', { exact: true });
+  await expect(identifier).toHaveValue('');
   await expect(page.getByLabel('备注（可选）', { exact: true })).toHaveValue('');
+  await page.locator('.dialog-form button[type="submit"]').click();
+  await expect(page.locator('#dialog-error')).toContainText('账号');
+  await expect(identifier).toBeFocused();
   await page.getByRole('button', { name: '取消', exact: true }).last().click();
   await gear.click();
   await menu.getByRole('menuitem', { name: '删除此账号' }).click(); // Auto-dismiss confirmation.
