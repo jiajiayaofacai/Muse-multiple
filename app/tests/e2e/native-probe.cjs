@@ -44,7 +44,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   passed('settings validate and persist a synthetic theme/zoom preference');
   const accounts = [];
   for (const name of ['M0 合成 A', 'M0 合成 B']) {
-    const created = await act({ type: 'createAccount', name, note: `备注 ${name}` });
+    const created = await act({ type: 'createAccount', accountIdentifier: `native-${accounts.length + 1}`, name, note: `备注 ${name}` });
     accounts.push(created.accounts.at(-1));
   }
   const [a, b] = accounts;
@@ -110,6 +110,8 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   passed('same account tabs reuse the correct browsing profile');
   const beforeBlankTab = await snapshot();
   await shell.locator('.tabbar [data-action="new-tab"]').click();
+  // Native registration precedes WebView creation and selection. Assert the result of the completed action.
+  await shell.waitForFunction(() => document.querySelector('.tabbar')?.closest('[aria-busy]')?.getAttribute('aria-busy') === 'false');
   const blankCreated = await waitFor(async () => {
     const state = await snapshot();
     const tab = state.tabs.find(item => item.accountId === a.id && !beforeBlankTab.tabs.some(old => old.id === item.id));
@@ -302,7 +304,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   await act({ type: 'activateAccount', accountId: a.id });
   assert.equal((await snapshot()).tabs.filter(tab => tab.accountId === a.id).length, 0);
   passed('closing the last native tab does not delete account or revive tabs');
-  const c = (await act({ type: 'createAccount', name: 'M0 合成 C', note: '生命周期测试' })).accounts.at(-1);
+  const c = (await act({ type: 'createAccount', accountIdentifier: 'native-3', name: 'M0 合成 C', note: '生命周期测试' })).accounts.at(-1);
   const guarded = await newTab(c);
   await act({ type: 'activateAccount', accountId: b.id });
   const sleepAction = { type: 'sleepAccount', accountId: c.id, automatic: false };
@@ -382,12 +384,12 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
     const url = new URL(request.url());
     if (url.origin !== source) return route.abort();
     if (url.pathname === '/api/session') return route.fulfill(signedIn
-      ? { json: { status: 'assigned', vm_state: 'RUNNING', current_agent: { name, avatar_url: '/fixture.png' }, viewer: { name: 'Not the agent' } } }
+      ? { json: { status: 'assigned', vm_state: 'RUNNING', viewer: { name: 'Not the agent' } } }
       : { status: 401, body: '' });
     if (url.pathname === '/fixture.png') return route.fulfill({ contentType: 'image/png', body: png });
     if (url.pathname === chunk) return route.fulfill({ contentType: 'application/javascript', body: `/* createServerReference("${actionId}",a,void 0,b,"fetchSubscriptionAction") */` });
     if (url.pathname === '/thread/group-synthetic') return route.fulfill({ contentType: 'text/html', body: '<title>Synthetic group receiver</title><form><textarea></textarea><button type="button" disabled data-testid="composer-send-button">Send</button></form><script>window.syntheticSends=0;document.querySelector("textarea").addEventListener("input",()=>{document.querySelector("button").disabled=false});document.querySelector("button").addEventListener("click",()=>{++window.syntheticSends;document.querySelector("textarea").value=""});</script>' });
-    if (url.pathname === '/' && request.method() === 'GET') return route.fulfill({ contentType: 'text/html', body: `<title>Synthetic profile</title><script src="${chunk}"></script>` });
+    if (url.pathname === '/' && request.method() === 'GET') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<meta charset="utf-8"><title>Synthetic profile</title><main data-hatch-boot-surface><header><button aria-label="${name}（你的 Muse）"><img alt="智能体虚拟形象" src="/fixture.png"></button></header></main><script src="${chunk}"></script>` });
     if (url.pathname === '/' && request.headers()['next-action'] === actionId) {
       ++quotaReads;
       return route.fulfill({ contentType: 'text/x-component', body: '1:{"usage":{"percentUsed":63}}' });
@@ -403,6 +405,9 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
     await shell.locator(`.account-menu-trigger[data-id="${b.id}"]`).click();
     await shell.getByRole('menuitem', { name: '探测账号' }).click();
   };
+  const savedAccounts = async () => JSON.parse(await fs.readFile(path.join(dataRoot, 'accounts.json'), 'utf8')).accounts;
+  const untouchedA = (await savedAccounts()).find(entry => entry.id === a.id);
+  assert.equal(untouchedA.name, a.name);
   await probeFromMenu();
   await waitFor(async () => (await rowB.textContent()).includes('额度：37%'), 'combined native result shown');
   await waitFor(async () => (await rowB.locator('.account-name').textContent()) === name, 'agent name replaces B display name');
@@ -410,14 +415,15 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   await waitFor(() => rowB.evaluate(row => row.querySelector('img')?.naturalWidth === 40), 'native PNG thumbnail decoded');
   assert.doesNotMatch(await rowA.textContent(), /37%|原生合成昵称/);
   assert.equal(quotaReads, 1);
-  const savedAccounts = async () => JSON.parse(await fs.readFile(path.join(dataRoot, 'accounts.json'), 'utf8')).accounts;
   const stored = (await savedAccounts()).find(entry => entry.id === b.id);
   assert.equal(stored.name, name);
   assert.equal(stored.note, b.note);
   assert.equal(stored.accountIdentifier, identifier);
   assert.equal(stored.avatarDataUrl, await rowB.locator('img').getAttribute('src'));
-  assert.equal((await savedAccounts()).find(entry => entry.id === a.id).name, a.name);
-  passed('probing B saves its agent name and decoded thumbnail, preserving its identifier, note and unrelated A');
+  assert.deepEqual((await savedAccounts()).find(entry => entry.id === a.id), untouchedA);
+  assert(!(await rowB.textContent()).includes(b.note));
+  assert((await snapshot()).runtimes.find(r => r.accountId === b.id).probeMessage.includes('名称和头像'));
+  passed('owner-labelled page control updates B on disk with a decoded thumbnail and leaves A and B metadata intact');
   const syntheticGroupId = await shell.evaluate(() => crypto.randomUUID());
   await invoke('group_save', { group: { id: syntheticGroupId, name: 'Native synthetic delivery', sharedContext: 'Synthetic local context', members: [{ accountId: b.id, role: 'Synthetic receiver' }], createdAt: 0, updatedAt: 0 } });
   const message = 'Synthetic explicit delivery';
@@ -464,6 +470,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   assert.equal(await rowB.locator('.account-name').textContent(), name);
   assert.equal(await rowB.locator('img').getAttribute('src'), stored.avatarDataUrl);
   assert.deepEqual((await savedAccounts()).find(entry => entry.id === b.id), stored);
+  assert.deepEqual((await savedAccounts()).find(entry => entry.id === a.id), untouchedA);
   passed('401 clears stale quota and authentication status but retains saved account details');
   console.log(JSON.stringify({ results, inlineLogin: 'pending-real-user-verification', connectorNewWindows: 'native-synthetic-verified', realMuseAuthentication: 'not-tested', realConnector: 'not-tested' }, null, 2));
   for (const accountBrowser of accountBrowsers.values()) await accountBrowser.close();

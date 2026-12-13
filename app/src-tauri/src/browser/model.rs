@@ -66,6 +66,8 @@ pub struct Runtime {
     pub lifecycle: &'static str,
     pub session_status: &'static str,
     pub session_source: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_message: Option<&'static str>,
     pub session_checked_at: Option<u64>,
     pub workspace_status: &'static str,
     pub vm_state: &'static str,
@@ -199,17 +201,20 @@ pub struct AccountOrganizationUpdate {
 )]
 pub enum Action {
     CreateAccount {
+        account_identifier: String,
+        #[serde(default)]
         name: String,
         #[serde(default)]
         note: String,
-        #[serde(default)]
-        account_identifier: Option<String>,
     },
     UpdateAccount {
         account_id: String,
         name: String,
         note: String,
-        #[serde(default)]
+        #[serde(
+            default,
+            deserialize_with = "super::logic::supplied_account_identifier"
+        )]
         account_identifier: Option<String>,
     },
     UpdateAccountOrganization {
@@ -374,6 +379,35 @@ mod proxy_compat_tests {
 #[cfg(test)]
 mod account_identity_compat_tests {
     use super::*;
+
+    #[test]
+    fn create_account_never_uses_the_name_as_an_identifier() {
+        for name in ["Agent", "owner@example.test"] {
+            let request = serde_json::json!({ "type": "createAccount", "name": name });
+            assert!(serde_json::from_value::<Action>(request).is_err());
+        }
+    }
+
+    #[test]
+    fn create_account_accepts_only_an_identifier_and_defaults_metadata_to_empty() {
+        let action: Action =
+            serde_json::from_str(r#"{"type":"createAccount","accountIdentifier":"local-42"}"#)
+                .unwrap();
+        assert!(matches!(
+            action,
+            Action::CreateAccount { account_identifier, name, note }
+                if account_identifier == "local-42" && name.is_empty() && note.is_empty()
+        ));
+    }
+
+    #[test]
+    fn update_account_does_not_treat_explicit_null_as_legacy_omission() {
+        let request = serde_json::json!({
+            "type": "updateAccount", "accountId": "6ee7080e-e0ba-4a70-bd01-df306c2d351f",
+            "name": "", "note": "kept", "accountIdentifier": null
+        });
+        assert!(serde_json::from_value::<Action>(request).is_err());
+    }
 
     #[test]
     fn update_account_accepts_legacy_omission_and_exposes_identity_fields_in_camel_case() {

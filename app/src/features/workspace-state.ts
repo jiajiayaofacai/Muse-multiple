@@ -65,11 +65,13 @@ export function accountProbeMessage(snapshot: WorkspaceSnapshot | null, accountI
   if (!runtime) return `${label}：暂不能确认登录状态；请打开此账号已就绪的 Muse 主站页面后重试。`;
   if (runtime.sessionStatus === 'reauthRequired') return `${label}：未登录或会话已失效，请在此账号的 Muse 页重新登录。`;
   if (runtime.sessionStatus === 'checking' || runtime.sessionStatus === 'authenticating') return `${label}：正在检查登录状态。`;
-  if (runtime.sessionStatus !== 'confirmed') return `${label}：暂不能确认登录状态，请检查此账号的 Muse 页后重试。`;
+  const reason = runtime.probeMessage ? ` ${runtime.probeMessage}` : '';
+  const quotaReason = runtime.quota?.safeMessage ? ` 额度查询：${runtime.quota.safeMessage}` : '';
+  if (runtime.sessionStatus !== 'confirmed') return `${label}：暂不能确认登录状态，请检查此账号的 Muse 页后重试。${reason}${quotaReason}`;
   const profile = runtime.museProfile;
   const missing = [!profile?.displayName?.trim() ? '名称' : '', !isBoundedPngDataUrl(profile?.avatarDataUrl) ? '头像' : ''].filter(Boolean);
   const detail = missing.length ? `资料部分缺失（本次未确认${missing.join('、')}），保留本机资料。` : '页面已返回名称和头像。';
-  return `${label}：Muse API 报告会话有效；资料结论与额度状态独立。${detail}额度（独立状态）：${quotaBalance(runtime.quota)}。`;
+  return `${label}：Muse API 报告会话有效；资料结论与额度状态独立。${detail}${reason}额度（独立状态）：${quotaBalance(runtime.quota)}。${quotaReason}`;
 }
 
 export function navigationUrl(input: string): InputResult {

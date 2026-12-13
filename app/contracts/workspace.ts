@@ -1,6 +1,6 @@
 export interface AccountDto { id: string; name: string; note: string; lastUsedAt: number; accountIdentifier?: string; avatarDataUrl?: string | null; tags?: string[]; groupName?: string | null; pinned?: boolean; sortOrder?: number }
 export interface TabDto { id: string; accountId: string; openerTabId: string | null; purpose: 'normal' | 'authentication' | 'prewarm'; title: string; displayUrl: string; loadState: 'loading' | 'ready' | 'error'; canGoBack: boolean; canGoForward: boolean }
-export interface RuntimeDto { accountId: string; lifecycle: 'unopened' | 'active' | 'background' | 'sleeping'; sessionStatus: 'unknown' | 'authenticating' | 'checking' | 'confirmed' | 'reauthRequired' | 'unavailable' | 'error'; sessionSource?: string | null; sessionCheckedAt?: number | null; workspaceStatus?: 'unknown' | 'assigned' | 'notAssigned'; vmState?: 'unknown' | 'RUNNING' | 'STOPPED' | 'DISABLED'; activeTabId: string | null; protectionReasons: string[]; quota?: AccountQuotaDto | null; museProfile?: MuseProfileDto }
+export interface RuntimeDto { accountId: string; lifecycle: 'unopened' | 'active' | 'background' | 'sleeping'; sessionStatus: 'unknown' | 'authenticating' | 'checking' | 'confirmed' | 'reauthRequired' | 'unavailable' | 'error'; probeMessage?: string | null; sessionSource?: string | null; sessionCheckedAt?: number | null; workspaceStatus?: 'unknown' | 'assigned' | 'notAssigned'; vmState?: 'unknown' | 'RUNNING' | 'STOPPED' | 'DISABLED'; activeTabId: string | null; protectionReasons: string[]; quota?: AccountQuotaDto | null; museProfile?: MuseProfileDto }
 export interface MuseProfileDto { displayName: string | null; avatarDataUrl: string | null }
 export interface ProxySettingsDto { enabled: boolean; scheme: 'http' | 'https' | 'socks5'; host: string; port: number }
 export interface AccountQuotaDto { state: 'unknown' | 'checking' | 'available' | 'unlimited' | 'depleted'; remainingPercent: number | null; checkedAt: number | null; safeMessage: string | null }
@@ -11,10 +11,10 @@ export interface WorkspaceSnapshot { revision: number; accounts: AccountDto[]; t
 export interface CommandError { code: string; safeMessage: string; retryable: boolean }
 export interface ContentBounds { x: number; y: number; width: number; height: number; visible: boolean; layoutSeq: number }
 export type WorkspaceAction =
-  | { type: 'createAccount'; name: string; note?: string; accountIdentifier?: string }
+  | { type: 'createAccount'; accountIdentifier: string; name?: string; note?: string }
   | { type: 'activateAccount'; accountId: string }
   | { type: 'prewarmAccount'; accountId: string }
-  | { type: 'updateAccount'; accountId: string; name: string; note: string; accountIdentifier?: string }
+  | { type: 'updateAccount'; accountId: string; accountIdentifier: string; name: string; note: string }
   | { type: 'createTab'; accountId: string; url: string }
   | { type: 'deleteAccount'; accountId: string }
   | { type: 'closeAllTabs'; accountId: string }

@@ -68,14 +68,14 @@ async function withApp(root, run) {
   let source, target, sourceAccount, targetAccount, unrelated, signedEnvelope, secondEnvelope, payload;
   await withApp(sourceRoot, async ({ invoke, act }) => {
     assert.equal((await invoke('workspace_snapshot')).accounts.length, 0);
-    sourceAccount = (await act({ type: 'createAccount', name: '合成迁移源', note: '' })).accounts.at(-1);
+    sourceAccount = (await act({ type: 'createAccount', accountIdentifier: 'transfer-source' })).accounts.at(-1);
     source = await invoke('workdata_device_summary', { devicePassphrase });
     await assert.rejects(invoke('workdata_device_summary', { devicePassphrase: 'wrong-synthetic-password' }));
   });
   await withApp(targetRoot, async ({ invoke, act }) => {
     assert.equal((await invoke('workspace_snapshot')).accounts.length, 0);
-    targetAccount = (await act({ type: 'createAccount', name: '合成映射目标', note: '' })).accounts.at(-1);
-    unrelated = (await act({ type: 'createAccount', name: '合成无关账号', note: '' })).accounts.at(-1);
+    targetAccount = (await act({ type: 'createAccount', accountIdentifier: 'transfer-target', name: '合成映射目标', note: '' })).accounts.at(-1);
+    unrelated = (await act({ type: 'createAccount', accountIdentifier: 'transfer-unrelated', name: '合成无关账号', note: '' })).accounts.at(-1);
     target = await invoke('workdata_device_summary', { devicePassphrase });
     await assert.rejects(invoke('workdata_pair', { localCode: target.pairingCode, peerCode: source.pairingCode, fingerprint: 'F'.repeat(32), devicePassphrase }));
     await invoke('workdata_pair', { localCode: target.pairingCode, peerCode: source.pairingCode, fingerprint: fingerprint(source.pairingCode, target.pairingCode), devicePassphrase });

@@ -61,26 +61,28 @@ pub(super) fn initial_account_identifier(name: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
+// Only an omitted update field may fall back to stored data; null is not a string.
+pub(super) fn supplied_account_identifier<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+const MISSING_ACCOUNT_IDENTIFIER: &str = "请填写账号，不能只输入空格";
+
 pub(super) fn updated_account_identifier(
     old_name: &str,
     old_identifier: Option<&str>,
-    new_name: &str,
     requested: Option<&str>,
-) -> Result<Option<String>, &'static str> {
-    if let Some(requested) = requested {
-        return account_identifier(requested);
+) -> Result<String, &'static str> {
+    if let Some(identifier) = requested.or(old_identifier) {
+        return required_account_identifier(identifier);
     }
-    if let Some(identifier) = old_identifier {
-        return account_identifier(identifier);
-    }
-    if old_name != new_name {
-        return Ok(initial_account_identifier(old_name));
-    }
-    Ok(None)
+    initial_account_identifier(old_name).ok_or(MISSING_ACCOUNT_IDENTIFIER)
 }
 
 pub(super) fn required_account_identifier(input: &str) -> Result<String, &'static str> {
-    account_identifier(input)?.ok_or("请填写账号，不能只输入空格")
+    account_identifier(input)?.ok_or(MISSING_ACCOUNT_IDENTIFIER)
 }
 
 pub(crate) fn canonical_id(input: &str) -> bool {
@@ -260,6 +262,7 @@ pub(super) struct SessionProbeResult {
     pub vm_state: &'static str,
     pub profile: Option<super::model::MuseProfile>,
     pub agent_profile: bool,
+    pub probe_message: Option<&'static str>,
     pub quota: super::model::AccountQuota,
 }
 
@@ -299,7 +302,25 @@ pub(super) fn probe_fields(
 }
 
 pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
-    let (nonce, values) = probe_fields(input, "muse-status", 8)?;
+    let (nonce, values) =
+        probe_fields(input, "muse-status", 9).or_else(|| probe_fields(input, "muse-status", 8))?;
+    let probe_message = match values.get("detail").map(String::as_str) {
+        None if values.len() == 8 => None,
+        Some("complete") => Some("已读取当前智能体的名称和头像。"),
+        Some("profile-missing") => Some("未识别到当前智能体的名称或头像，原资料未更改。"),
+        Some("profile-partial") => Some("只读取到部分智能体资料；缺失字段保持原值。"),
+        Some("site-only") => Some("只读到页面资料，未确认属于当前智能体，未写入账号。"),
+        Some("avatar-unreadable") => Some("已找到头像，但图片读取或缩略图转换失败；保留原头像。"),
+        Some("session-forbidden") => Some("站点拒绝访问（403），请在原页查看访问或安全验证提示。"),
+        Some("session-rate-limited") => Some("站点限制查询频率（429），请稍后再试。"),
+        Some("session-network") => Some("会话请求未完成，请检查网络后重试。"),
+        Some("session-timeout") => Some("未在规定时间内收到会话响应。"),
+        Some("session-unassigned") => Some("站点未报告已分配的工作区，请检查原页状态。"),
+        Some("session-unavailable") => Some("会话接口不可用或返回的数据无法解析。"),
+        Some("session-unauthorized") => Some("会话接口要求重新认证（401）。"),
+        Some("login-surface") => Some("当前页面正在登录或等待安全验证，请在原页完成后重试。"),
+        _ => return None,
+    };
     let session_status = match values.get("auth")?.as_str() {
         "confirmed" => "confirmed",
         "reauthRequired" => "reauthRequired",
@@ -359,6 +380,7 @@ pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
         vm_state,
         profile,
         agent_profile,
+        probe_message,
         quota,
     })
 }
@@ -394,6 +416,32 @@ mod tests {
     use super::*;
     const A: &str = "6ee7080e-e0ba-4a70-bd01-df306c2d351f";
     const B: &str = "194b5aa2-c1f4-45c3-9e00-ab0637999e4e";
+
+    #[test]
+    fn account_probe_accepts_legacy_or_known_detail_only() {
+        let legacy = format!(
+            "muse-status://result/{A}?auth=unavailable&workspace=unknown&vm=unknown&name=&avatar=&state=available&remaining=37&code="
+        );
+        assert!(
+            parse_session_probe_url(&legacy)
+                .unwrap()
+                .probe_message
+                .is_none()
+        );
+        let parse = |suffix: &str| parse_session_probe_url(&format!("{legacy}&{suffix}"));
+        let result = parse("detail=session-forbidden").expect("known failure stage");
+        assert!(result.probe_message.unwrap().contains("403"));
+        assert_eq!(result.quota.remaining_percent, Some(37));
+        assert!(result.profile.is_none());
+        for invalid in [
+            "detail=untrusted",
+            "extra=untrusted",
+            "detail=complete&detail=complete",
+            "auth=confirmed",
+        ] {
+            assert!(parse(invalid).is_none());
+        }
+    }
 
     #[test]
     fn combined_probe_rejects_remote_avatars_and_keeps_valid_fields() {
@@ -466,25 +514,23 @@ mod tests {
             assert_eq!(initial_account_identifier(alias), None, "{alias}");
         }
         assert_eq!(
-            updated_account_identifier("owner@example.test", None, "Muse Agent", None),
-            Ok(Some("owner@example.test".into()))
+            updated_account_identifier("owner@example.test", None, None),
+            Ok("owner@example.test".into())
+        );
+        assert!(updated_account_identifier("My Alias", None, None).is_err());
+        assert_eq!(
+            updated_account_identifier("old@example.test", Some("saved"), None),
+            Ok("saved".into())
         );
         assert_eq!(
-            updated_account_identifier("My Alias", None, "Muse Agent", None),
-            Ok(None)
+            updated_account_identifier("Old name", Some("saved"), Some("  id-42  ")),
+            Ok("id-42".into())
         );
-        assert_eq!(
-            updated_account_identifier("Old name", Some("saved@example.test"), "New name", None),
-            Ok(Some("saved@example.test".into()))
-        );
-        assert_eq!(
-            updated_account_identifier("Old name", None, "New name", Some("  id-42  ")),
-            Ok(Some("id-42".into()))
-        );
-        assert_eq!(
-            updated_account_identifier("Old name", Some("saved"), "New name", Some("  ")),
-            Ok(None)
-        );
+        for blank in ["", " \t "] {
+            assert!(updated_account_identifier("Old name", Some("saved"), Some(blank)).is_err());
+            assert!(updated_account_identifier("old@example.test", None, Some(blank)).is_err());
+        }
+        assert!(updated_account_identifier("Old name", Some("bad\nid"), None).is_err());
         assert!(account_identifier(&"x".repeat(255)).is_err());
         assert!(account_identifier("bad\nidentifier").is_err());
     }

@@ -75,6 +75,7 @@ impl Registry {
                 lifecycle: "unopened",
                 session_status: "unknown",
                 session_source: None,
+                probe_message: None,
                 session_checked_at: None,
                 workspace_status: "unknown",
                 vm_state: "unknown",
@@ -170,6 +171,7 @@ impl Registry {
             .find(|runtime| runtime.account_id == account)
             .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))?;
         runtime.session_status = "checking";
+        runtime.probe_message = None;
         runtime.session_source = None;
         runtime.session_checked_at = None;
         runtime.workspace_status = "unknown";
@@ -235,6 +237,7 @@ impl Registry {
             runtime.vm_state = result.vm_state;
             runtime.quota = Some(result.quota);
             runtime.muse_profile = result.profile;
+            runtime.probe_message = result.probe_message;
             self.changed();
             true
         } else {
@@ -264,6 +267,11 @@ impl Registry {
             .find(|runtime| runtime.account_id == account)
         {
             runtime.session_status = "error";
+            runtime.probe_message = Some(if code == "timeout" {
+                "探测超时或回执未通过校验；请确认原页就绪后重试。"
+            } else {
+                "探测执行或页面导航失败；不据此认定账号已退出。"
+            });
             runtime.session_source = Some("Muse /api/session（参考项目接口，非官方文档）");
             runtime.session_checked_at = Some(now());
             runtime.workspace_status = "unknown";

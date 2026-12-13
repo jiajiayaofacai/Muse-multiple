@@ -102,6 +102,7 @@ async function probe({ session = defaultSession, subscription = { usage: { perce
   }
   const wire = Object.fromEntries(result?.searchParams ?? []);
   const fields = { ...wire };
+  delete fields.detail;
   if ('agentName' in wire) { fields.name = wire.agentName; fields.avatar = wire.agentAvatar; }
   return { requests, drawn, protocol: result?.protocol, result: fields, wire };
 }
@@ -118,7 +119,7 @@ test('only confirmed agent identity travels in persistable fields', async () => 
   const { wire } = await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face }, viewer } });
   assert.equal(wire.agentName, 'Agent B');
   assert.equal(wire.agentAvatar, avatar);
-  assert.equal(Object.keys(wire).length, 8);
+  assert.equal(Object.keys(wire).length, 9);
   assert.ok(!('name' in wire) && !('avatar' in wire));
   const legacy = (await probe()).wire;
   assert.equal(legacy.name, '测试号');
@@ -279,4 +280,35 @@ test('probe diagnostics distinguish unavailable owner fields, refused requests a
   assert.equal((await probe({ session: 429, auth: 429 })).wire.detail, 'session-rate-limited');
   assert.equal((await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } }, imageError: true })).wire.detail, 'avatar-unreadable');
   assert.equal((await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } } })).wire.detail, 'complete');
+});
+
+const labeledOwner = (label, alt) => `<button aria-label="${label}"><img id="own-photo" alt="${alt}" data-fixture-src="${face}"></button>`;
+
+test('localized own-Muse controls provide both owner fields without a private test id', async t => {
+  for (const [label, alt] of [['Luna (your Muse)', 'Agent avatar'], ['Luna（你的 Muse）', '智能体虚拟形象'], ['Luna（你的 Muse）', '代理虛擬替身']]) {
+    const doc = page(t, `<header>${labeledOwner(label, alt)}</header>`);
+    const { wire, drawn } = await probe({ session: assigned, doc });
+    assert.equal(wire.agentName, 'Luna');
+    assert.equal(wire.agentAvatar, avatar);
+    assert.deepEqual(drawn, ['own-photo']);
+  }
+});
+
+test('an owner label in a chat, member list or ambiguous toolbar never supplies account data', async t => {
+  const button = labeledOwner('Luna (your Muse)', 'Agent avatar');
+  for (const content of [`<article data-message-role="user"><header>${button}</header></article>`, `<nav role="listbox">${button}</nav>`, `<header>${button}${labeledOwner('Peer (your Muse)', 'Agent avatar')}</header>`]) {
+    const { wire, drawn } = await probe({ session: assigned, doc: page(t, content) });
+    assert.equal(wire.agentName, undefined);
+    assert.equal(wire.agentAvatar, undefined);
+    assert.deepEqual(drawn, []);
+  }
+});
+
+test('an explicitly owned control that renders after auth/check still updates both fields', async t => {
+  const doc = page(t, `<header hidden>${ownControl('Late Muse')}</header>`);
+  const timer = setTimeout(() => doc.querySelector('header').removeAttribute('hidden'), 25);
+  t.after(() => clearTimeout(timer));
+  const { wire } = await probe({ session: assigned, doc });
+  assert.equal(wire.agentName, 'Late Muse');
+  assert.equal(wire.agentAvatar, avatar);
 });

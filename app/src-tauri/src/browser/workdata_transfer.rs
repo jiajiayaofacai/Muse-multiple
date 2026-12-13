@@ -23,6 +23,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 const VAULT_FILE: &str = "workdata-device-vault.json";
 const PURPOSE: &str = "muse-multiple-workdata-v1";
+const EXPORT_ACCOUNT_PLACEHOLDER: &str = "本地账号";
 const MAX_ENVELOPE: usize = 16 * 1024 * 1024;
 const MAX_PAYLOAD: usize = 12 * 1024 * 1024;
 const MAX_TRANSFER_AGE: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -830,7 +831,13 @@ fn checked_export_payload(text: &str, known: &HashSet<String>) -> Result<Payload
     if text.len() > MAX_PAYLOAD {
         return Err(invalid());
     }
-    let payload: Payload = serde_json::from_str(text).map_err(|_| invalid())?;
+    let mut payload: Payload = serde_json::from_str(text).map_err(|_| invalid())?;
+    // Local names are optional, but the transfer format requires a nonempty label.
+    for entry in &mut payload.accounts {
+        if entry.account_name.trim().is_empty() {
+            entry.account_name = EXPORT_ACCOUNT_PLACEHOLDER.into();
+        }
+    }
     if !valid_payload(&payload)
         || payload
             .accounts
@@ -875,7 +882,7 @@ pub async fn workdata_export(
             .collect();
         for entry in &mut payload.accounts {
             if entry.account_name.contains('@') || private.contains(entry.account_name.trim()) {
-                entry.account_name = "本地账号".into();
+                entry.account_name = EXPORT_ACCOUNT_PLACEHOLDER.into();
             }
         }
         let binding = Binding {

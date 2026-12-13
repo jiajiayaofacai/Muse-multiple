@@ -54,7 +54,7 @@ describe('独立账号资料输入与显示', () => {
     state.runtimes = [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'unknown', remainingPercent: null, checkedAt: null, safeMessage: '额度暂不可用' } }];
     expect(accountProbeMessage(state, 'a')).toContain('账号「Alice」');
     expect(accountProbeMessage(state, 'a')).toContain('资料部分缺失');
-    expect(accountProbeMessage(state, 'a')).not.toContain('额度暂不可用');
+    expect(accountProbeMessage(state, 'a')).toContain('额度暂不可用');
     expect(accountProbeMessage(state, 'b')).toContain('暂不能确认');
     expect(accountProbeMessage(state, 'b')).toContain('已就绪的 Muse 主站页面');
     state.runtimes[0].museProfile = { displayName: '页面名称', avatarDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==' };

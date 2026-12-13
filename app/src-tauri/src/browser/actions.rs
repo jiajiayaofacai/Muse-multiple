@@ -285,22 +285,21 @@ pub(super) fn create_account(
     app: &AppHandle,
     name: String,
     note: String,
-    requested_identifier: Option<String>,
+    requested_identifier: String,
 ) -> Result<String, AppError> {
     let name = super::logic::account_name(&name)
         .map_err(|message| AppError::new("invalid_name", message))?;
     let note = super::logic::account_note(&note)
         .map_err(|message| AppError::new("invalid_note", message))?;
-    let identifier =
-        super::logic::required_account_identifier(requested_identifier.as_deref().unwrap_or(&name))
-            .map_err(|message| AppError::new("invalid_account_identifier", message))?;
+    let identifier = super::logic::required_account_identifier(&requested_identifier)
+        .map_err(|message| AppError::new("invalid_account_identifier", message))?;
     let state = app.state::<BrowserState>();
     let mut accounts = registry::lock(app)?.snapshot.accounts.clone();
     if accounts.len() >= 1000 {
         return Err(AppError::new("account_limit", "M0 账号数量上限为 1000"));
     }
     let id = Uuid::new_v4().to_string();
-    let duplicate = accounts.iter().any(|a| a.name == name);
+    let duplicate = !name.is_empty() && accounts.iter().any(|a| a.name == name);
     accounts.push(Account {
         id: id.clone(),
         account_identifier: Some(identifier),
@@ -321,6 +320,7 @@ pub(super) fn create_account(
         lifecycle: "unopened",
         session_status: "unknown",
         session_source: None,
+        probe_message: None,
         session_checked_at: None,
         workspace_status: "unknown",
         vm_state: "unknown",
@@ -354,28 +354,20 @@ fn update_account(
     let (accounts, duplicate) = {
         let r = registry::lock(app)?;
         let index = r.account(account)?;
-        let mut accounts = r.snapshot.accounts.clone();
         let account_identifier = super::logic::updated_account_identifier(
-            &accounts[index].name,
-            accounts[index].account_identifier.as_deref(),
-            &name,
+            &r.snapshot.accounts[index].name,
+            r.snapshot.accounts[index].account_identifier.as_deref(),
             requested_identifier.as_deref(),
         )
         .map_err(|message| AppError::new("invalid_account_identifier", message))?;
-        if requested_identifier.is_some() && account_identifier.is_none()
-            || account_identifier.is_none() && name.is_empty()
-        {
-            return Err(AppError::new(
-                "invalid_account_identifier",
-                "请填写账号，不能只输入空格",
-            ));
-        }
-        let duplicate = accounts
-            .iter()
-            .any(|entry| entry.id != account && entry.name == name);
+        let mut accounts = r.snapshot.accounts.clone();
+        let duplicate = !name.is_empty()
+            && accounts
+                .iter()
+                .any(|entry| entry.id != account && entry.name == name);
         accounts[index].name = name;
         accounts[index].note = note;
-        accounts[index].account_identifier = account_identifier;
+        accounts[index].account_identifier = Some(account_identifier);
         (accounts, duplicate)
     };
     storage::save(&state.root, &accounts)?;

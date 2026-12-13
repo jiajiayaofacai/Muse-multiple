@@ -382,6 +382,23 @@ fn revocation_removes_only_the_selected_peer_and_pending_imports() {
 }
 
 #[test]
+fn export_replaces_blank_names_without_relaxing_transfer_validation() {
+    let known = HashSet::from([SOURCE_ACCOUNT.to_owned()]);
+    for name in ["", " \t "] {
+        let mut data = payload();
+        data.accounts[0].account_name = name.into();
+        assert!(!valid_payload(&data));
+        let exported =
+            checked_export_payload(&serde_json::to_string(&data).unwrap(), &known).unwrap();
+        assert!(valid_payload(&exported));
+        assert_eq!(exported.accounts[0].account_id, SOURCE_ACCOUNT);
+        assert_eq!(exported.accounts[0].account_name, "本地账号");
+        let serialized = serde_json::to_value(&exported.accounts[0]).unwrap();
+        assert!(serialized.get("accountIdentifier").is_none());
+    }
+}
+
+#[test]
 fn export_requires_every_account_to_exist_and_canonical_media_encoding_is_bounded() {
     let mut data = payload();
     let known = HashSet::from([SOURCE_ACCOUNT.to_string()]);

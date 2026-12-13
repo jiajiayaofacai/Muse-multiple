@@ -10,6 +10,8 @@
   const knownQuota = (state, remaining = '') => ({ state, remaining, code: '' });
   const session = { ...blankSession };
   let currentAgent = false;
+  let sessionReason = 'session-timeout';
+  let avatarExpected = false;
   let quota = unknownQuota('timeout');
   let sent = false;
   const report = () => {
@@ -23,6 +25,10 @@
     const identity = currentAgent && session.auth === 'confirmed' && (name || avatar)
       ? { agentName: name, agentAvatar: avatar } : { name, avatar };
     const fields = full ? { ...status, ...identity, ...(session.auth === 'reauthRequired' ? unknownQuota('reauth') : quota) } : quota;
+    if (full) fields.detail = !profilePage() ? 'login-surface' : session.auth === 'reauthRequired' ? 'session-unauthorized'
+      : session.auth !== 'confirmed' ? sessionReason : !currentAgent && (name || avatar) ? 'site-only'
+      : avatarExpected && !avatar ? 'avatar-unreadable' : !name && !avatar ? 'profile-missing'
+      : !name || !avatar ? 'profile-partial' : 'complete';
     location.href = `muse-${full ? 'status' : 'quota'}://result/${nonce}?${new URLSearchParams(fields)}`;
   };
   const timer = setTimeout(report, 12000);
@@ -85,20 +91,26 @@
     return null;
   }
   function accountAgentControl() {
-    const shell = document.querySelector('[data-hatch-boot-surface]');
-    if (!shell) return null;
-    const controls = '[data-testid="account-menu-button"], [data-testid="profile-menu-trigger"], [data-testid="account-agent-profile"], [data-testid="current-agent-profile"]';
+    const tagged = '[data-testid="account-menu-button"], [data-testid="profile-menu-trigger"], [data-testid="account-agent-profile"], [data-testid="current-agent-profile"]';
+    const selfLabel = /^(.+?)\s*(?:\(your Muse\)|（你的\s*Muse）)$/iu;
+    const ownerLabels = '[aria-label$="(your Muse)" i], [aria-label$="（你的 Muse）"], [title$="(your Muse)" i], [title$="（你的 Muse）"]';
+    const controls = `${tagged}, ${ownerLabels}`;
     const excluded = '[hidden], [inert], [aria-hidden="true"], [data-message-role], [role="log"], [role="listbox"], [role="option"], [data-testid="group-member"], [data-testid="group-members"], [data-testid="hatch-side-chats-panel-shell"], [class*="hatch-chat-groupable-bubble"]';
     const shown = el => !el.closest(excluded) && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
     let found = null;
-    for (const control of shell.querySelectorAll(controls)) {
-      if (!shown(control)) continue;
+    for (const control of document.querySelectorAll(controls)) {
+      if (!control.closest('[data-hatch-boot-surface]') || !shown(control)) continue;
+      const inNavigation = control.closest('header, nav, [role="banner"], [role="toolbar"], [role="navigation"]');
+      const ownName = inNavigation && control.matches('button, a, [role="button"], [role="link"]')
+        ? [control.getAttribute('aria-label'), control.getAttribute('title')].map(s => profileName(s?.trim().match(selfLabel)?.[1])).find(Boolean) : '';
+      if (!ownName && !control.matches(tagged)) continue;
       const fields = selector => Array.from(control.querySelectorAll(selector)).filter(el => el.closest(controls) === control && shown(el));
       const names = fields('[data-testid="agent-name"], [data-agent-name]');
-      const images = fields('img[data-testid="agent-avatar"], img[data-agent-avatar], [data-testid="agent-avatar"] > img');
+      const imageSelector = 'img[data-testid="agent-avatar"], img[data-agent-avatar], [data-testid="agent-avatar"] > img';
+      const images = fields(ownName ? `${imageSelector}, img[alt="Agent avatar" i], img[alt="智能体虚拟形象"], img[alt="代理虛擬替身"]` : imageSelector);
       if (names.length > 1 || images.length > 1) return null;
       const label = names[0];
-      const name = profileName(control.getAttribute('data-agent-name')) || profileName(label?.getAttribute('data-agent-name')) ||
+      const name = ownName || profileName(control.getAttribute('data-agent-name')) || profileName(label?.getAttribute('data-agent-name')) ||
         (label?.childElementCount === 0 ? profileName(label.textContent) : '');
       const image = images[0];
       const url = avatarSource(image?.currentSrc || image?.src, image?.complete);
@@ -167,6 +179,8 @@
     try {
       const response = await request('/api/session');
       if (response.status === 401) return reauth();
+      sessionReason = response.status === 403 ? 'session-forbidden' : response.status === 429 ? 'session-rate-limited'
+        : response.ok ? 'session-unassigned' : 'session-unavailable';
       session.auth = 'unavailable';
       if (response.ok) {
         const body = await response.json();
@@ -177,7 +191,7 @@
           assigned = body;
         }
       }
-    } catch (_) { session.auth = 'error'; }
+    } catch (_) { session.auth = 'error'; sessionReason = 'session-network'; }
     if (sent || !profilePage()) return;
     const fromSession = assigned && readProfile(assigned);
     const control = assigned && accountAgentControl();
@@ -188,6 +202,7 @@
       const previous = profile;
       profile = next;
       currentAgent = next.siteOnly === false;
+      avatarExpected = Boolean(next.url);
       session.name = next.name;
       if (next.url === previous?.url && (!next.image || next.image === previous.image || session.avatar)) return;
       if (next.url !== previous?.url) session.avatar = '';
@@ -200,6 +215,7 @@
       try {
         const response = await request('/api/auth/check', { method: 'POST', headers: { Accept: 'application/json' } });
         if (response.status === 401) return reauth();
+        if (session.auth !== 'confirmed' && [403, 429].includes(response.status)) sessionReason = response.status === 403 ? 'session-forbidden' : 'session-rate-limited';
         if (response.ok) {
           const body = await response.json();
           if (body?.ok === true && !sent && profilePage()) {
@@ -212,6 +228,14 @@
           }
         }
       } catch (_) { /* Keep independently confirmed fields, including an in-flight thumbnail. */ }
+    }
+    // Search only owner-scoped controls while the authenticated shell finishes rendering.
+    if (session.auth === 'confirmed' && document.querySelector('[data-hatch-boot-surface]')) {
+      for (let i = 0; i < 5 && !sent && (!currentAgent || !profile?.name || !profile.url); i++) {
+        await new Promise(resolve => setTimeout(resolve, 120));
+        if (sent || !profilePage()) break;
+        use(combine(profile, accountAgentControl()));
+      }
     }
     await avatarTask;
   }

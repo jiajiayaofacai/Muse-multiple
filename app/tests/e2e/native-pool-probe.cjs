@@ -47,7 +47,7 @@ const mib = bytes => Number((bytes / 1048576).toFixed(1));
     for (const count of [0, 2, 5, 10]) {
       const coldOpen = [];
       while (accounts.length < count) {
-        const id = (await act({ type: 'createAccount', name: `合成测量 ${accounts.length + 1}`, note: '' })).accounts.at(-1).id;
+        const id = (await act({ type: 'createAccount', accountIdentifier: `pool-${accounts.length + 1}`, name: `合成测量 ${accounts.length + 1}`, note: '' })).accounts.at(-1).id;
         accounts.push(id);
         const started = performance.now();
         await act({ type: 'createTab', accountId: id, url: 'http://127.0.0.1:4317/parent' });
@@ -86,7 +86,7 @@ const mib = bytes => Number((bytes / 1048576).toFixed(1));
     const original = await snapshot();
     const candidates = [];
     for (const name of ['合成预热 A', '合成预热 B', '合成预热 C']) {
-      candidates.push((await act({ type: 'createAccount', name, note: '' })).accounts.at(-1).id);
+      candidates.push((await act({ type: 'createAccount', accountIdentifier: `prewarm-${candidates.length + 1}`, name, note: '' })).accounts.at(-1).id);
     }
     const [a, b, c] = candidates;
     const prewarm = accountId => act({ type: 'prewarmAccount', accountId });
