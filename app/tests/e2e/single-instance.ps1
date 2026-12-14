@@ -3,7 +3,7 @@
 param([string]$Binary = "$PSScriptRoot/../../src-tauri/target/debug/muse-multiple.exe")
 $ErrorActionPreference = 'Stop'
 $exe = Get-Item -LiteralPath $Binary
-if (-not $IsWindows -or $exe.Directory.Name -ne 'debug' -or $exe.Name -ne 'muse-multiple.exe') {
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $exe.Directory.Name -ne 'debug' -or $exe.Name -ne 'muse-multiple.exe') {
     throw 'Use the dedicated Windows debug build; this test creates only a scratch profile.'
 }
 if (Get-NetTCPConnection -State Listen -LocalPort 1420,9224 -ErrorAction SilentlyContinue) {
