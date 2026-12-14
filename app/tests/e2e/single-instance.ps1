@@ -36,14 +36,18 @@ if (!(Test-Path -LiteralPath $scratch)) { throw 'Scratch root does not exist.' }
 $children = [Collections.Generic.List[Diagnostics.Process]]::new()
 $daily = @(Get-Process -Name muse-multiple -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
 function Start-Workspace {
-    $start = [Diagnostics.ProcessStartInfo]::new($exe.FullName)
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.Environment['MUSE_MULTIPLE_M0_DATA_DIR'] = $data
-    $start.Environment['MUSE_MULTIPLE_M0_DEBUG'] = '1'
-    $p = [Diagnostics.Process]::Start($start)
-    $children.Add($p)
-    return $p
+    $previousData = [Environment]::GetEnvironmentVariable('MUSE_MULTIPLE_M0_DATA_DIR', 'Process')
+    $previousDebug = [Environment]::GetEnvironmentVariable('MUSE_MULTIPLE_M0_DEBUG', 'Process')
+    try {
+        [Environment]::SetEnvironmentVariable('MUSE_MULTIPLE_M0_DATA_DIR', $data, 'Process')
+        [Environment]::SetEnvironmentVariable('MUSE_MULTIPLE_M0_DEBUG', '1', 'Process')
+        $p = Start-Process -FilePath $exe.FullName -PassThru
+        $children.Add($p)
+        return $p
+    } finally {
+        [Environment]::SetEnvironmentVariable('MUSE_MULTIPLE_M0_DATA_DIR', $previousData, 'Process')
+        [Environment]::SetEnvironmentVariable('MUSE_MULTIPLE_M0_DEBUG', $previousDebug, 'Process')
+    }
 }
 function Wait-For($description, [scriptblock]$condition) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -66,8 +70,8 @@ function Close-Shell($handle) {
 try {
     $data = (New-Item -ItemType Directory -Path (Join-Path $root 'profile') -Force).FullName
     $settingsPath = Join-Path $data 'settings.json'
-    @{closeBehavior='exit'; theme='system'; uiZoomPercent=100; webZoomPercent=100; autoSleepMinutes=15; proxy=@{enabled=$false; scheme='http'; host=''; port=0}} |
-        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $settingsPath -Encoding utf8NoBOM
+    $json = @{closeBehavior='exit'; theme='system'; uiZoomPercent=100; webZoomPercent=100; autoSleepMinutes=15; proxy=@{enabled=$false; scheme='http'; host=''; port=0}} | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText($settingsPath, $json, [Text.UTF8Encoding]::new($false))
     $first = Start-Workspace
     Wait-For 'first shell visible' { [MuseWindow]::IsWindowVisible([MuseWindow]::Shell($first.Id)) }
     $handle = [MuseWindow]::Shell($first.Id)
@@ -82,7 +86,8 @@ try {
     if (-not $first.WaitForExit(15000) -or $first.ExitCode -ne 0) { throw 'Exit-mode shell did not exit.' }
     $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
     $settings.closeBehavior = 'tray'
-    $settings | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $settingsPath -Encoding utf8NoBOM
+    $json = $settings | ConvertTo-Json -Depth 8
+    [IO.File]::WriteAllText($settingsPath, $json, [Text.UTF8Encoding]::new($false))
     $tray = Start-Workspace
     Wait-For 'tray-mode shell visible' { [MuseWindow]::IsWindowVisible([MuseWindow]::Shell($tray.Id)) }
     $trayHandle = [MuseWindow]::Shell($tray.Id)
@@ -95,7 +100,10 @@ try {
     'PASS: duplicate launch wakes the existing profile process; minimize and tray restoration preserve the same window.'
 } finally {
     foreach ($p in $children) {
-        if (-not $p.HasExited) { $p.Kill($true); [void]$p.WaitForExit(5000) }
+        if (-not $p.HasExited) {
+            & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F *> $null
+            [void]$p.WaitForExit(5000)
+        }
         $p.Dispose()
     }
     foreach ($id in $daily) {
