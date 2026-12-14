@@ -1,9 +1,9 @@
 type: implementation-status
 context: E16 follow-up verified in the current isolated worktree; real Muse, physical two-device and installer acceptance remain outstanding
-updated_at: "2026-12-13"
+updated_at: "2026-12-15"
 story: e16s01
 base_commit: c6e0e34479c72fde63d96cc03db7e6ffe765e9a9
-product_commit: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
+product_commit: 25e3f549406cbbeaeb6014251ecffc5b97de989b
 status: local-implementation-gates-passed-real-acceptance-pending-objective-incomplete
 report: specs/verifications/e16-local-completion.md
 verification_policy: evidence-is-per-commit; current-worktree-gates-recorded-separately-from-commit-history
@@ -76,7 +76,7 @@ tasks:
     boundary: later-manual-name-preserved; valid-avatar-updated-independently
   - id: source-sync
     status: completed
-    evidence: fast-forward push and ls-remote confirmed b78df9ac4a003962d7e80d88ffaadb1f8a07a339 on 2026-12-13
+    evidence: fast-forward push and ls-remote confirmed 25e3f549406cbbeaeb6014251ecffc5b97de989b on 2026-12-14; test RED history retained
   - id: sidebar-known-values-and-tray-recovery
     status: passing-synthetic-real-login-unverified
     evidence_commit: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
@@ -86,11 +86,21 @@ tasks:
     release: independent-exe-open-default-profile-hash-verified
     unverified: real-Muse-session-validity-and-reuse
     boundary: no-merge-or-publish; current-PR-CI-not-rechecked
+  - id: singleton-wake
+    status: passing-synthetic-release-opened-real-Muse-full-restart-unverified
+    evidence_commit: 25e3f549406cbbeaeb6014251ecffc5b97de989b
+    red_commit: 976569f
+    regression: b78df9a-source-build-duplicate-did-not-handoff; three-windows-powershell-51-rounds-passed
+    passing: {rust: 115, windows_singleton: 3, multi_webview_handles: 2, scratch_webview2: 23, vitest: 335, sites: 61, connectors: 4, edge: 11}
+    builds: fmt-clippy-test-debug-and-independent-release-passed
+    release: 25e3f54-independent-EXE-13201408-bytes-SHA256-EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E
+    release_open: default-data-visible-responding-same-pid-hwnd-relaunch-duplicate-exit-zero-CDP-9224-not-listening; diagnostic-process-stopped-after-check
+    boundary: live-process-window-reuse-only; no-cookie-token-profile-extraction-or-replay; real-Muse-complete-exit-restart-still-unverified
   - id: delivery
     status: product-delivered-real-muse-session-unverified
     risk: P0
-    verify: "b78df9a independent Release default-profile startup, tray red/green regression, real-Muse login prompt classification"
+    verify: "25e3f54 independent Release default-profile startup and duplicate-launch window reuse; real-Muse full-exit login remains unverified"
     boundary: no-merge-or-publish; earlier MSI not-signed-or-installed
-    release_verified: b78df9a-independent-EXE-13249536-bytes-SHA256-C748120FED4C239A15F304EFC2A17A4FF40A6244F3476916F4E7EC0B7249D39C-visible-responding-debug-closed
-    tray_verification: a1ad66e-hidden-shell-get_webview_window-returns-none-with-child; b78df9a-get_window-restored-true-exit-terminated-true
-    unverified: real-Muse-session-validity-and-reuse; physical-two-device-acceptance; MSI-install-upgrade
+    release_verified: 25e3f54-independent-EXE-13201408-bytes-SHA256-EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E-visible-responding-same-window-relaunch-debug-closed
+    tray_verification: b78df9a-get-window-restored-true; 25e3f54-two-webview-handles-preserved-after-relaunch-show-restored-exit-terminated
+    unverified: real-Muse-session-validity-after-complete-exit-and-reuse; physical-two-device-acceptance; MSI-install-upgrade

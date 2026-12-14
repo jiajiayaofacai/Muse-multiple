@@ -5,6 +5,14 @@ context: E16 account editing, agent profile persistence and page lifecycle; earl
 
 # Muse-multiple 变更影响记录
 
+## 最新影响：Windows 同资料再次启动唤醒（2026-12-14）
+
+- Target：`app/src-tauri/src/lib.rs`、新增 `single_instance.rs`、固定版本 `winsafe` 及 `app/tests/e2e/single-instance.ps1`。同资料重复启动只唤醒存活owner，不创建第二套WebView，不触及登录存储。
+- Dependents：`run/setup` 负责先建隐藏shell、安装浏览模块/托盘/监听再显示；托盘“显示工作台”与重复启动共用 `restore_window`；Windows事件线程只持有AppHandle和唤醒事件。正式identifier与Debug scratch路径哈希隔离，原资料锁保留。
+- Affected Stories：E16 本机补全的账号/页面生命周期与交付；不改前端契约、账号UUID、Profile路径、工作数据迁移或队列调度。
+- Test Coverage：旧 `b78df9a` 源码构建RED（重复启动不交接）；最终测试连续三轮通过原PID/HWND、可见且非最小化、退出码0和托盘隐藏恢复。两个WebView句柄在唤醒前后不变，托盘显示/退出有效；Rust115、fmt、Clippy、WebView2 23、Vitest335、站点61、连接器4、Edge11通过。连接器首次点击失败后未改代码，单独复跑两轮通过。
+- Risk: Medium — 事件作用域或启动竞态错误可能误唤醒日常窗口或丢失首次操作。已用 `Local\`、Debug路径哈希、启动前注册监听和延迟首次显示控制；无新增网络、凭据或远程IPC权限。独立Release与真实Muse完整退出重开仍须分别核对，不能互相替代。
+
 ## 最新影响：纯值侧栏、旧邮箱和托盘恢复（2026-12-13）
 
 - Target：侧栏只显示头像、账号、名称、额度；创建/编辑统一账号必填、名称/备注可空。保留 UUID、Profile、其他账号和用户已有资料。

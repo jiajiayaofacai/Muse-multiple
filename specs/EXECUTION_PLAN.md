@@ -1,12 +1,12 @@
 ---
 type: execution-plan
 status: approved-local-subset-implemented-full-objective-incomplete
-context: Windows Muse workspace; current product Release b78df9a; historical gates and real login acceptance recorded separately
+context: Windows Muse workspace; current product Release source 25e3f54; historical gates and real login acceptance recorded separately
 ---
 
 # Muse-multiple 正式应用执行计划
 
-状态（2026-12-13）：`b78df9a`独立Release已打开。账号行去标签、有效值才显示、QQ邮箱完整换行；账号UUID与Profile未更改。托盘在多WebView时不能恢复窗口的缺陷已复现并修复。用户确认旧版切换及重启曾复用登录，目前Muse页出现登录框。默认资料路径和合成持久状态验证通过；真实会话有效性/失效原因未验证。
+状态（2026-12-14）：`25e3f54` 已恢复 Windows 同资料再次启动唤醒，并已推送回读。此前 `b78df9a` 的账号行纯值显示、完整邮箱换行和多WebView托盘恢复均保留；UUID、Profile路径和账号资料未改。唤醒只恢复仍在运行的窗口与内存页面，不提取或重放Cookie/token。完整退出后真实Muse会话是否仍有效，仍待用户在原页确认。
 
 M0–M6 及四项扩展的旧计划与数字按历史保留。“先整合再统一测试”的阶段条件已完成，不再阻止已实现功能的缺陷复现与回归。当前文档更新不新增开发范围，不安装服务或迁移真实登录资料。
 
@@ -334,7 +334,7 @@ Pop-Location
 
 **异步页面生命周期**：设备迁移离页会丢弃口令和预览；旧异步响应不得重新解锁或覆盖重开页面。协作预览绑定组、完整消息、所选成员及页面有效期；目标改变后重新生成。历史保存/恢复按任务去重，离页后不续读或写入新页面状态。已触发原生持久写入不声称可撤回。
 
-**仅运行期执行**是用户明确选择；不开发或注册 Windows 计划任务、常驻服务或唤醒。
+**仅运行期执行**是用户明确选择；不为退出后队列开发或注册 Windows 计划任务、常驻服务或系统唤醒。`25e3f54` 的同资料再次启动只通知仍在运行的进程恢复窗口，不是退出后任务调度。
 
 **登录资料迁移尚未实现。** 参考源码只用于比较交互、存储边界和失败模式；`muse-switcher` 的 Cookie/Storage 快照、明文 JSON 导出及 `muse2api` 服务端 Cookie 重放不是本项目验证过的跨设备登录合同。本轮未接入 Cookie、Web Storage、IndexedDB 或 Profile 的提取、传输、导入或重放代码。新设备仍在原页登录并手动完成验证码/两步验证。此前实验性快照代码没有进入产品工作树或交付。
 
@@ -345,3 +345,12 @@ Pop-Location
 `70d9b31` 将账号标识、名称和备注分开。用户点击“探测账号”后，只有可归属给当前账号智能体的有效名称、头像才分别写入档案。缺少字段或返回 401 时保留已存资料，不将头像或名称当作登录成功证据。
 
 托盘恢复缺陷：添加账号子WebView并隐藏主工作台后，`get_webview_window("shell")`因存在多个WebView而返回None。`b78df9a`改用`get_window("shell")`；隔离原生测试同一场景修复前恢复失败、修复后恢复成功。真实Muse仍显示登录框：同一UUID资料路径和合成cookie跨重启正常，不足以确认服务端会话；原因仍待用户提供脱敏分类和时间顺序。验收见[验证记录](verifications/e16-local-completion.md)。
+
+### 同资料再次启动唤醒（25e3f54）
+
+Git历史确认 `04f0abf` 曾实现 `single_instance::claim/listen`：第二个进程向第一个进程发唤醒信号后退出，不创建第二套WebView。该提交不在当前分支祖先链，共同祖先为 `068f83a`；当前分支此前只有 `instance.lock`，重复启动被拒绝但不能恢复托盘窗口。
+
+- 正式版使用 Tauri identifier；Debug 且设置临时资料目录时，按规范化资料根路径哈希隔离事件，防止测试误唤醒日常窗口。事件位于 `Local\` 会话命名空间，owner句柄保留至进程退出。
+- `b78df9a` 源码构建的旧EXE在同一回归中第二次启动不交接（RED）；`976569f` 固定Windows PowerShell 5.1测试，严格检查原PID/HWND、可见、非最小化和重复进程退出码0。
+- 首次显示即最小化曾使窗口在唤醒前失效。现在先完成浏览模块、托盘和唤醒监听初始化，再显示shell。三轮Windows回归、两个WebView句柄保持、托盘菜单显示/退出、Rust115及专用WebView2 23项均通过。
+- 自动化只使用全新scratch和合成站点，不读取真实Profile或认证内容。真实Muse登录复用不能由窗口唤醒、目录存在或合成Cookie测试替代；完整跨设备登录迁移仍未实现。

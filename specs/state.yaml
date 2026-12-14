@@ -1,6 +1,6 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-13"
+updated_at: "2026-12-15"
 active_flow: fix_bug
 active_bug_id: BUG-2026-12-13T222924
 bug_cycle:
@@ -10,21 +10,22 @@ active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
-  hash_basis: last_product_commit_before_documentation_sync
-  remote_product_head: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
-  remote_verified_at: "2026-12-13"
-  remote_evidence: fast-forward-push-and-ls-remote-exact-match-b78df9a
+  hash: 25e3f549406cbbeaeb6014251ecffc5b97de989b
+  hash_basis: last_product_commit_documentation_pending
+  remote_product_head: 25e3f549406cbbeaeb6014251ecffc5b97de989b
+  remote_verified_at: "2026-12-14"
+  remote_evidence: fast-forward-push-and-ls-remote-exact-match-25e3f54
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: delivered-b78df9a-sidebar-tray-fix-muse-auth-session-unverified
+  status: delivered-25e3f54-singleton-wake-real-Muse-full-restart-unverified
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
   feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
+  singleton_reuse: restored-live-window-only; second-launch-signals-still-running-owner; no-credential-capture-or-replay
   workdata_scope: selected-account-organization-and-optional-favorites-groups-no-login-storage
   queue_timer_grace_ms: 60000
   queue_late_result: missed-approval-cleared-manual-confirmation-required
@@ -71,14 +72,29 @@ current:
       separate_exe_directory_same_synthetic_profile: passed
       user_session: not-verified
     prewarm_measurement: historical-111ffef-only-not-rerun
+    singleton_wake:
+      commit: 25e3f54
+      red_commit: 976569f
+      rust: 115
+      windows_powershell_51: 3-rounds-passed-original-pid-hwnd-and-zero-duplicate-exit
+      multi_webview_handles: 2-preserved
+      scratch_webview2: 23
+      vitest: 335
+      coverage_percent: {statements: 88.44, branches: 82.86}
+      sites: 61
+      connectors: 4-two-solo-reruns-after-first-popup-close
+      edge: 11
+      real_Muse_full_exit_restart: not-verified
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: b78df9a-exact-SHA256-C748120F-visible-responding-not-minimized-debug-closed
+    last_open_observation: 25e3f54-exact-SHA256-EF418703-default-profile-visible-responding-same-pid-hwnd-relaunch-zero-duplicate-exit-debug-closed; diagnostic-process-stopped-after-check
     account_or_login_verified: false
     existing_release_version: "0.1.0"
-    existing_release_source_commit: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
-    existing_release_sha256: C748120FED4C239A15F304EFC2A17A4FF40A6244F3476916F4E7EC0B7249D39C
-    existing_release_bytes: 13249536
+    existing_release_source_commit: 25e3f549406cbbeaeb6014251ecffc5b97de989b
+    existing_release_sha256: EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E
+    existing_release_bytes: 13201408
+    existing_release_path: app/src-tauri/target/release/25e3f54/muse-multiple.exe
+    current_process: none-diagnostic-instance-stopped; previous-run-exit-cause-not-established
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
@@ -90,13 +106,14 @@ current:
     - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: b78df9a-release-opened-and-tray-red-green-verified
-  current_task: user-confirmed-real-Muse-login-dialog-classify-and-verify-session-reuse
-  next_action: ask-whether-login-dialog-occurs-after-account-switch-or-complete-app-restart
+  last_step_completed: 25e3f54-product-pushed-release-built-and-opened-default-data-same-window-wake-verified
+  current_task: deliver-singleton-wake-release-and-record-real-Muse-full-restart-boundary
+  next_action: user-opens-delivered-release; optional-confirm-whether-Muse-login-appears-only-after-switch-or-after-complete-exit
   open_decisions: []
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行
     session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
+    singleton_scope: only-live-process-window-reuse; not-exited-process-credential-recovery-or-background-task-scheduling
   required_reading:
     - README.md
     - app/README.md

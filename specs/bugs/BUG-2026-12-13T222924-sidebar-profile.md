@@ -2,7 +2,7 @@
 type: bug
 context: User reports unwanted sidebar labels, an apparently changed QQ email and login prompts after opening the delivered Release
 bug_id: BUG-2026-12-13T222924
-status: tray-and-sidebar-fixed-real-login-unverified
+status: sidebar-tray-and-live-singleton-wake-fixed-real-full-restart-login-unverified
 severity: medium
 scope: sidebar-and-profile-identity
 ---
@@ -57,3 +57,40 @@ scope: sidebar-and-profile-identity
 - 核验默认资料：根目录基于 Tauri application identifier 下的 app_data_dir/m0-verification，Profile 按 UUID；默认根、identifier 未变，六个已有 Profile 目录存在。隔离空档案两阶段测试将相同 EXE 复制到不同目录，为独立 A/B UUID 写入 synthetic persistent Cookie、localStorage 和 IndexedDB，正常关闭后换路径重启，均按原 UUID 读回，A→B→A 正确。未读取真实认证资料、Cookie或token。
 - `8cdaf8d..b78df9a` 产品差异仅一行托盘主窗口查找；更新后的独立 Release 已验证。真实 Muse 登录框原因仍未归因：资料路径相同及合成跨路径持久数据不能证明真实服务端会话有效；无法区分会话Cookie生命周期、服务器失效/撤销或其他真实因素，不能称已修复真实登录。
 - 若继续定位真实登录复用，只需确认登录后“退出并重开”是否立刻显示登录框，或只在“切换账号”出现；这有助区分重启会话与逐账号 Profile 问题。请勿发送密码、验证码、Cookie、token或聊天内容。
+
+## 单实例再次启动唤醒（2026-12-14）
+
+### Reproduce
+
+使用全新临时资料启动 Windows Debug。在首次显示时最小化，重复启动同一 EXE。第二个进程向原进程发送信号并退出。原进程记录 `wake received`，但原生窗口没有恢复。
+
+### Isolate / Hypothesize / Verify
+
+- `04f0abf` 实现过再次启动唤醒。它与当前分支的共同祖先是 `068f83a`，并未合入本分支。修复前的 `instance.lock` 只能拒绝第二个写入者。
+- 早期测试中，窗口操作返回成功，但原窗口已经失效。直接核对 Win32 `IsWindow` 和 PID，首次可见即最小化时，原句柄在第二次启动**之前**就已失效，进程仍存活。窗口稳定后再最小化则可恢复。启动 Vite 与否均能复现差异。
+- `ShowWindowAsync` 与系统菜单消息都曾触发超时，切到主线程执行恢复同样未解决。没有证据将问题归因于某种最小化消息或线程派发。此前 Windows PowerShell 5.1 的 `Start-Process` 还返回过空退出码，单凭它不能判定交接失败。
+- 改用 `Process.Start` 持有进程句柄。保留首次可见即最小化、同一 PID 和 HWND、可见、非最小化、重复进程退出码为零的断言。托盘模式还要求隐藏时窗口和进程都存活。
+
+### TDD Fix Plan
+
+1. **RED**：针对上一版二进制运行同一份脚本。检查第一次启动的窗口和托盘恢复，避免用固定延时跳过初始化阶段。
+2. **GREEN**：首次显示前完成浏览模块、托盘及唤醒监听初始化。按资料根隔离 Windows 事件，重复启动只发送唤醒信号。保留原资料锁。
+3. **verify**：`powershell.exe -NoLogo -NoProfile -NonInteractive -File app/tests/e2e/single-instance.ps1 -Binary <debug-exe>`；最小化与托盘隐藏均恢复同一窗口，临时进程树清理，1420/9224 释放，日常进程不变。
+
+风险：中。事件名作用域错误可能误唤醒日常窗口；使用 `Local\` 会话作用域、正式 identifier 与 Debug scratch 哈希隔离，并只清理测试记录的 scratch PID。完整退出后的真实 Muse 服务端会话是否仍有效，仍待用户在原页确认。
+
+## Resolution（2026-12-15）
+
+**Fixed:** 侧栏纯值显示、旧邮箱兼容、资料归属与托盘顶层窗口恢复；另恢复 Windows 同资料再次启动唤醒。
+
+**Root cause confirmed:** 当前分支缺少 `04f0abf` 的单实例通知实现；早期启动即操作时，Tauri shell 在初始化完成前暴露，后续操作未稳定保留。不是从已退出进程提取登录凭据。
+
+**Fix applied:** `25e3f54` 使用按资料根隔离的 Windows 事件，重复启动通知存活 owner 后退出；Debug scratch 键与正式 identifier 分离。浏览模块、托盘和监听准备完成后才显示 shell。
+
+**Hardening added:** `976569f` 固定 Windows PowerShell 5.1 的原 PID/HWND、可见、非最小化、重复进程退出码 0 及临时进程树清理回归；Rust 测试覆盖提前唤醒、不同 scratch 不串扰和退出后重新领取。
+
+**Evidence:** Rust 115、fmt、Clippy、三轮 Windows 回归、双 WebView 句柄保持、专用 WebView2 23、Vitest 335（88.44%/82.86%）、站点 61、连接器 4（首次点击失败后单独复跑两轮通过）、Edge 11 均通过。独立 Release `25e3f54` 已从干净提交构建，13,201,408 字节，SHA-256 `EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E`；默认资料下打开、响应、原窗口唤醒、9224 未监听通过。诊断进程已主动结束，之前一次启动后进程退出原因未确认，不宣称它仍运行。
+
+**Commit:** `fix(desktop): wake the running workspace on a second Windows launch`
+
+**仍未验证:** 完整退出后真实 Muse 会话是否自动恢复。窗口唤醒、目录存在和合成 Cookie 均不能替代用户在原页的观察；不需要提供密码、验证码、Cookie 或 token。

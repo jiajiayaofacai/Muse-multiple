@@ -8,9 +8,9 @@ context: E16 follow-up in the isolated current worktree; account credentials are
 
 当前E16本机能力中，原任务只读恢复、设备工作数据迁移、逐成员协作及任务/页面离页保护已接入。**完整跨设备登录资料迁移未实现**；本轮没有接入Cookie、Web Storage、IndexedDB或Profile的提取/导入/重放代码。退出后任务执行按用户选择仅运行期。真实Muse认证、物理双设备和MSI安装升级仍未验收。
 
-功能分支 `feat/local-completion`，当前托盘修复版产品提交 `b78df9ac4a003962d7e80d88ffaadb1f8a07a339`；运行路径及哈希核对如下。
+功能分支 `feat/local-completion`，产品提交 `25e3f549406cbbeaeb6014251ecffc5b97de989b` 已恢复 Windows 同资料再次启动唤醒。独立 Release 的构建/打开记录见下方 2026-12-14 小节；此前验证仍按原提交保留。
 
-功能分支 `feat/local-completion`，产品提交 `b78df9ac4a003962d7e80d88ffaadb1f8a07a339`。该提交相对 `a1ad66e` 的应用改动仅为托盘恢复查找方式。独立Release已从干净提交重建。
+功能分支 `feat/local-completion`，产品提交 `b78df9ac4a003962d7e80d88ffaadb1f8a07a339`。该提交相对 `a1ad66e` 的应用改动仅为托盘恢复查找方式。独立Release已从干净提交重建；它是历史版本，不是当前唤醒修复版。
 
 ## 按产品提交核对（2026-12-13）
 
@@ -138,3 +138,44 @@ context: E16 follow-up in the isolated current worktree; account credentials are
 - 该程序位于本机缓存位置，版本号 `0.1.0`，来源提交未核对；不能将其认定为最新 `702c4da` 构建、安装版或已通过登录恢复验收。新包需从干净产品提交重新构建并记录哈希。
 - 先前 Debug 尝试曾只确认窗口存在而未核对页面，后续观察进程已退出；再次尝试还因 PowerShell `$HOME` 只读变量冲突在启动前失败。改名后曾确认隔离首页与原生连接；用户随后要求改用 Release。这里保留失败，不将重试描述为首次成功。
 - 打开窗口不等于用户已经登录；真实 A/B、重启恢复、额度/代理出口、物理双设备及安装升级仍未验收。当前文档同步不运行应用探针、不改变日常资料。
+
+## Windows 同资料再次启动唤醒（2026-12-14）
+
+### 历史与范围
+
+- `04f0abf` 的 `single_instance::claim/listen` 曾让第二个进程通知仍在运行的第一个进程恢复窗口，然后第二个进程退出。该提交不在当前分支祖先链，merge-base 为 `068f83a`。当前分支此前只有资料目录锁，重复启动会报已运行，但不能把托盘窗口带回前台。
+- `25e3f54` 恢复的是存活进程的窗口/内存页面复用。正式版使用 Tauri identifier；Debug 且设置 `MUSE_MULTIPLE_M0_DATA_DIR` 时，规范化路径后使用独立哈希键。事件均为 `Local\` 会话作用域，owner 句柄保留至退出，重复进程在创建 WebView 或打开资料前退出。
+- 未提取、导入或重放 Cookie、Web Storage、IndexedDB、Profile 或认证令牌。完整跨设备登录迁移未实现；窗口唤醒也不能证明完整退出后真实 Muse 服务端会话仍有效。
+
+### RED / GREEN
+
+- `b78df9a` 源码在新 scratch 构建为 Debug 后运行最终脚本：第二次启动未能正常交接，退出码 1；临时进程已清理。
+- `976569f` 固定 Windows PowerShell 5.1 回归。修复前构建还在首次显示即最小化时超时；`25e3f54` 连续三轮通过：原 PID/HWND、可见、非最小化、重复进程退出码 0；正常退出释放工作台；隐藏到托盘后再次启动恢复同一窗口；1420/9224 释放。
+- 新 Debug 的 SHA-256 为 `F3C058FDEEFB629C39FD04BAD1A5C5CECAB285FFECB60DCA35D5F6715A99664A`。旧 Debug 与它不同，未用旧产物代替本轮测试。
+
+### 2026-12-14 门禁
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt` / `cargo fmt --check` | 通过 |
+| `cargo clippy --offline --locked --all-targets -- -D warnings` | 通过 |
+| `cargo test --offline --locked` | 115 通过，0 失败、0 忽略；含提前唤醒、跨 scratch 隔离和退出后重新领取测试 |
+| Windows PowerShell 5.1 单实例回归 | 3 轮全部通过，临时进程和端口清理，既有进程未操作 |
+| 多 WebView 临时托盘测试 | 2 个 WebView 句柄唤醒前后不变；托盘显示恢复、退出结束进程 |
+| 专用 scratch WebView2 `native-probe.cjs` | 23/23；`realMuseAuthentication=not-tested`，端口全部释放 |
+| `npm run lint`、`npm run test:coverage` | 335/335；语句 88.44%、分支 82.86%，80% 门槛未变 |
+| `npm run test:sites` | 61/61 |
+| `npm run test:connectors` | 首次点击时合成弹窗提前关闭而失败；未改代码或放宽断言，单独复跑 2 轮均 4/4 |
+| `npm run build`、四文件 Node Edge 测试 | 构建通过；11/11 |
+
+新增依赖 `winsafe =0.0.29` 固定并锁定，features 仅 `kernel`，crate 校验和与 `Cargo.lock` 一致。没有新增远程能力或放宽 capabilities。
+
+### 边界
+
+首次可见即最小化曾导致 HWND 在唤醒前失效；现在浏览模块、托盘和监听准备完成后才显示 shell。此前把问题单独归因于某种最小化消息或线程派发的记录已纠正，最终证据以旧版源码构建 RED 和新版原窗口 GREEN 为准。真实 Muse 登录、A/B、物理双设备及 MSI 安装升级仍未验收。
+
+### 独立 Release 交付（25e3f54）
+
+从干净产品提交归档，在新的 scratch 根执行 `npm ci --offline --include=dev` 与 `npm run tauri -- build --ci --no-bundle -- --locked -j 2`。产物已复制到独立目录 `app/src-tauri/target/release/25e3f54/muse-multiple.exe`，13,201,408 字节，SHA-256 `EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E`，版本 `0.1.0`。旧 `9842af1`、`8cdaf8d`、`a1ad66e`、`b78df9a` 包保留。
+
+使用默认资料、移除调试环境启动：窗口可见且响应；最小化后再次启动同一 EXE，原 PID 16852/HWND 2623702 恢复，重复进程 18692 退出码 0，9224 未监听。随后复查发现该进程已退出，原因未确认；独立重新启动 PID 10332 仍正常响应、9224 未监听，核实后主动结束诊断进程。当前没有运行中的工作台进程。该记录不宣称用户已登录，也不宣称完整退出重开后真实 Muse 会话已恢复。
