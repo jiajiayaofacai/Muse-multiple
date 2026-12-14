@@ -29,7 +29,9 @@ public static class MuseWindow {
     }
 }
 '@
-$root = Join-Path ($env:PI_SCRATCH_DIR ?? [IO.Path]::GetTempPath()) (New-Guid).ToString()
+if ($env:PI_SCRATCH_DIR) { $scratch = $env:PI_SCRATCH_DIR } else { $scratch = [IO.Path]::GetTempPath() }
+if (!(Test-Path -LiteralPath $scratch)) { throw 'Scratch root does not exist.' }
+ $root = Join-Path $scratch (New-Guid).ToString()
 $children = [Collections.Generic.List[Diagnostics.Process]]::new()
 $daily = @(Get-Process -Name muse-multiple -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
 function Start-Workspace {
