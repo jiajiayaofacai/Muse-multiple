@@ -57,6 +57,7 @@ function Wait-For($description, [scriptblock]$condition) {
     }
 }
 function Open-Again {
+    Write-Host 'Starting duplicate with same scratch root'
     $second = Start-Workspace
     if (-not $second.WaitForExit(15000) -or $second.ExitCode -ne 0) {
         throw 'A duplicate launch did not hand off and exit cleanly.'
@@ -72,15 +73,19 @@ try {
     $settingsPath = Join-Path $data 'settings.json'
     $json = @{closeBehavior='exit'; theme='system'; uiZoomPercent=100; webZoomPercent=100; autoSleepMinutes=15; proxy=@{enabled=$false; scheme='http'; host=''; port=0}} | ConvertTo-Json -Depth 4
     [IO.File]::WriteAllText($settingsPath, $json, [Text.UTF8Encoding]::new($false))
+    Write-Host 'First shell is starting'
     $first = Start-Workspace
+    Write-Host ('First shell ready: ' + $first.Id)
     Wait-For 'first shell visible' { [MuseWindow]::IsWindowVisible([MuseWindow]::Shell($first.Id)) }
     $handle = [MuseWindow]::Shell($first.Id)
     [void][MuseWindow]::ShowWindowAsync($handle, 6) # SW_MINIMIZE
+    Write-Host 'First shell minimized'
     Wait-For 'first shell minimized' { [MuseWindow]::IsIconic($handle) }
     Open-Again
     Wait-For 'same shell restored from a second launch' {
         [MuseWindow]::Shell($first.Id) -eq $handle -and [MuseWindow]::IsWindowVisible($handle) -and -not [MuseWindow]::IsIconic($handle)
     }
+    Write-Host 'Minimized-window wake verified'
 
     Close-Shell $handle
     if (-not $first.WaitForExit(15000) -or $first.ExitCode -ne 0) { throw 'Exit-mode shell did not exit.' }
@@ -89,7 +94,9 @@ try {
     $json = $settings | ConvertTo-Json -Depth 8
     [IO.File]::WriteAllText($settingsPath, $json, [Text.UTF8Encoding]::new($false))
     $tray = Start-Workspace
+    Write-Host 'Tray-mode shell is starting'
     Wait-For 'tray-mode shell visible' { [MuseWindow]::IsWindowVisible([MuseWindow]::Shell($tray.Id)) }
+    Write-Host 'Tray-mode shell ready'
     $trayHandle = [MuseWindow]::Shell($tray.Id)
     Close-Shell $trayHandle
     Wait-For 'shell hidden to tray while process stays alive' { -not [MuseWindow]::IsWindowVisible($trayHandle) -and -not $tray.HasExited }
@@ -97,11 +104,13 @@ try {
     Wait-For 'same tray process restored from a second launch' {
         [MuseWindow]::Shell($tray.Id) -eq $trayHandle -and [MuseWindow]::IsWindowVisible($trayHandle)
     }
+    Write-Host 'Tray-hidden shell second-launch wake verified'
     'PASS: duplicate launch wakes the existing profile process; minimize and tray restoration preserve the same window.'
 } finally {
     foreach ($p in $children) {
         if (-not $p.HasExited) {
-            & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F *> $null
+            $killer = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\taskkill.exe') -ArgumentList @('/PID', [string]$p.Id, '/T', '/F') -WindowStyle Hidden -PassThru -Wait
+            if ($killer.ExitCode -notin 0, 128) { throw "Unable to stop scratch process tree $($p.Id)" }
             [void]$p.WaitForExit(5000)
         }
         $p.Dispose()
