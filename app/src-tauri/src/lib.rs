@@ -4,6 +4,8 @@ use tauri::Manager;
 mod browser;
 mod creative;
 mod feature_store;
+#[cfg(windows)]
+mod single_instance;
 
 fn trusted_shell(label: &str, url: &tauri::Url) -> bool {
     if label != "shell" {
@@ -124,12 +126,22 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let (_instance_owner, wake) = match single_instance::claim(&context.config().identifier) {
+        Ok(Some(events)) => events,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("无法检查已有工作台：{error}");
+            std::process::exit(1);
+        }
+    };
     let result = tauri::Builder::default()
         .manage(creative::StudioState::default())
         .manage(browser::workdata_transfer::WorkdataState::default())
         .manage(browser::collaboration::DeliveryState::default())
         .register_uri_scheme_protocol("studio-media", creative::preview)
-        .setup(|app| {
+        .setup(move |app| {
             let config = &app.config().app.windows[0];
             let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
             if cfg!(debug_assertions)
@@ -144,13 +156,15 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon() {
                 window = window.icon(icon.clone())?;
             }
-            let shell = window.build()?;
-            shell.show()?;
-            shell.unminimize()?;
+            // Do not expose an interactive HWND while WebView2 and the close handler are starting.
+            let shell = window.visible(false).build()?;
             browser::install(app)?;
             if install_tray(app.handle()).is_err() {
                 browser::tray_unavailable(app.handle());
             }
+            #[cfg(windows)]
+            single_instance::listen(wake, app.handle().clone())?;
+            shell.show()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -190,7 +204,7 @@ pub fn run() {
             browser::workdata_transfer::workdata_import_confirm,
             browser::workdata_transfer::workdata_import_commit,
         ])
-        .run(tauri::generate_context!());
+        .run(context);
     if let Err(error) = result {
         eprintln!("无法启动 Muse-multiple：{error}");
     }
