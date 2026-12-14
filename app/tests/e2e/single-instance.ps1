@@ -22,7 +22,8 @@ public static class MuseWindow {
     public static IntPtr Shell(int pid) {
         var h = IntPtr.Zero;
         while ((h = FindWindowEx(IntPtr.Zero, h, null, "Muse-multiple")) != IntPtr.Zero) {
-            GetWindowThreadProcessId(h, out uint owner);
+            uint owner;
+            GetWindowThreadProcessId(h, out owner);
             if (owner == pid) return h;
         }
         return IntPtr.Zero;
