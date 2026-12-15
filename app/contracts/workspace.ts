@@ -1,6 +1,6 @@
 export interface AccountDto { id: string; name: string; note: string; lastUsedAt: number; accountIdentifier?: string; avatarDataUrl?: string | null; tags?: string[]; groupName?: string | null; pinned?: boolean; sortOrder?: number }
 export interface TabDto { id: string; accountId: string; openerTabId: string | null; purpose: 'normal' | 'authentication' | 'prewarm'; title: string; displayUrl: string; loadState: 'loading' | 'ready' | 'error'; canGoBack: boolean; canGoForward: boolean }
-export interface RuntimeDto { accountId: string; lifecycle: 'unopened' | 'active' | 'background' | 'sleeping'; sessionStatus: 'unknown' | 'authenticating' | 'checking' | 'confirmed' | 'reauthRequired' | 'unavailable' | 'error'; probeMessage?: string | null; sessionSource?: string | null; sessionCheckedAt?: number | null; workspaceStatus?: 'unknown' | 'assigned' | 'notAssigned'; vmState?: 'unknown' | 'RUNNING' | 'STOPPED' | 'DISABLED'; activeTabId: string | null; protectionReasons: string[]; quota?: AccountQuotaDto | null; museProfile?: MuseProfileDto }
+export interface RuntimeDto { accountId: string; lifecycle: 'unopened' | 'active' | 'background' | 'sleeping'; sessionStatus: 'unknown' | 'authenticating' | 'checking' | 'confirmed' | 'reauthRequired' | 'unavailable' | 'error'; probeMessage?: string | null; sessionSource?: string | null; sessionCheckedAt?: number | null; workspaceStatus?: 'unknown' | 'assigned' | 'notAssigned'; vmState?: 'unknown' | 'RUNNING' | 'STOPPED' | 'DISABLED'; activeTabId: string | null; protectionReasons: string[]; quota?: AccountQuotaDto | null; museProfile?: MuseProfileDto; profileStatus?: 'unknown' | 'checking' | 'available' | 'missing' | 'unavailable'; profileMessage?: string | null }
 export interface MuseProfileDto { displayName: string | null; avatarDataUrl: string | null }
 export interface ProxySettingsDto { enabled: boolean; scheme: 'http' | 'https' | 'socks5'; host: string; port: number }
 export interface AccountQuotaDto { state: 'unknown' | 'checking' | 'available' | 'unlimited' | 'depleted'; remainingPercent: number | null; checkedAt: number | null; safeMessage: string | null }
@@ -25,6 +25,7 @@ export type WorkspaceAction =
   | { type: 'activateTab' | 'closeTab' | 'back' | 'forward' | 'reload' | 'stop'; accountId: string; tabId: string }
   | { type: 'navigate'; accountId: string; tabId: string; url: string }
   | { type: 'checkAccountSession'; accountId: string; tabId: string }
+  | { type: 'detectAccountProfile'; accountId: string; tabId: string }
   | { type: 'refreshQuota'; accountId: string; tabId: string }
   | { type: 'switchHighestQuotaAccount' }
   | { type: 'openProjectLink'; kind: 'github' | 'docs' | 'releases' }

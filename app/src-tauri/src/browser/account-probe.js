@@ -1,42 +1,62 @@
-(async (nonce, full) => {
+(async (nonce, mode) => {
   const origin = 'https://muse.ai';
-  if (location.origin !== origin) return;
+  if (location.origin !== origin || !['session', 'profile', 'quota'].includes(mode)) return;
   const controller = new AbortController();
   const request = (path, options = {}) => fetch(new URL(path, origin), {
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal, ...options,
   });
-  const blankSession = { auth: 'error', workspace: 'unknown', vm: 'unknown', name: '', avatar: '' };
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const norm = value => (typeof value === 'string' ? value.normalize('NFKC').trim() : '');
+  const visible = el => el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+  const emptyProfile = detail => ({ detail, name: '', avatar: '', agentName: '', agentAvatar: '' });
   const unknownQuota = code => ({ state: 'unknown', remaining: '', code });
   const knownQuota = (state, remaining = '') => ({ state, remaining, code: '' });
-  const session = { ...blankSession };
-  let currentAgent = false;
-  let sessionReason = 'session-timeout';
-  let avatarExpected = false;
-  let quota = unknownQuota('timeout');
+  // Each mode answers exactly once, on its own scheme, before its own deadline.
   let sent = false;
-  const report = () => {
+  const send = (scheme, fields) => {
     if (sent) return;
     sent = true;
     clearTimeout(timer);
     controller.abort();
     if (location.origin !== origin) return;
-    if (full && (session.name || session.avatar) && !profilePage()) session.name = session.avatar = '';
-    const { name, avatar, ...status } = session;
-    const identity = currentAgent && session.auth === 'confirmed' && (name || avatar)
-      ? { agentName: name, agentAvatar: avatar } : { name, avatar };
-    const fields = full ? { ...status, ...identity, ...(session.auth === 'reauthRequired' ? unknownQuota('reauth') : quota) } : quota;
-    if (full) fields.detail = !profilePage() ? 'login-surface' : session.auth === 'reauthRequired' ? 'session-unauthorized'
-      : session.auth !== 'confirmed' ? sessionReason : !currentAgent && (name || avatar) ? 'site-only'
-      : avatarExpected && !avatar ? 'avatar-unreadable' : !name && !avatar ? 'profile-missing'
-      : !name || !avatar ? 'profile-partial' : 'complete';
-    location.href = `muse-${full ? 'status' : 'quota'}://result/${nonce}?${new URLSearchParams(fields)}`;
+    location.href = `${scheme}://result/${nonce}?${new URLSearchParams(fields)}`;
   };
-  const timer = setTimeout(report, 12000);
+  const timer = setTimeout(() => {
+    if (mode === 'session') send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-timeout' });
+    else if (mode === 'profile') send('muse-profile', emptyProfile('profile-timeout'));
+    else send('muse-quota', unknownQuota('timeout'));
+  }, { session: 10000, profile: 12000, quota: 20000 }[mode]);
 
   function profilePage() {
     return location.origin === origin && !/(?:^|\/)(?:log-?in|sign-?in|sign-?up|log-?out|auth|oauth2?)(?:\/|$)/i.test(location.pathname) &&
       !document.querySelector('[data-testid="login-page"], [data-testid="login-form"], form[action="/login"], input[type="password"], input[autocomplete="one-time-code"]');
   }
+
+  // Session: /api/session only. A profile or quota result never changes it.
+  async function readSession() {
+    const session = { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unavailable' };
+    if (!profilePage()) return send('muse-status', { ...session, detail: 'login-surface' });
+    try {
+      const response = await request('/api/session');
+      if (response.status === 401) { session.auth = 'reauthRequired'; session.detail = 'session-unauthorized'; }
+      else if (response.status === 403) session.detail = 'session-forbidden';
+      else if (response.status === 429) session.detail = 'session-rate-limited';
+      else if (!response.ok) session.detail = 'session-unavailable';
+      else {
+        let body = null;
+        try { body = await response.json(); } catch (_) { body = null; }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) session.detail = 'session-unavailable';
+        else if (body.status === 'assigned') {
+          session.auth = 'confirmed';
+          session.workspace = 'assigned';
+          if (['RUNNING', 'STOPPED', 'DISABLED'].includes(body.vm_state)) session.vm = body.vm_state;
+          session.detail = 'session-confirmed';
+        } else session.detail = 'session-unassigned';
+      }
+    } catch (_) { session.auth = 'error'; session.detail = 'session-network'; }
+    send('muse-status', session);
+  }
+
   const profileName = value => {
     if (typeof value !== 'string') return '';
     const name = value.trim();
@@ -61,7 +81,7 @@
   }
   // Used for comparison within this invocation only; IDs are never reported or used to construct requests.
   const agentId = value => typeof value === 'string' && value.trim() ? value.trim() : Number.isSafeInteger(value) ? String(value) : '';
-  function readProfile(body) {
+  function profileFromBody(body) {
     const roots = [body, body?.data].filter(root => root && typeof root === 'object' && !Array.isArray(root));
     const expected = roots.map(root => agentId(root.current_agent_id ?? root.currentAgentId)).find(Boolean);
     function record(p, siteOnly = false) {
@@ -174,71 +194,163 @@
     } catch (_) { return ''; }
     finally { bitmap?.close(); }
   }
-  async function readAccount() {
-    const reauth = () => { Object.assign(session, blankSession, { auth: 'reauthRequired' }); report(); };
+
+  // Profile: only an explicit current-agent record or a unique owner-labelled control. Independent of the session result.
+  async function readProfile() {
+    if (!profilePage()) return send('muse-profile', emptyProfile('login-surface'));
     let assigned = null;
+    let network = false;
     try {
       const response = await request('/api/session');
-      if (response.status === 401) return reauth();
-      sessionReason = response.status === 403 ? 'session-forbidden' : response.status === 429 ? 'session-rate-limited'
-        : response.ok ? 'session-unassigned' : 'session-unavailable';
-      session.auth = 'unavailable';
-      if (response.ok) {
-        const body = await response.json();
-        if (body?.status === 'assigned') {
-          session.auth = 'confirmed';
-          session.workspace = 'assigned';
-          if (['RUNNING', 'STOPPED', 'DISABLED'].includes(body.vm_state)) session.vm = body.vm_state;
-          assigned = body;
-        }
-      }
-    } catch (_) { session.auth = 'error'; sessionReason = 'session-network'; }
-    if (sent || !profilePage()) return;
-    const fromSession = assigned && readProfile(assigned);
-    const control = assigned && accountAgentControl();
+      if (response.status === 401) return send('muse-profile', emptyProfile('profile-unauthorized'));
+      if (response.ok) { try { assigned = await response.json(); } catch (_) { assigned = null; } }
+    } catch (_) { network = true; }
+    if (sent) return;
+    const fromSession = assigned && profileFromBody(assigned);
+    let control = accountAgentControl();
     let profile = null;
+    let currentAgent = false;
+    let avatarExpected = false;
     let avatarTask;
+    let name = '';
+    let avatar = '';
     function use(next) {
       if (!next) return;
       const previous = profile;
       profile = next;
       currentAgent = next.siteOnly === false;
       avatarExpected = Boolean(next.url);
-      session.name = next.name;
-      if (next.url === previous?.url && (!next.image || next.image === previous.image || session.avatar)) return;
-      if (next.url !== previous?.url) session.avatar = '';
+      name = next.name;
+      if (next.url === previous?.url && (!next.image || next.image === previous.image || avatar)) return;
+      if (next.url !== previous?.url) avatar = '';
       if (next.url) avatarTask = readAvatar(next.url, next.image).then(png => {
-        if (!sent && profile.url === next.url && png) session.avatar = png;
+        if (!sent && profile.url === next.url && png) avatar = png;
       });
     }
     use(combine(fromSession, control));
     if (!profile?.name || !profile.url) {
-      try {
-        const response = await request('/api/auth/check', { method: 'POST', headers: { Accept: 'application/json' } });
-        if (response.status === 401) return reauth();
-        if (session.auth !== 'confirmed' && [403, 429].includes(response.status)) sessionReason = response.status === 403 ? 'session-forbidden' : 'session-rate-limited';
-        if (response.ok) {
+      // The secondary check is bounded so a slow answer cannot discard already attributable fields.
+      const response = await Promise.race([
+        request('/api/auth/check', { method: 'POST', headers: { Accept: 'application/json' } }).catch(() => null),
+        sleep(3000).then(() => null),
+      ]);
+      if (response?.status === 401) return send('muse-profile', emptyProfile('profile-unauthorized'));
+      if (response?.ok) {
+        try {
           const body = await response.json();
           if (body?.ok === true && !sent && profilePage()) {
-            const checked = combine(combine(fromSession, readProfile(body)), control || accountAgentControl());
-            if (checked?.name || checked?.url) {
-              // Positive auth check plus current identity; this does not imply an assigned workspace or a VM state.
-              session.auth = 'confirmed';
-              use(checked);
-            }
+            const checked = combine(combine(fromSession, profileFromBody(body)), control || accountAgentControl());
+            if (checked?.name || checked?.url) use(checked);
           }
-        }
-      } catch (_) { /* Keep independently confirmed fields, including an in-flight thumbnail. */ }
+        } catch (_) { /* Keep independently confirmed fields, including an in-flight thumbnail. */ }
+      }
     }
     // Search only owner-scoped controls while the authenticated shell finishes rendering.
-    if (session.auth === 'confirmed' && document.querySelector('[data-hatch-boot-surface]')) {
+    if (document.querySelector('[data-hatch-boot-surface]')) {
       for (let i = 0; i < 5 && !sent && (!currentAgent || !profile?.name || !profile.url); i++) {
-        await new Promise(resolve => setTimeout(resolve, 120));
+        await sleep(120);
         if (sent || !profilePage()) break;
         use(combine(profile, accountAgentControl()));
       }
     }
     await avatarTask;
+    if (sent) return;
+    if (!profilePage()) return send('muse-profile', emptyProfile('login-surface'));
+    const detail = !currentAgent && (name || avatar) ? 'site-only' : avatarExpected && !avatar ? 'avatar-unreadable'
+      : !name && !avatar ? (network ? 'profile-network' : 'profile-missing') : !name || !avatar ? 'profile-partial' : 'complete';
+    const agent = currentAgent && (name || avatar);
+    send('muse-profile', { detail, name: agent ? '' : name, avatar: agent ? '' : avatar, agentName: agent ? name : '', agentAvatar: agent ? avatar : '' });
+  }
+
+  // Quota: the settings panel first, the RSC action only as an isolated fallback.
+  const USAGE_TITLES = new Set(['使用情况', '用量', '使用量', 'Usage']);
+  const GENERAL_LABELS = ['通用', '一般', 'General'];
+  const SETTINGS_LABELS = ['设置', 'Settings', '設定'];
+  const panelDialogs = () => Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')).filter(visible);
+  function usageTitle() {
+    for (const root of [...panelDialogs().reverse(), document.body].filter(Boolean)) {
+      const title = Array.from(root.querySelectorAll('*')).find(el => el.children.length === 0 && USAGE_TITLES.has(norm(el.textContent)));
+      if (title) return title;
+    }
+    return null;
+  }
+  function usageBox(title) {
+    let el = title;
+    for (let i = 0; i < 6 && el; i++) {
+      el = el.parentElement;
+      if (el?.querySelector('[role="progressbar"]')) return el;
+    }
+    return null;
+  }
+  function quotaFromUsed(used) {
+    if (!Number.isFinite(used) || used < 0 || used > 100) return null;
+    return used >= 100 ? knownQuota('depleted', '0') : knownQuota('available', String(Math.max(1, Math.round(100 - used))));
+  }
+  function readUsageBox(box) {
+    // The first progress bar of the section is the weekly limit; the second one is extra tokens.
+    const value = norm(box.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow') ?? '');
+    if (/^\d+(?:\.\d+)?$/.test(value)) {
+      const quota = quotaFromUsed(Number(value));
+      if (quota) return quota;
+    }
+    const text = norm(box.textContent);
+    const match = text.match(/(?:已使用|已用)\s*(\d+(?:\.\d+)?)\s*%/) || text.match(/(\d+(?:\.\d+)?)\s*%\s*used/i);
+    if (match) {
+      const quota = quotaFromUsed(Number(match[1]));
+      if (quota) return quota;
+    }
+    return /无限|unlimited/i.test(text) ? knownQuota('unlimited') : null;
+  }
+  function settingsEntry() {
+    const dock = Array.from(document.querySelectorAll('[data-testid="hatch-dock-more"]')).find(visible);
+    if (dock) return dock;
+    return Array.from(document.querySelectorAll('button, [role="button"]')).find(el => visible(el) &&
+      SETTINGS_LABELS.includes(norm(el.getAttribute('aria-label') || el.getAttribute('title') || '')));
+  }
+  function settingsMenuItem() {
+    const exact = el => SETTINGS_LABELS.includes(norm(el.textContent));
+    return Array.from(document.querySelectorAll('[role="menuitem"]')).find(el => visible(el) && (exact(el) || Array.from(el.querySelectorAll('span, div')).some(exact)))
+      || Array.from(document.querySelectorAll('[role="menu"] button, [role="menu"] span, [role="menu"] div')).find(el => visible(el) && exact(el));
+  }
+  async function openSettings() {
+    const entry = settingsEntry();
+    if (!entry) return false;
+    entry.click();
+    for (let i = 0; i < 40 && !sent && !usageTitle(); i++) {
+      await sleep(250);
+      const item = settingsMenuItem();
+      if (item) item.click();
+      const dialog = panelDialogs().at(-1);
+      const general = dialog && Array.from(dialog.querySelectorAll('button, a, li, [role="menuitem"], [role="tab"]'))
+        .find(el => visible(el) && GENERAL_LABELS.includes(norm(el.textContent)));
+      if (general) general.click();
+    }
+    return !!usageTitle();
+  }
+  function closeSettings() {
+    const dialog = panelDialogs().at(-1);
+    const close = dialog && Array.from(dialog.querySelectorAll('button'))
+      .find(el => /close|关闭/i.test(`${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`));
+    if (close) close.click();
+    if (panelDialogs().length || Array.from(document.querySelectorAll('[role="menu"]')).some(visible)) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    }
+  }
+  async function readUsagePanel() {
+    const wasOpen = !!usageTitle();
+    try {
+      if (!wasOpen && !(await openSettings())) return null;
+      let box = null;
+      for (let i = 0; i < 20 && !sent && !box; i++) {
+        const title = usageTitle();
+        box = title && usageBox(title);
+        if (!box) await sleep(250);
+      }
+      return box ? readUsageBox(box) : null;
+    } finally {
+      // A panel the user already had open is left exactly as it was.
+      if (!wasOpen) closeSettings();
+    }
   }
   function quotaFromResponse(body) {
     function find(value, depth = 0) {
@@ -268,7 +380,7 @@
     }
     return unknownQuota('unsupported');
   }
-  async function readQuota() {
+  async function readQuotaAction() {
     try {
       const home = await request('/');
       if (home.status === 401) return unknownQuota('reauth');
@@ -307,7 +419,18 @@
       return unknownQuota('unsupported');
     } catch (_) { return unknownQuota('network'); }
   }
+  async function readQuota() {
+    const fromPanel = await readUsagePanel();
+    send('muse-quota', fromPanel ?? await readQuotaAction());
+  }
+
   try {
-    await Promise.allSettled([readQuota().then(result => { quota = result; }), full ? readAccount() : null]);
-  } finally { report(); }
+    if (mode === 'session') await readSession();
+    else if (mode === 'profile') await readProfile();
+    else await readQuota();
+  } catch (_) {
+    if (mode === 'session') send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-network' });
+    else if (mode === 'profile') send('muse-profile', emptyProfile('profile-network'));
+    else send('muse-quota', unknownQuota('network'));
+  }
 })

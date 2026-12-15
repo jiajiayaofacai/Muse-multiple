@@ -2,76 +2,16 @@ use super::{
     AppError,
     model::AccountQuota,
     registry::{self, Registry},
-    views,
 };
-use std::{thread, time::Duration};
 use tauri::AppHandle;
-use uuid::Uuid;
 
 const QUOTA_MAX_AGE_MS: u64 = 5 * 60_000;
-const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub(super) struct QuotaProbeResult {
     pub nonce: String,
     pub state: &'static str,
     pub remaining_percent: Option<u8>,
     pub safe_message: Option<String>,
-}
-
-const SCRIPT: &str = include_str!("account-probe.js");
-
-pub(super) enum Probe {
-    Account,
-    Quota,
-}
-
-pub(super) fn probe(
-    app: &AppHandle,
-    account: &str,
-    tab: &str,
-    kind: Probe,
-) -> Result<(), AppError> {
-    let view = views::get(app, account, tab)?;
-    let current = view.url().map_err(AppError::native)?;
-    if current.origin().ascii_serialization() != "https://muse.ai"
-        || !current.username().is_empty()
-        || current.password().is_some()
-    {
-        return Err(AppError::new(
-            "probe_wrong_page",
-            "请先在该账号打开 Muse 主站标签",
-        ));
-    }
-    let nonce = Uuid::new_v4().to_string();
-    let full = matches!(kind, Probe::Account);
-    {
-        let mut registry = registry::lock(app)?;
-        if full {
-            registry.begin_session_probe(account, tab, &nonce)?;
-        } else {
-            registry.begin_quota_probe(account, tab, &nonce)?;
-        }
-    }
-    let fail = move |r: &mut Registry, account: &str, tab: &str, nonce: &str, code| {
-        if full {
-            r.fail_session_probe(account, tab, nonce, code)
-        } else {
-            r.fail_quota_probe(account, tab, nonce, code)
-        }
-    };
-    if let Err(error) = view.eval(format!("{SCRIPT}('{nonce}', {full});")) {
-        if let Ok(mut registry) = registry::lock(app) {
-            fail(&mut registry, account, tab, &nonce, "network");
-        }
-        return Err(AppError::native(error));
-    }
-    let (app, account, tab) = (app.clone(), account.to_owned(), tab.to_owned());
-    thread::spawn(move || {
-        thread::sleep(PROBE_TIMEOUT);
-        if registry::lock(&app).is_ok_and(|mut r| fail(&mut r, &account, &tab, &nonce, "timeout")) {
-            let _ = views::emit(&app);
-        }
-    });
-    Ok(())
 }
 pub(super) fn complete(registry: &mut Registry, account: &str, tab: &str, input: &str) -> bool {
     let Some(result) = parse(input) else {
@@ -209,6 +149,7 @@ pub(super) fn unknown(code: &str) -> AccountQuota {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     #[test]
     fn quota_result_requires_valid_nonce_state_and_remaining_value() {

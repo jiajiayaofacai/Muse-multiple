@@ -11,7 +11,7 @@ export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string)
   const wake = runtime?.lifecycle === 'sleeping';
   const canProbe = isReadyMuseTab(tab);
   const label = accountLabel(account);
-  const checking = runtime?.sessionStatus === 'checking' || runtime?.quota?.state === 'checking';
+  const checking = runtime?.sessionStatus === 'checking' || runtime?.quota?.state === 'checking' || runtime?.profileStatus === 'checking';
   const keptAwake = runtime?.protectionReasons.includes('manual') ?? false;
   const prewarmed = tabs.some(item => item.purpose === 'prewarm');
   const items = [

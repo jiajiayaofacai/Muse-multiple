@@ -95,7 +95,14 @@ async function probe({ mode = 'session', session = defaultSession, sessionError 
     performance: { getEntriesByType: () => [{ name: `https://muse.ai${asset}` }] },
     setTimeout: timers, clearTimeout,
     location: { origin, pathname, set href(value) { replies.push(new URL(value)); } },
-    document: doc ?? stub,
+    document: doc ? {
+      get body() { return doc.body; },
+      get scripts() { return doc.scripts; },
+      querySelector: selector => doc.querySelector(selector),
+      querySelectorAll: selector => doc.querySelectorAll(selector),
+      dispatchEvent: event => doc.dispatchEvent(event),
+      createElement: stub.createElement,
+    } : stub,
     createImageBitmap: async () => ({ width: 1, height: 1, close() {} }),
     fetch: async (url, options) => {
       requests.push({ url, options });
@@ -274,10 +281,11 @@ test('missing fields are not borrowed from a different agent, even with an ident
   assert.deepEqual(identity(matched.wire), { name: '织星', avatar });
 });
 
-test('identifiers are not names; a confirmed avatar survives a missing name and an auth-check timeout', async () => {
+test('identifiers are not names; a confirmed avatar survives a missing name', async () => {
   for (const name of ['+1 (202) 555-0101', '1234567890', 'fixture@example.test']) {
-    const { wire } = await probe({ mode: 'profile', session: { ...assigned, current_agent: { name, avatar_url: face } }, auth: 'timeout' });
+    const { wire } = await probe({ mode: 'profile', session: { ...assigned, current_agent: { name, avatar_url: face } } });
     assert.deepEqual(identity(wire), { name: '', avatar });
+    assert.equal(wire.detail, 'profile-partial');
   }
 });
 

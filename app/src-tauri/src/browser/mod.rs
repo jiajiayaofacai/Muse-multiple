@@ -7,6 +7,7 @@ mod download_folder;
 mod downloads;
 mod logic;
 mod model;
+mod probe;
 pub(crate) mod product_store;
 pub(crate) mod quota;
 mod registry;

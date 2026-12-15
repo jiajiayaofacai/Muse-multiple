@@ -260,10 +260,15 @@ pub(super) struct SessionProbeResult {
     pub session_status: &'static str,
     pub workspace_status: &'static str,
     pub vm_state: &'static str,
+    pub probe_message: Option<&'static str>,
+}
+
+pub(super) struct ProfileProbeResult {
+    pub nonce: String,
     pub profile: Option<super::model::MuseProfile>,
     pub agent_profile: bool,
-    pub probe_message: Option<&'static str>,
-    pub quota: super::model::AccountQuota,
+    pub status: &'static str,
+    pub profile_message: Option<&'static str>,
 }
 
 pub(super) fn probe_fields(
@@ -302,23 +307,17 @@ pub(super) fn probe_fields(
 }
 
 pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
-    let (nonce, values) =
-        probe_fields(input, "muse-status", 9).or_else(|| probe_fields(input, "muse-status", 8))?;
-    let probe_message = match values.get("detail").map(String::as_str) {
-        None if values.len() == 8 => None,
-        Some("complete") => Some("已读取当前智能体的名称和头像。"),
-        Some("profile-missing") => Some("未识别到当前智能体的名称或头像，原资料未更改。"),
-        Some("profile-partial") => Some("只读取到部分智能体资料；缺失字段保持原值。"),
-        Some("site-only") => Some("只读到页面资料，未确认属于当前智能体，未写入账号。"),
-        Some("avatar-unreadable") => Some("已找到头像，但图片读取或缩略图转换失败；保留原头像。"),
-        Some("session-forbidden") => Some("站点拒绝访问（403），请在原页查看访问或安全验证提示。"),
-        Some("session-rate-limited") => Some("站点限制查询频率（429），请稍后再试。"),
-        Some("session-network") => Some("会话请求未完成，请检查网络后重试。"),
-        Some("session-timeout") => Some("未在规定时间内收到会话响应。"),
-        Some("session-unassigned") => Some("站点未报告已分配的工作区，请检查原页状态。"),
-        Some("session-unavailable") => Some("会话接口不可用或返回的数据无法解析。"),
-        Some("session-unauthorized") => Some("会话接口要求重新认证（401）。"),
-        Some("login-surface") => Some("当前页面正在登录或等待安全验证，请在原页完成后重试。"),
+    let (nonce, values) = probe_fields(input, "muse-status", 4)?;
+    let probe_message = match values.get("detail")?.as_str() {
+        "session-confirmed" => Some("Muse /api/session 报告会话有效并已分配工作区。"),
+        "session-unauthorized" => Some("会话接口要求重新认证（401）。"),
+        "session-forbidden" => Some("站点拒绝访问（403），请在原页查看访问或安全验证提示。"),
+        "session-rate-limited" => Some("站点限制查询频率（429），请稍后再试。"),
+        "session-unassigned" => Some("站点未报告已分配的工作区，请检查原页状态。"),
+        "session-unavailable" => Some("会话接口不可用或返回的数据无法解析。"),
+        "login-surface" => Some("当前页面正在登录或等待安全验证，请在原页完成后重试。"),
+        "session-network" => Some("会话请求未完成（网络错误或被重定向），请检查网络后重试。"),
+        "session-timeout" => Some("未在规定时间内收到会话响应。"),
         _ => return None,
     };
     let session_status = match values.get("auth")?.as_str() {
@@ -341,47 +340,75 @@ pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
         "unknown" => "unknown",
         _ => return None,
     };
-    // The legacy name/avatar pair may come from auth/check or the account menu.
-    // Only the agent-specific pair is eligible for local account metadata.
-    let (raw_name, raw_avatar, agent_fields) = match (
-        values.get("agentName"),
-        values.get("agentAvatar"),
-        values.get("name"),
-        values.get("avatar"),
-    ) {
-        (Some(name), Some(avatar), None, None) => (name, avatar, true),
-        (None, None, Some(name), Some(avatar)) => (name, avatar, false),
-        _ => return None,
-    };
-    let display_name = account_name(raw_name)
-        .ok()
-        .filter(|name| !name.is_empty() && !name.contains('@'));
-    let avatar_data_url = validated_avatar(raw_avatar.trim());
-    let profile = (session_status == "confirmed"
-        && (display_name.is_some() || avatar_data_url.is_some()))
-    .then_some(super::model::MuseProfile {
-        display_name,
-        avatar_data_url,
-    });
-    let agent_profile = agent_fields && profile.is_some();
-    let mut quota = super::quota::parse_fields(
-        values.get("state")?,
-        values.get("remaining")?,
-        values.get("code")?,
-    )
-    .unwrap_or_else(|| super::quota::unknown("unsupported"));
-    if session_status == "reauthRequired" {
-        quota = super::quota::unknown("reauth");
-    }
     Some(SessionProbeResult {
         nonce,
         session_status,
         workspace_status,
         vm_state,
+        probe_message,
+    })
+}
+
+pub(super) fn parse_profile_probe_url(input: &str) -> Option<ProfileProbeResult> {
+    let (nonce, values) = probe_fields(input, "muse-profile", 5)?;
+    let detail = values.get("detail")?.as_str();
+    let profile_message = match detail {
+        "complete" => Some("已读取当前智能体的名称和头像。"),
+        "profile-partial" => Some("只读取到部分智能体资料；缺失字段保持原值。"),
+        "profile-missing" => Some("未识别到当前智能体的名称或头像，原资料未更改。"),
+        "site-only" => Some("只读到页面资料，未确认属于当前智能体，未写入账号。"),
+        "avatar-unreadable" => Some("已找到头像，但图片读取或缩略图转换失败；保留原头像。"),
+        "login-surface" => Some("当前页面正在登录或等待安全验证，请在原页完成后重试。"),
+        "profile-unauthorized" => Some("会话接口要求重新认证（401）；未读取资料。"),
+        "profile-network" => Some("资料请求未完成，请检查网络后重试；原资料未更改。"),
+        "profile-timeout" => Some("未在规定时间内读到智能体资料；原资料未更改。"),
+        _ => return None,
+    };
+    let failed = matches!(
+        detail,
+        "login-surface" | "profile-unauthorized" | "profile-network" | "profile-timeout"
+    );
+    // The receipt carries both identity pairs; the detail decides which one is authoritative and the other must be empty.
+    let agent_fields = detail != "site-only";
+    let (name_key, avatar_key, other_name_key, other_avatar_key) = if agent_fields {
+        ("agentName", "agentAvatar", "name", "avatar")
+    } else {
+        ("name", "avatar", "agentName", "agentAvatar")
+    };
+    let raw_name = values.get(name_key)?;
+    let raw_avatar = values.get(avatar_key)?;
+    if !values.get(other_name_key)?.trim().is_empty()
+        || !values.get(other_avatar_key)?.trim().is_empty()
+    {
+        return None;
+    }
+    if failed && (!raw_name.trim().is_empty() || !raw_avatar.trim().is_empty()) {
+        return None;
+    }
+    let display_name = account_name(raw_name)
+        .ok()
+        .filter(|name| !name.is_empty() && !name.contains('@'));
+    let avatar_data_url = validated_avatar(raw_avatar.trim());
+    let profile = (display_name.is_some() || avatar_data_url.is_some()).then_some(
+        super::model::MuseProfile {
+            display_name,
+            avatar_data_url,
+        },
+    );
+    let agent_profile = agent_fields && profile.is_some();
+    let status = if failed || !agent_fields {
+        "unavailable"
+    } else if profile.is_some() {
+        "available"
+    } else {
+        "missing"
+    };
+    Some(ProfileProbeResult {
+        nonce,
         profile,
         agent_profile,
-        probe_message,
-        quota,
+        status,
+        profile_message,
     })
 }
 
@@ -478,8 +505,7 @@ mod tests {
         let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
         let receipt = |pairs: &[(&str, &str)]| {
             let mut url = tauri::Url::parse(&format!("muse-profile://result/{A}")).unwrap();
-            url.query_pairs_mut()
-                .extend_pairs(pairs.iter().copied());
+            url.query_pairs_mut().extend_pairs(pairs.iter().copied());
             parse_profile_probe_url(url.as_str())
         };
         let agent = receipt(&[
@@ -508,7 +534,9 @@ mod tests {
         assert!(!site.agent_profile);
         assert_eq!(site.status, "unavailable");
         assert_eq!(
-            site.profile.and_then(|profile| profile.display_name).as_deref(),
+            site.profile
+                .and_then(|profile| profile.display_name)
+                .as_deref(),
             Some("Muse User")
         );
 

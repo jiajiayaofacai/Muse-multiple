@@ -33,8 +33,9 @@ pub(super) struct Registry {
     pub opened: HashSet<String>,
     pub bounds: Option<ContentBounds>,
     pending_popups: HashSet<String>,
-    pending_session_probes: HashMap<String, (String, String, bool, String)>,
-    pending_quota_probes: HashMap<String, (String, String)>,
+    pending_session_probes: HashMap<String, (String, String)>,
+    pending_profile_probes: HashMap<String, (String, String, String)>,
+    pending_quota_probes: HashMap<String, (String, String, Option<AccountQuota>)>,
     pending_agent_profiles: HashMap<String, PendingAgentProfile>,
     navigation_versions: HashMap<String, u64>,
     closing: HashSet<String>,
@@ -83,6 +84,8 @@ impl Registry {
                 protection_reasons: Vec::new(),
                 quota: None,
                 muse_profile: None,
+                profile_status: "unknown",
+                profile_message: None,
             })
             .collect();
         let mut registry = Self {
@@ -100,6 +103,7 @@ impl Registry {
             bounds: None,
             pending_popups: HashSet::new(),
             pending_session_probes: HashMap::new(),
+            pending_profile_probes: HashMap::new(),
             pending_quota_probes: HashMap::new(),
             pending_agent_profiles: HashMap::new(),
             navigation_versions: HashMap::new(),
@@ -139,54 +143,55 @@ impl Registry {
         Ok(index)
     }
 
+    fn runtime_mut(&mut self, account: &str) -> Result<&mut Runtime, AppError> {
+        self.snapshot
+            .runtimes
+            .iter_mut()
+            .find(|runtime| runtime.account_id == account)
+            .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))
+    }
+
+    // Session, profile and quota probes are independent: each kind only blocks itself.
+    fn session_probing(&self, account: &str) -> bool {
+        self.pending_session_probes
+            .values()
+            .any(|owner| owner.0 == account)
+    }
+
+    fn profile_probing(&self, account: &str) -> bool {
+        self.pending_profile_probes
+            .values()
+            .any(|owner| owner.0 == account)
+    }
+
+    fn quota_probing(&self, account: &str) -> bool {
+        self.pending_quota_probes
+            .values()
+            .any(|owner| owner.0 == account)
+    }
+
     pub fn begin_session_probe(
         &mut self,
         account: &str,
         tab: &str,
         nonce: &str,
     ) -> Result<(), AppError> {
-        // Only the bundled full-account probe returns agent-specific fields.
-        self.begin_session_probe_with_source(account, tab, nonce, true)
-    }
-
-    fn begin_session_probe_with_source(
-        &mut self,
-        account: &str,
-        tab: &str,
-        nonce: &str,
-        agent_source: bool,
-    ) -> Result<(), AppError> {
         self.tab(account, tab)?;
-        if !logic::canonical_id(nonce) || self.probing(account) {
+        if !logic::canonical_id(nonce) || self.session_probing(account) {
             return Err(AppError::new(
                 "session_probe_busy",
                 "此账号已有会话检查进行中",
             ));
         }
-        let previous_name = self.snapshot.accounts[self.account(account)?].name.clone();
-        let runtime = self
-            .snapshot
-            .runtimes
-            .iter_mut()
-            .find(|runtime| runtime.account_id == account)
-            .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))?;
+        let runtime = self.runtime_mut(account)?;
         runtime.session_status = "checking";
         runtime.probe_message = None;
         runtime.session_source = None;
         runtime.session_checked_at = None;
         runtime.workspace_status = "unknown";
         runtime.vm_state = "unknown";
-        runtime.muse_profile = None;
-        runtime.quota = Some(super::quota::checking());
-        self.pending_session_probes.insert(
-            nonce.to_owned(),
-            (
-                account.to_owned(),
-                tab.to_owned(),
-                agent_source,
-                previous_name,
-            ),
-        );
+        self.pending_session_probes
+            .insert(nonce.to_owned(), (account.to_owned(), tab.to_owned()));
         self.changed();
         Ok(())
     }
@@ -197,47 +202,26 @@ impl Registry {
         tab: &str,
         result: logic::SessionProbeResult,
     ) -> bool {
-        let Some((owner_account, owner_tab, agent_source, previous_name)) =
+        let Some((owner_account, owner_tab)) =
             self.pending_session_probes.get(&result.nonce).cloned()
         else {
             return false;
         };
-        if owner_account != account
-            || owner_tab != tab
-            || (result.agent_profile && !agent_source)
-            || self.tab(account, tab).is_err()
-        {
+        if owner_account != account || owner_tab != tab || self.tab(account, tab).is_err() {
             return false;
         }
         self.pending_session_probes.remove(&result.nonce);
-        if result.agent_profile
-            && result.session_status == "confirmed"
-            && let Some(profile) = &result.profile
-        {
-            self.pending_agent_profiles.insert(
-                account.into(),
-                PendingAgentProfile {
-                    nonce: result.nonce,
-                    tab: tab.into(),
-                    previous_name,
-                    profile: profile.clone(),
-                },
-            );
-        }
-        if let Some(runtime) = self
-            .snapshot
-            .runtimes
-            .iter_mut()
-            .find(|runtime| runtime.account_id == account)
-        {
+        if let Ok(runtime) = self.runtime_mut(account) {
             runtime.session_status = result.session_status;
             runtime.session_source = Some("Muse /api/session（参考项目接口，非官方文档）");
             runtime.session_checked_at = Some(now());
             runtime.workspace_status = result.workspace_status;
             runtime.vm_state = result.vm_state;
-            runtime.quota = Some(result.quota);
-            runtime.muse_profile = result.profile;
             runtime.probe_message = result.probe_message;
+            // Only a confirmed logout invalidates a known quota reading; every other outcome leaves quota and profile untouched.
+            if result.session_status == "reauthRequired" {
+                runtime.quota = Some(super::quota::unknown("reauth"));
+            }
             self.changed();
             true
         } else {
@@ -260,12 +244,7 @@ impl Registry {
             return false;
         }
         self.pending_session_probes.remove(nonce);
-        if let Some(runtime) = self
-            .snapshot
-            .runtimes
-            .iter_mut()
-            .find(|runtime| runtime.account_id == account)
-        {
+        if let Ok(runtime) = self.runtime_mut(account) {
             runtime.session_status = "error";
             runtime.probe_message = Some(if code == "timeout" {
                 "探测超时或回执未通过校验；请确认原页就绪后重试。"
@@ -276,23 +255,107 @@ impl Registry {
             runtime.session_checked_at = Some(now());
             runtime.workspace_status = "unknown";
             runtime.vm_state = "unknown";
-            runtime.quota = Some(super::quota::unknown(code));
             self.changed();
             true
         } else {
             false
         }
     }
-    fn probing(&self, account: &str) -> bool {
-        self.pending_agent_profiles.contains_key(account)
-            || self
-                .pending_session_probes
-                .values()
-                .any(|owner| owner.0 == account)
-            || self
-                .pending_quota_probes
-                .values()
-                .any(|owner| owner.0 == account)
+
+    pub fn begin_profile_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+    ) -> Result<(), AppError> {
+        self.tab(account, tab)?;
+        if !logic::canonical_id(nonce) || self.profile_probing(account) {
+            return Err(AppError::new(
+                "profile_probe_busy",
+                "此账号已有资料读取进行中",
+            ));
+        }
+        let previous_name = self.snapshot.accounts[self.account(account)?].name.clone();
+        let runtime = self.runtime_mut(account)?;
+        runtime.profile_status = "checking";
+        runtime.profile_message = None;
+        self.pending_profile_probes.insert(
+            nonce.to_owned(),
+            (account.to_owned(), tab.to_owned(), previous_name),
+        );
+        self.changed();
+        Ok(())
+    }
+
+    pub fn complete_profile_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        result: logic::ProfileProbeResult,
+    ) -> bool {
+        let Some((owner_account, owner_tab, previous_name)) =
+            self.pending_profile_probes.get(&result.nonce).cloned()
+        else {
+            return false;
+        };
+        if owner_account != account || owner_tab != tab || self.tab(account, tab).is_err() {
+            return false;
+        }
+        self.pending_profile_probes.remove(&result.nonce);
+        if result.agent_profile
+            && let Some(profile) = &result.profile
+        {
+            self.pending_agent_profiles.insert(
+                account.into(),
+                PendingAgentProfile {
+                    nonce: result.nonce,
+                    tab: tab.into(),
+                    previous_name,
+                    profile: profile.clone(),
+                },
+            );
+        }
+        if let Ok(runtime) = self.runtime_mut(account) {
+            // A missing or unreadable result never clears what was already known for this account.
+            if result.profile.is_some() {
+                runtime.muse_profile = result.profile;
+            }
+            runtime.profile_status = result.status;
+            runtime.profile_message = result.profile_message;
+            self.changed();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn fail_profile_probe(
+        &mut self,
+        account: &str,
+        tab: &str,
+        nonce: &str,
+        code: &str,
+    ) -> bool {
+        if self
+            .pending_profile_probes
+            .get(nonce)
+            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
+        {
+            return false;
+        }
+        self.pending_profile_probes.remove(nonce);
+        if let Ok(runtime) = self.runtime_mut(account) {
+            runtime.profile_status = "unavailable";
+            runtime.profile_message = Some(if code == "timeout" {
+                "未在规定时间内读到智能体资料；原资料未更改。"
+            } else {
+                "资料读取未能执行；原资料未更改。"
+            });
+            self.changed();
+            true
+        } else {
+            false
+        }
     }
 
     pub(super) fn navigation_version(&self, tab: &str) -> u64 {
@@ -321,6 +384,14 @@ impl Registry {
             self.fail_session_probe(account, tab, &nonce, "network");
         }
         if let Some(nonce) = self
+            .pending_profile_probes
+            .iter()
+            .find(|(_, owner)| owner.0 == account && owner.1 == tab)
+            .map(|(nonce, _)| nonce.clone())
+        {
+            self.fail_profile_probe(account, tab, &nonce, "network");
+        }
+        if let Some(nonce) = self
             .pending_quota_probes
             .iter()
             .find(|(_, owner)| owner.0 == account && owner.1 == tab)
@@ -337,21 +408,19 @@ impl Registry {
         nonce: &str,
     ) -> Result<(), AppError> {
         self.tab(account, tab)?;
-        if !logic::canonical_id(nonce) || self.probing(account) {
+        if !logic::canonical_id(nonce) || self.quota_probing(account) {
             return Err(AppError::new(
                 "quota_probe_busy",
                 "此账号已有额度刷新正在进行",
             ));
         }
-        let runtime = self
-            .snapshot
-            .runtimes
-            .iter_mut()
-            .find(|runtime| runtime.account_id == account)
-            .ok_or_else(|| AppError::new("account_not_found", "账号不存在"))?;
+        let runtime = self.runtime_mut(account)?;
+        let previous = runtime.quota.take();
         runtime.quota = Some(super::quota::checking());
-        self.pending_quota_probes
-            .insert(nonce.to_owned(), (account.to_owned(), tab.to_owned()));
+        self.pending_quota_probes.insert(
+            nonce.to_owned(),
+            (account.to_owned(), tab.to_owned(), previous),
+        );
         self.changed();
         Ok(())
     }
@@ -362,27 +431,25 @@ impl Registry {
         tab: &str,
         result: super::quota::QuotaProbeResult,
     ) -> bool {
-        if self
-            .pending_quota_probes
-            .get(&result.nonce)
-            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
-            || self.tab(account, tab).is_err()
-        {
+        let Some((owner_account, owner_tab, previous)) =
+            self.pending_quota_probes.get(&result.nonce).cloned()
+        else {
+            return false;
+        };
+        if owner_account != account || owner_tab != tab || self.tab(account, tab).is_err() {
             return false;
         }
         self.pending_quota_probes.remove(&result.nonce);
-        if let Some(runtime) = self
-            .snapshot
-            .runtimes
-            .iter_mut()
-            .find(|runtime| runtime.account_id == account)
-        {
-            runtime.quota = Some(AccountQuota {
-                state: result.state,
-                remaining_percent: result.remaining_percent,
-                checked_at: Some(now()),
-                safe_message: result.safe_message,
-            });
+        if let Ok(runtime) = self.runtime_mut(account) {
+            runtime.quota = Some(Self::settle_quota(
+                previous,
+                AccountQuota {
+                    state: result.state,
+                    remaining_percent: result.remaining_percent,
+                    checked_at: Some(now()),
+                    safe_message: result.safe_message,
+                },
+            ));
             self.changed();
             true
         } else {
@@ -397,25 +464,36 @@ impl Registry {
         nonce: &str,
         message: &str,
     ) -> bool {
-        if self
-            .pending_quota_probes
-            .get(nonce)
-            .is_none_or(|owner| owner.0 != account || owner.1 != tab)
-        {
+        let Some((owner_account, owner_tab, previous)) =
+            self.pending_quota_probes.get(nonce).cloned()
+        else {
+            return false;
+        };
+        if owner_account != account || owner_tab != tab {
             return false;
         }
         self.pending_quota_probes.remove(nonce);
-        if let Some(runtime) = self
-            .snapshot
-            .runtimes
-            .iter_mut()
-            .find(|runtime| runtime.account_id == account)
-        {
-            runtime.quota = Some(super::quota::unknown(message));
+        if let Ok(runtime) = self.runtime_mut(account) {
+            runtime.quota = Some(Self::settle_quota(previous, super::quota::unknown(message)));
             self.changed();
             true
         } else {
             false
+        }
+    }
+
+    // A failed refresh never overwrites a known reading; it only records why it could not be refreshed.
+    fn settle_quota(previous: Option<AccountQuota>, next: AccountQuota) -> AccountQuota {
+        match previous {
+            Some(known)
+                if next.state == "unknown" && !matches!(known.state, "unknown" | "checking") =>
+            {
+                AccountQuota {
+                    safe_message: next.safe_message,
+                    ..known
+                }
+            }
+            _ => next,
         }
     }
 
@@ -585,6 +663,8 @@ impl Registry {
             ));
         }
         self.pending_session_probes
+            .retain(|_, owner| owner.0 != account);
+        self.pending_profile_probes
             .retain(|_, owner| owner.0 != account);
         self.pending_quota_probes
             .retain(|_, owner| owner.0 != account);
@@ -917,7 +997,12 @@ mod tests {
             assert!(r.complete_profile_probe(
                 A,
                 T,
-                profile_receipt(U, "complete", "  Agent One  ", "https://example.test/avatar")
+                profile_receipt(
+                    U,
+                    "complete",
+                    "  Agent One  ",
+                    "https://example.test/avatar"
+                )
             ));
             r.snapshot.accounts[0].note = "edited after receipt".into();
             r.snapshot.accounts[1].name = "Other account".into();
@@ -930,7 +1015,11 @@ mod tests {
             assert_eq!(r.snapshot.accounts[0].name, "Agent One");
             assert!(r.snapshot.accounts[0].avatar_data_url.is_none());
             r.begin_profile_probe(A, T, B).unwrap();
-            assert!(r.complete_profile_probe(A, T, profile_receipt(B, "profile-partial", " ", PNG)));
+            assert!(r.complete_profile_probe(
+                A,
+                T,
+                profile_receipt(B, "profile-partial", " ", PNG)
+            ));
         }
         state.save_agent_profile(A, B).unwrap();
         let cold = Registry::new(super::super::storage::load(&state.root).unwrap());
@@ -961,7 +1050,11 @@ mod tests {
             account.note = "探测中保存的备注".into();
             account.account_identifier = Some("manual@example.test".into());
             super::super::storage::save(&state.root, &r.snapshot.accounts).unwrap();
-            assert!(r.complete_profile_probe(A, T, profile_receipt(U, "complete", "探测名称", PNG)));
+            assert!(r.complete_profile_probe(
+                A,
+                T,
+                profile_receipt(U, "complete", "探测名称", PNG)
+            ));
         }
         state.save_agent_profile(A, U).unwrap();
 
@@ -988,7 +1081,11 @@ mod tests {
         {
             let mut r = state.registry.lock().unwrap();
             r.begin_profile_probe(A, T, U).unwrap();
-            assert!(r.complete_profile_probe(A, T, profile_receipt(U, "complete", "Agent One", "")));
+            assert!(r.complete_profile_probe(
+                A,
+                T,
+                profile_receipt(U, "complete", "Agent One", "")
+            ));
         }
         assert!(state.save_agent_profile(A, U).is_err());
         assert_eq!(
@@ -1103,6 +1200,8 @@ mod tests {
             "available"
         );
         assert!(runtime(&registry, A).muse_profile.is_some());
+        // End the in-flight check so each loop iteration starts its own.
+        registry.cancel_probes(A, T);
         for (auth, detail) in [
             ("unavailable", "session-forbidden"),
             ("unavailable", "session-rate-limited"),
@@ -1152,18 +1251,31 @@ mod tests {
         let quota = runtime(&registry, A).quota.as_ref().unwrap();
         assert_eq!(quota.state, "available");
         assert_eq!(quota.remaining_percent, Some(37));
-        assert!(quota.safe_message.as_deref().is_some_and(|m| m.contains("超时")));
+        assert!(
+            quota
+                .safe_message
+                .as_deref()
+                .is_some_and(|m| m.contains("超时"))
+        );
 
         registry.begin_quota_probe(A, T, B).unwrap();
         assert!(registry.fail_quota_probe(A, T, B, "timeout"));
         let quota = runtime(&registry, A).quota.as_ref().unwrap();
         assert_eq!(quota.state, "available");
-        assert!(quota.safe_message.as_deref().is_some_and(|m| m.contains("超时")));
+        assert!(
+            quota
+                .safe_message
+                .as_deref()
+                .is_some_and(|m| m.contains("超时"))
+        );
 
         // Without a previous reading a failure stays unknown.
         registry.begin_quota_probe(B, U, T).unwrap();
         assert!(registry.complete_quota_probe(B, U, failed_quota(T)));
-        assert_eq!(runtime(&registry, B).quota.as_ref().unwrap().state, "unknown");
+        assert_eq!(
+            runtime(&registry, B).quota.as_ref().unwrap().state,
+            "unknown"
+        );
     }
 
     #[test]
@@ -1189,7 +1301,12 @@ mod tests {
         let quota = state.quota.as_ref().unwrap();
         assert_eq!(quota.state, "unknown");
         assert_eq!(quota.remaining_percent, None);
-        assert!(quota.safe_message.as_deref().is_some_and(|m| m.contains("重新认证")));
+        assert!(
+            quota
+                .safe_message
+                .as_deref()
+                .is_some_and(|m| m.contains("重新认证"))
+        );
         assert!(state.muse_profile.is_some());
         assert_eq!(
             serde_json::to_value(&registry.snapshot.accounts[0]).unwrap(),
@@ -1247,7 +1364,11 @@ mod tests {
             T,
             session_receipt(U, "confirmed", "session-confirmed")
         ));
-        assert!(!registry.complete_profile_probe(A, T, profile_receipt(T, "complete", "Late", PNG)));
+        assert!(!registry.complete_profile_probe(
+            A,
+            T,
+            profile_receipt(T, "complete", "Late", PNG)
+        ));
         registry.begin_profile_probe(A, T, U).unwrap();
         assert!(registry.forget_tab(A, T));
         assert!(!registry.fail_profile_probe(A, T, U, "timeout"));

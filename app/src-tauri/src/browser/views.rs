@@ -10,6 +10,33 @@ use tauri::{
     webview::{NewWindowResponse, PageLoadEvent},
 };
 
+// A completed probe publishes its result; an attributable agent profile is then persisted off the WebView thread.
+fn finish_probe(app: &AppHandle, account: &str, completed: bool, save_nonce: Option<String>) {
+    if !completed {
+        return;
+    }
+    let Some(nonce) = save_nonce else {
+        let _ = emit(app);
+        return;
+    };
+    let app = app.clone();
+    let account = account.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BrowserState>();
+        if state.save_agent_profile(&account, &nonce).is_err()
+            && let Ok(mut r) = registry::lock(&app)
+        {
+            r.diagnostic(
+                Some(&account),
+                "agent_profile_save_failed",
+                "智能体资料未能保存；原账号档案未更改，请重新检查。",
+            );
+            r.changed();
+        }
+        let _ = emit(&app);
+    });
+}
+
 pub(super) fn label(tab: &str) -> String {
     format!("remote-{tab}")
 }
@@ -274,34 +301,25 @@ fn build_with_features(
     let builder = builder
         .on_navigation(move |target| {
             if target.scheme() == "muse-status" {
-                if let Some(result) = logic::parse_session_probe_url(target.as_str()) {
-                    let save_nonce = result.agent_profile.then(|| result.nonce.clone());
-                    let completed = registry::lock(&navigation_app).is_ok_and(|mut r| {
-                        r.complete_session_probe(&navigation_account, &navigation_tab, result)
+                let completed =
+                    logic::parse_session_probe_url(target.as_str()).is_some_and(|result| {
+                        registry::lock(&navigation_app).is_ok_and(|mut r| {
+                            r.complete_session_probe(&navigation_account, &navigation_tab, result)
+                        })
                     });
-                    if completed {
-                        if let Some(nonce) = save_nonce {
-                            let app = navigation_app.clone();
-                            let account = navigation_account.clone();
-                            tauri::async_runtime::spawn_blocking(move || {
-                                let state = app.state::<BrowserState>();
-                                if state.save_agent_profile(&account, &nonce).is_err()
-                                    && let Ok(mut r) = registry::lock(&app)
-                                {
-                                    r.diagnostic(
-                                        Some(&account),
-                                        "agent_profile_save_failed",
-                                        "智能体资料未能保存；原账号档案未更改，请重新检查。",
-                                    );
-                                    r.changed();
-                                }
-                                let _ = emit(&app);
-                            });
-                        } else {
-                            let _ = emit(&navigation_app);
-                        }
-                    }
-                }
+                finish_probe(&navigation_app, &navigation_account, completed, None);
+                return false;
+            }
+            if target.scheme() == "muse-profile" {
+                let mut save_nonce = None;
+                let completed =
+                    logic::parse_profile_probe_url(target.as_str()).is_some_and(|result| {
+                        save_nonce = result.agent_profile.then(|| result.nonce.clone());
+                        registry::lock(&navigation_app).is_ok_and(|mut r| {
+                            r.complete_profile_probe(&navigation_account, &navigation_tab, result)
+                        })
+                    });
+                finish_probe(&navigation_app, &navigation_account, completed, save_nonce);
                 return false;
             }
             if target.scheme() == "muse-quota" {

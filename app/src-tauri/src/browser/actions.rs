@@ -1,7 +1,7 @@
 use super::{
     activity,
     model::*,
-    quota,
+    probe, quota,
     registry::{self, BrowserState},
     storage, views,
 };
@@ -86,10 +86,13 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             .eval("history.forward();")
             .map_err(AppError::native),
         Action::CheckAccountSession { account_id, tab_id } => {
-            quota::probe(app, &account_id, &tab_id, quota::Probe::Account)
+            probe::probe(app, &account_id, &tab_id, probe::Probe::Session)
+        }
+        Action::DetectAccountProfile { account_id, tab_id } => {
+            probe::probe(app, &account_id, &tab_id, probe::Probe::Profile)
         }
         Action::RefreshQuota { account_id, tab_id } => {
-            quota::probe(app, &account_id, &tab_id, quota::Probe::Quota)
+            probe::probe(app, &account_id, &tab_id, probe::Probe::Quota)
         }
         Action::SwitchHighestQuotaAccount => quota::switch_highest(app),
         Action::OpenProjectLink { kind } => open_project_link(kind),
@@ -328,6 +331,8 @@ pub(super) fn create_account(
         active_tab_id: None,
         quota: None,
         muse_profile: None,
+        profile_status: "unknown",
+        profile_message: None,
     });
     if duplicate {
         r.diagnostic(

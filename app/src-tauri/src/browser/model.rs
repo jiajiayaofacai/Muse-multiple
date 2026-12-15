@@ -77,6 +77,9 @@ pub struct Runtime {
     pub quota: Option<AccountQuota>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub muse_profile: Option<MuseProfile>,
+    pub profile_status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_message: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -277,6 +280,10 @@ pub enum Action {
         kind: ProjectLink,
     },
     CheckAccountSession {
+        account_id: String,
+        tab_id: String,
+    },
+    DetectAccountProfile {
         account_id: String,
         tab_id: String,
     },

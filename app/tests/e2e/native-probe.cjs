@@ -389,7 +389,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
     if (url.pathname === '/fixture.png') return route.fulfill({ contentType: 'image/png', body: png });
     if (url.pathname === chunk) return route.fulfill({ contentType: 'application/javascript', body: `/* createServerReference("${actionId}",a,void 0,b,"fetchSubscriptionAction") */` });
     if (url.pathname === '/thread/group-synthetic') return route.fulfill({ contentType: 'text/html', body: '<title>Synthetic group receiver</title><form><textarea></textarea><button type="button" disabled data-testid="composer-send-button">Send</button></form><script>window.syntheticSends=0;document.querySelector("textarea").addEventListener("input",()=>{document.querySelector("button").disabled=false});document.querySelector("button").addEventListener("click",()=>{++window.syntheticSends;document.querySelector("textarea").value=""});</script>' });
-    if (url.pathname === '/' && request.method() === 'GET') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<meta charset="utf-8"><title>Synthetic profile</title><main data-hatch-boot-surface><header><button aria-label="${name}（你的 Muse）"><img alt="智能体虚拟形象" src="/fixture.png"></button></header></main><script src="${chunk}"></script>` });
+    if (url.pathname === '/' && request.method() === 'GET') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<meta charset="utf-8"><title>Synthetic profile</title><main data-hatch-boot-surface><header><button aria-label="${name}（你的 Muse）"><img alt="智能体虚拟形象" src="/fixture.png"></button></header><button data-testid="hatch-dock-more" aria-label="更多">更多</button><div role="menu" hidden><button role="menuitem"><span>设置</span></button></div><div role="dialog" hidden><nav><button type="button" data-nav="general">通用</button></nav><section data-section="usage" hidden><h2>使用情况</h2><div role="progressbar" aria-valuenow="63"></div><p>已使用 63%</p></section><button aria-label="关闭">×</button></div></main><script>window.syntheticPanel={opens:0,closes:0};(function(){var menu=document.querySelector('[role="menu"]');var dialog=document.querySelector('[role="dialog"]');var section=document.querySelector('[data-section="usage"]');document.querySelector('[data-testid="hatch-dock-more"]').addEventListener('click',function(){menu.hidden=false});document.querySelector('[role="menuitem"]').addEventListener('click',function(){menu.hidden=true;dialog.hidden=false;window.syntheticPanel.opens+=1});document.querySelector('[data-nav="general"]').addEventListener('click',function(){section.hidden=false});document.querySelector('[aria-label="关闭"]').addEventListener('click',function(){dialog.hidden=true;window.syntheticPanel.closes+=1})})();</script><script src="${chunk}"></script>` });
     if (url.pathname === '/' && request.headers()['next-action'] === actionId) {
       ++quotaReads;
       return route.fulfill({ contentType: 'text/x-component', body: '1:{"usage":{"percentUsed":63}}' });
@@ -414,7 +414,9 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   assert((await rowB.textContent()).includes(identifier));
   await waitFor(() => rowB.evaluate(row => row.querySelector('img')?.naturalWidth === 40), 'native PNG thumbnail decoded');
   assert.doesNotMatch(await rowA.textContent(), /37%|原生合成昵称/);
-  assert.equal(quotaReads, 1);
+  assert.equal(quotaReads, 0, 'the settings panel is the primary quota source');
+  assert.deepEqual(await probeTab.page.evaluate(() => window.syntheticPanel), { opens: 1, closes: 1 });
+  assert.equal(await probeTab.page.evaluate(() => document.querySelector('[role="dialog"]').hidden), true);
   const stored = (await savedAccounts()).find(entry => entry.id === b.id);
   assert.equal(stored.name, name);
   assert.equal(stored.note, b.note);
@@ -422,7 +424,10 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   assert.equal(stored.avatarDataUrl, await rowB.locator('img').getAttribute('src'));
   assert.deepEqual((await savedAccounts()).find(entry => entry.id === a.id), untouchedA);
   assert(!(await rowB.textContent()).includes(b.note));
-  assert((await snapshot()).runtimes.find(r => r.accountId === b.id).probeMessage.includes('名称和头像'));
+  const probed = (await snapshot()).runtimes.find(r => r.accountId === b.id);
+  assert.equal(probed.sessionStatus, 'confirmed');
+  assert.equal(probed.profileStatus, 'available');
+  assert(probed.profileMessage.includes('名称和头像'));
   passed('owner-labelled page control updates B on disk with a decoded thumbnail and leaves A and B metadata intact');
   const syntheticGroupId = await shell.evaluate(() => crypto.randomUUID());
   await invoke('group_save', { group: { id: syntheticGroupId, name: 'Native synthetic delivery', sharedContext: 'Synthetic local context', members: [{ accountId: b.id, role: 'Synthetic receiver' }], createdAt: 0, updatedAt: 0 } });

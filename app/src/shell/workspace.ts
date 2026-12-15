@@ -470,15 +470,21 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         return;
       }
       if (action === 'check-account-session' && model.tab && isReadyMuseTab(model.tab)) {
-        if (!window.confirm(`探测账号「${model.label}」的登录状态、智能体资料和额度？仅查询此账号的 Muse 页面。`)) return;
+        if (!window.confirm(`探测账号「${model.label}」的登录状态、智能体资料和额度？三项分别查询，仅读取此账号的 Muse 页面。`)) return;
         probeFeedbackId = id;
         accountFeedback(`正在探测账号「${model.label}」…`);
-        if (await perform({ type: 'checkAccountSession', accountId: id, tabId: model.tab.id })) {
-          accountFeedback(accountProbeMessage(snapshot, id) ?? '');
-        } else {
-          probeFeedbackId = null;
-          accountFeedback(`账号「${model.label}」：暂不能确认探测结果，请查看错误提示后重试。`);
+        const tabId = model.tab.id;
+        // Session, profile and quota are independent probes; a rejected command must not skip the others.
+        for (const probe of [
+          { type: 'checkAccountSession', accountId: id, tabId },
+          { type: 'detectAccountProfile', accountId: id, tabId },
+          { type: 'refreshQuota', accountId: id, tabId },
+        ] as const) {
+          await perform(probe);
+          // A confirmed logout makes profile and quota readings meaningless until the user signs in again.
+          if (probe.type === 'checkAccountSession' && snapshot?.runtimes.find(item => item.accountId === id)?.sessionStatus === 'reauthRequired') break;
         }
+        accountFeedback(accountProbeMessage(snapshot, id) ?? `账号「${model.label}」：暂不能确认探测结果，请查看错误提示后重试。`);
         return;
       }
       if (action === 'close-account-tabs' && window.confirm(`关闭「${model.label}」的全部网页标签？账号及浏览资料会保留。`)) { await perform({ type: 'closeAllTabs', accountId: id }); return; }
