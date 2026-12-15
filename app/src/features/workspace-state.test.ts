@@ -48,28 +48,41 @@ describe('独立账号资料输入与显示', () => {
     expect(accountAvatarDataUrl({ name: 'A' }, `data:image/png;base64,${'A'.repeat(10000)}`)).toBeNull();
   });
 
-  it('探测结果关联目标账号并将登录、资料和额度状态分开描述', () => {
+  it('探测结果关联目标账号，并将登录、资料和额度三段结论分开描述', () => {
     const state = snapshot(1);
     state.accounts = [{ id: 'a', name: 'Alice', note: '', lastUsedAt: 0 }, { id: 'b', name: 'Bob', note: '', lastUsedAt: 0 }];
-    state.runtimes = [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'unknown', remainingPercent: null, checkedAt: null, safeMessage: '额度暂不可用' } }];
-    expect(accountProbeMessage(state, 'a')).toContain('账号「Alice」');
-    expect(accountProbeMessage(state, 'a')).toContain('资料部分缺失');
-    expect(accountProbeMessage(state, 'a')).toContain('额度暂不可用');
+    state.runtimes = [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [],
+      profileStatus: 'missing', profileMessage: '未识别到当前智能体的名称或头像，原资料未更改。',
+      quota: { state: 'unknown', remainingPercent: null, checkedAt: null, safeMessage: '额度暂不可用' } }];
+    const message = accountProbeMessage(state, 'a')!;
+    expect(message).toContain('账号「Alice」');
+    expect(message).toContain('会话');
+    expect(message).toContain('未识别到当前智能体');
+    expect(message).toContain('额度暂不可用');
     expect(accountProbeMessage(state, 'b')).toContain('暂不能确认');
     expect(accountProbeMessage(state, 'b')).toContain('已就绪的 Muse 主站页面');
-    state.runtimes[0].museProfile = { displayName: '页面名称', avatarDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==' };
-    expect(accountProbeMessage(state, 'a')).toContain('页面已返回名称和头像');
-    expect(accountProbeMessage(state, 'a')).not.toContain('部分缺失');
+    state.runtimes[0] = { ...state.runtimes[0], profileStatus: 'available', profileMessage: '已读取当前智能体的名称和头像。',
+      museProfile: { displayName: '页面名称', avatarDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==' } };
+    expect(accountProbeMessage(state, 'a')).toContain('已读取当前智能体');
+    expect(accountProbeMessage(state, 'a')).not.toContain('未识别到当前智能体');
     state.runtimes[0].sessionStatus = 'reauthRequired';
     expect(accountProbeMessage(state, 'a')).toContain('请在此账号的 Muse 页重新登录');
   });
 
-  it('探测失败的安全原因只在独立反馈区出现，不当作需要重新登录', () => {
+  it('探测失败的安全原因只在独立反馈区出现，不当作需要重新登录，也不掩盖资料与额度结论', () => {
     const state = snapshot(1);
     state.accounts = [{ id: 'a', name: '', accountIdentifier: 'fixture@example.test', note: '', lastUsedAt: 0 }];
-    state.runtimes = [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'unavailable', activeTabId: null, protectionReasons: [], probeMessage: '会话接口返回 403；请在原页查看访问或安全验证提示。' }];
-    expect(accountProbeMessage(state, 'a')).toContain('403');
-    expect(accountProbeMessage(state, 'a')).not.toContain('会话已失效');
+    state.runtimes = [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'unavailable', activeTabId: null, protectionReasons: [],
+      probeMessage: '站点拒绝访问（403），请在原页查看访问或安全验证提示。',
+      profileStatus: 'available', profileMessage: '已读取当前智能体的名称和头像。',
+      museProfile: { displayName: '页面名称', avatarDataUrl: null },
+      quota: { state: 'available', remainingPercent: 37, checkedAt: Date.now(), safeMessage: null } }];
+    const message = accountProbeMessage(state, 'a')!;
+    expect(message).toContain('403');
+    expect(message).not.toContain('会话已失效');
+    expect(message).not.toContain('重新登录');
+    expect(message).toContain('已读取当前智能体');
+    expect(message).toContain('37%');
   });
 });
 

@@ -14,6 +14,7 @@ const defaultSession = { status: 'assigned', vm_state: 'RUNNING', muse_profile: 
 const face = defaultSession.muse_profile.profile_picture_url;
 const assigned = { status: 'assigned', vm_state: 'RUNNING' };
 const viewer = { display_name: '登录人', avatar_url: 'https://image.fbcdn.net/viewer.png' };
+const emptyProfile = { detail: '', name: '', avatar: '', agentName: '', agentAvatar: '' };
 let Window;
 before(async () => { ({ Window } = await import('happy-dom')); });
 
@@ -48,17 +49,53 @@ function page(t, control, extra = '') {
 const ownControl = (name = '织星', url = face) => `<button data-testid="account-menu-button" data-agent-id="self">
   <span data-testid="agent-name">${name}</span><img id="owned" data-testid="agent-avatar" data-fixture-src="${url}"></button>`;
 
-async function probe({ session = defaultSession, subscription = { usage: { percentUsed: 63 } }, auth = { ok: true }, imageError = false, full = true, origin = 'https://muse.ai', pathname = '/', doc, withAction = true, timeout = false } = {}) {
+// A synthetic Muse shell whose settings panel opens like the reference projects describe it:
+// dock entry -> "设置" menu item -> dialog -> "通用" -> "使用情况" section with one progress bar.
+function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = false, withClose = true, entry = 'dock' } = {}) {
+  const dom = new Window();
+  t.after(() => dom.happyDOM.close());
+  const doc = dom.document;
+  doc.body.innerHTML = `<main data-hatch-boot-surface>
+    ${entry === 'dock' ? '<button data-testid="hatch-dock-more" aria-label="更多">更多</button>' : entry === 'label' ? '<button aria-label="Settings">S</button>' : ''}
+    <div role="menu" hidden><button role="menuitem"><span>设置</span></button></div>
+    <div role="dialog" ${alreadyOpen ? '' : 'hidden'}>
+      <nav><button type="button" data-nav="general">通用</button></nav>
+      <section data-section="usage" ${alreadyOpen ? '' : 'hidden'}><h2>使用情况</h2><div role="progressbar" ${used === null ? '' : `aria-valuenow="${used}"`}></div><p>${label}</p></section>
+      ${withClose ? '<button aria-label="关闭">×</button>' : ''}
+    </div></main>`;
+  const menu = doc.querySelector('[role="menu"]');
+  const dialog = doc.querySelector('[role="dialog"]');
+  const section = doc.querySelector('[data-section="usage"]');
+  const opener = doc.querySelector('[data-testid="hatch-dock-more"], [aria-label="Settings"]');
+  if (opener) opener.addEventListener('click', () => { menu.hidden = false; });
+  doc.querySelector('[role="menuitem"]').addEventListener('click', () => { menu.hidden = true; dialog.hidden = false; });
+  doc.querySelector('[data-nav="general"]').addEventListener('click', () => { section.hidden = false; });
+  const close = doc.querySelector('[aria-label="关闭"]');
+  if (close) close.addEventListener('click', () => { dialog.hidden = true; });
+  doc.addEventListener('keydown', event => { if (event.key === 'Escape') { menu.hidden = true; dialog.hidden = true; } });
+  for (const el of doc.querySelectorAll('*')) {
+    el.getClientRects = () => el.closest('[hidden]') ? [] : [{ width: 20, height: 20 }];
+    el.checkVisibility = () => !el.closest('[hidden]');
+  }
+  return { doc, dom, menu, dialog, section };
+}
+
+async function probe({ mode = 'session', session = defaultSession, sessionError = false, sessionHang = false, auth = { ok: true },
+  imageError = false, origin = 'https://muse.ai', pathname = '/', doc = null, subscription = { usage: { percentUsed: 63 } },
+  withAction = true, home = 200, timeout = false, slowMs = 0, scale = 0 } = {}) {
   const requests = [];
   const replies = [];
   const drawn = [];
   const untilAbort = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+  const timers = (fn, ms) => setTimeout(fn, timeout ? 20 : scale ? Math.max(1, Math.round(ms * scale)) : ms);
+  const stub = { scripts: [], querySelector: () => null, querySelectorAll: () => [],
+    createElement: () => ({ getContext: () => ({ drawImage(img) { drawn.push(img.id || 'bitmap'); } }), toDataURL: () => avatar }) };
   const next = vm.runInNewContext(script, {
-    URL, URLSearchParams, AbortController, Blob, performance: { getEntriesByType: () => [{ name: `https://muse.ai${asset}` }] },
-    setTimeout: timeout || auth === 'timeout' ? fn => setTimeout(fn, 20) : setTimeout, clearTimeout,
+    URL, URLSearchParams, AbortController, Blob, KeyboardEvent: doc?.defaultView?.KeyboardEvent,
+    performance: { getEntriesByType: () => [{ name: `https://muse.ai${asset}` }] },
+    setTimeout: timers, clearTimeout,
     location: { origin, pathname, set href(value) { replies.push(new URL(value)); } },
-    document: { scripts: [], querySelector: s => doc?.querySelector(s) ?? null, querySelectorAll: s => doc?.querySelectorAll(s) ?? [],
-      createElement: () => ({ getContext: () => ({ drawImage(img) { drawn.push(img.id || 'bitmap'); } }), toDataURL: () => avatar }) },
+    document: doc ?? stub,
     createImageBitmap: async () => ({ width: 1, height: 1, close() {} }),
     fetch: async (url, options) => {
       requests.push({ url, options });
@@ -72,19 +109,25 @@ async function probe({ session = defaultSession, subscription = { usage: { perce
       assert.equal(url.origin, 'https://muse.ai');
       assert.equal(options.credentials, 'same-origin');
       if (options.signal.aborted) throw new Error('aborted');
-      if (url.pathname === '/api/session') return typeof session === 'number' ? new Response(null, { status: session }) : Response.json(session);
+      if (url.pathname === '/api/session') {
+        if (sessionHang) return untilAbort(options.signal);
+        if (sessionError) throw new Error('offline');
+        if (session === 'invalid') return new Response('<html>not json</html>');
+        return typeof session === 'number' ? new Response(null, { status: session }) : Response.json(session);
+      }
       if (url.pathname === '/api/auth/check') return auth === 'timeout' ? untilAbort(options.signal) : typeof auth === 'number' ? new Response(null, { status: auth }) : Response.json(auth);
       if (url.pathname === asset) return new Response(withAction ? `(0,m.createServerReference)("${action}",a,void 0,b,"fetchSubscriptionAction")` : 'other action');
       if (url.pathname === '/' && options.method === 'POST') {
         assert.equal(options.headers['Next-Action'], action);
+        if (slowMs) await new Promise(resolve => timers(resolve, slowMs));
         if (timeout) return untilAbort(options.signal);
         return typeof subscription === 'number' ? new Response(null, { status: subscription }) : new Response(`0:{}\n1:${JSON.stringify(subscription)}`);
       }
-      if (url.pathname === '/') return new Response('<script src="/_next/static/chunks/subscription.js"></script>');
+      if (url.pathname === '/') return home === 200 ? new Response('<script src="/_next/static/chunks/subscription.js"></script>') : new Response(null, { status: home });
       throw new Error('unexpected synthetic request');
     },
   });
-  await next(nonce, full);
+  await next(nonce, mode);
   assert.equal(replies.length, origin === 'https://muse.ai' ? 1 : 0);
   const result = replies[0];
   if (result) assert.equal(result.pathname, `/${nonce}`);
@@ -100,85 +143,85 @@ async function probe({ session = defaultSession, subscription = { usage: { perce
       assert.equal(options.credentials, 'same-origin');
     }
   }
-  const wire = Object.fromEntries(result?.searchParams ?? []);
-  const fields = { ...wire };
-  delete fields.detail;
-  if ('agentName' in wire) { fields.name = wire.agentName; fields.avatar = wire.agentAvatar; }
-  return { requests, drawn, protocol: result?.protocol, result: fields, wire };
+  return { requests, drawn, protocol: result?.protocol, wire: Object.fromEntries(result?.searchParams ?? []) };
 }
+// Agent fields win over the non-persistable site pair in every receipt.
+const identity = wire => ({ name: wire.agentName || wire.name, avatar: wire.agentAvatar || wire.avatar });
+const rscReads = requests => requests.filter(request => request.options.headers?.['Next-Action']).length;
 
-test('one account probe returns session, current Muse profile and remaining quota without forwarding credentials or URLs', async () => {
-  const { result, protocol, requests } = await probe();
+test('session probe reports only session fields and never reads profile or quota', async () => {
+  const { wire, protocol, requests } = await probe({ mode: 'session' });
   assert.equal(protocol, 'muse-status:');
-  assert.deepEqual(result, { auth: 'confirmed', workspace: 'assigned', vm: 'RUNNING', name: '测试号', avatar, state: 'available', remaining: '37', code: '' });
-  assert.equal(requests.filter(r => r.url.pathname === '/api/auth/check').length, 0);
-  assert.equal(requests.filter(r => r.options.headers?.['Next-Action']).length, 1);
+  assert.deepEqual(wire, { auth: 'confirmed', workspace: 'assigned', vm: 'RUNNING', detail: 'session-confirmed' });
+  assert.deepEqual(requests.map(request => request.url.pathname), ['/api/session']);
 });
 
-test('only confirmed agent identity travels in persistable fields', async () => {
-  const { wire } = await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face }, viewer } });
-  assert.equal(wire.agentName, 'Agent B');
-  assert.equal(wire.agentAvatar, avatar);
-  assert.equal(Object.keys(wire).length, 9);
-  assert.ok(!('name' in wire) && !('avatar' in wire));
-  const legacy = (await probe()).wire;
-  assert.equal(legacy.name, '测试号');
-  assert.ok(!('agentName' in legacy) && !('agentAvatar' in legacy));
+test('only 401 is a session failure; 403, 429, 5xx, non-JSON, unassigned, network and timeout stay distinct', async () => {
+  for (const [status, auth, detail] of [
+    [401, 'reauthRequired', 'session-unauthorized'],
+    [403, 'unavailable', 'session-forbidden'],
+    [429, 'unavailable', 'session-rate-limited'],
+    [503, 'unavailable', 'session-unavailable'],
+  ]) {
+    const { wire, requests } = await probe({ mode: 'session', session: status });
+    assert.deepEqual(wire, { auth, workspace: 'unknown', vm: 'unknown', detail });
+    assert.deepEqual(requests.map(request => request.url.pathname), ['/api/session']);
+  }
+  const invalid = await probe({ mode: 'session', session: 'invalid' });
+  assert.deepEqual(invalid.wire, { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unavailable' });
+  const unassigned = await probe({ mode: 'session', session: { status: 'pending' } });
+  assert.deepEqual(unassigned.wire, { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unassigned' });
+  const offline = await probe({ mode: 'session', sessionError: true });
+  assert.deepEqual(offline.wire, { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-network' });
+  const hung = await probe({ mode: 'session', sessionHang: true, timeout: true });
+  assert.deepEqual(hung.wire, { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-timeout' });
 });
 
-test('known profile survives a quota timeout; known quota survives a blocked avatar; external pages never probe', async () => {
-  const { result: timedOut } = await probe({ timeout: true });
-  assert.equal(timedOut.auth, 'confirmed');
-  assert.equal(timedOut.name, '测试号');
-  assert.equal(timedOut.state, 'unknown');
-  assert.equal(timedOut.code, 'timeout');
-  const { result: noAvatar } = await probe({ imageError: true });
-  assert.equal(noAvatar.avatar, '');
-  assert.equal(noAvatar.name, '测试号');
-  assert.equal(noAvatar.remaining, '37');
-  const { result: oversize } = await probe({ imageError: 'oversize' });
-  assert.equal(oversize.avatar, '');
-  assert.equal(oversize.remaining, '37');
-  assert.equal((await probe({ origin: 'https://muse.ai.example.test' })).requests.length, 0);
+test('a login surface or security challenge never issues a session or profile request', async () => {
+  for (const mode of ['session', 'profile']) {
+    const { wire, requests } = await probe({ mode, pathname: '/login' });
+    assert.equal(wire.detail, 'login-surface');
+    assert.equal(requests.length, 0);
+  }
+  assert.deepEqual((await probe({ mode: 'session', pathname: '/login' })).wire,
+    { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'login-surface' });
+  assert.deepEqual((await probe({ mode: 'profile', pathname: '/login' })).wire, { ...emptyProfile, detail: 'login-surface' });
 });
 
-test('only 401 is treated as a session failure; unsupported quota and missing profile are independent', async () => {
-  const { result: unauthorized, requests } = await probe({ session: 401 });
-  assert.equal(unauthorized.auth, 'reauthRequired');
-  assert.equal(unauthorized.remaining, '');
-  assert.equal(unauthorized.code, 'reauth');
-  assert.ok(!requests.some(request => request.options.headers?.['Next-Action'] || request.url.pathname === '/api/auth/check'));
-  const { result: partial } = await probe({ session: 503, withAction: false, auth: { ok: true, data: { user: { display_name: '备用名', avatar_url: 'https://outside.example.test/face.png' } }, saved_accounts: [{ name: '其他账号' }] } });
-  assert.equal(partial.auth, 'unavailable');
-  assert.equal(partial.name, ''); // An authenticated viewer is not the Muse agent.
-  assert.equal(partial.avatar, '');
-  assert.equal(partial.state, 'unknown');
-  assert.equal(partial.remaining, '');
+test('profile probe returns only attributable current-agent fields and never touches quota', async () => {
+  const { wire, protocol, requests } = await probe({ mode: 'profile', session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } } });
+  assert.equal(protocol, 'muse-profile:');
+  assert.deepEqual(wire, { ...emptyProfile, detail: 'complete', agentName: 'Agent B', agentAvatar: avatar });
+  assert.equal(Object.keys(wire).length, 5);
+  assert.equal(requests.filter(request => request.url.pathname === '/api/auth/check').length, 0);
+  assert.ok(!requests.some(request => request.url.pathname === '/' || request.url.pathname === asset));
+  const site = (await probe({ mode: 'profile' })).wire;
+  assert.deepEqual(site, { ...emptyProfile, detail: 'site-only', name: '测试号', avatar });
 });
 
-test('quota-only refresh does not read the profile and distinguishes zero, unlimited and missing', async () => {
-  const zero = await probe({ full: false, subscription: { usage: { percentUsed: 100 } } });
-  assert.equal(zero.protocol, 'muse-quota:');
-  assert.deepEqual(zero.result, { state: 'depleted', remaining: '0', code: '' });
-  assert.ok(zero.requests.every(r => !r.url.pathname.startsWith('/api/')));
-  const unlimited = await probe({ full: false, subscription: { usage: { state: 'UNLIMITED' } } });
-  assert.equal(unlimited.result.state, 'unlimited');
-  const missing = await probe({ full: false, subscription: { usage: { percentUsed: null } } });
-  assert.deepEqual(missing.result, { state: 'unknown', remaining: '', code: 'unsupported' });
+test('profile probe diagnostics distinguish missing, partial, site-only, unreadable avatar and failures', async () => {
+  assert.equal((await probe({ mode: 'profile', session: assigned })).wire.detail, 'profile-missing');
+  assert.equal((await probe({ mode: 'profile', session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } }, imageError: true })).wire.detail, 'avatar-unreadable');
+  assert.equal((await probe({ mode: 'profile', session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } } })).wire.detail, 'complete');
+  assert.equal((await probe({ mode: 'profile', session: { ...assigned, current_agent: { name: 'Agent B' } } })).wire.detail, 'profile-partial');
+  const unauthorized = await probe({ mode: 'profile', session: 401 });
+  assert.deepEqual(unauthorized.wire, { ...emptyProfile, detail: 'profile-unauthorized' });
+  assert.ok(!unauthorized.requests.some(request => request.url.pathname === '/api/auth/check'));
+  const offline = await probe({ mode: 'profile', sessionError: true });
+  assert.deepEqual(offline.wire, { ...emptyProfile, detail: 'profile-network' });
+  const hung = await probe({ mode: 'profile', sessionHang: true, timeout: true });
+  assert.deepEqual(hung.wire, { ...emptyProfile, detail: 'profile-timeout' });
 });
 
 test('only the singleton agent of the current status response supplies identity; never a viewer, peer or saved account', async () => {
   const unrelated = { user: viewer, viewer, user_id: 'human', name: viewer.display_name, picture: viewer.avatar_url,
     chat: { agent: viewer }, members: [{ agent: viewer }], saved_accounts: [{ current_agent: viewer }] };
-  const { result, requests } = await probe({ session: { ...assigned, ...unrelated, muse_profile: viewer,
+  const { wire, requests } = await probe({ mode: 'profile', session: { ...assigned, ...unrelated, muse_profile: viewer,
     data: { current_agent: { display_name: ' 织星 ', avatar_url: face } } } });
-  assert.equal(result.name, '织星');
-  assert.equal(result.avatar, avatar);
+  assert.deepEqual(identity(wire), { name: '织星', avatar });
   assert.deepEqual(requests.filter(r => r.options.credentials === 'omit').map(r => r.url.href), [face]);
-  const onlyViewer = await probe({ session: { ...assigned, ...unrelated }, auth: { ok: true, data: unrelated } });
-  assert.equal(onlyViewer.result.name, '');
-  assert.equal(onlyViewer.result.avatar, '');
-  assert.equal(onlyViewer.result.remaining, '37');
+  const onlyViewer = await probe({ mode: 'profile', session: { ...assigned, ...unrelated }, auth: { ok: true, data: unrelated } });
+  assert.deepEqual(identity(onlyViewer.wire), { name: '', avatar: '' });
 });
 
 test('explicit current IDs take precedence over mismatched agent records and tagged human profiles', async () => {
@@ -187,9 +230,8 @@ test('explicit current IDs take precedence over mismatched agent records and tag
     { agent: { ...viewer, type: 'human' } }, { muse_profile: { ...viewer, role: 'viewer' } },
     { agent: { ...viewer, is_current: false } }, { agent: [viewer] },
   ]) {
-    const { result, requests } = await probe({ session: { ...assigned, ...details } });
-    assert.equal(result.name, '');
-    assert.equal(result.avatar, '');
+    const { wire, requests } = await probe({ mode: 'profile', session: { ...assigned, ...details } });
+    assert.deepEqual(identity(wire), { name: '', avatar: '' });
     assert.ok(!requests.some(r => r.options.credentials === 'omit'));
   }
 });
@@ -198,88 +240,67 @@ test('a visible agent field in the account control beats a site alias and reuses
   const doc = page(t, ownControl());
   for (const session of [defaultSession, { ...assigned, agent: { id: 'self', name: '织星', avatar_url: face } },
     { ...assigned, agent_profile: { id: 'self', name: '织星', avatar_url: 'https://image.fbcdn.net/stale.png' } }]) {
-    const { result, requests, drawn } = await probe({ session, doc, imageError: true });
-    assert.equal(result.name, '织星');
-    assert.equal(result.avatar, avatar);
+    const { wire, requests, drawn } = await probe({ mode: 'profile', session, doc, imageError: true });
+    assert.deepEqual(identity(wire), { name: '织星', avatar });
     assert.deepEqual(drawn, ['owned']);
     assert.ok(!requests.some(r => r.options.credentials === 'omit'));
   }
-  const decoys = await probe({ session: assigned, doc: page(t, '') });
-  assert.equal(decoys.result.name, '');
+  const decoys = await probe({ mode: 'profile', session: assigned, doc: page(t, '') });
+  assert.deepEqual(identity(decoys.wire), { name: '', avatar: '' });
   assert.deepEqual(decoys.drawn, []);
 });
 
 test('a hidden, ambiguous or member-scoped control is not a current account identity', async t => {
   for (const control of [`<div hidden>${ownControl()}</div>`, `${ownControl()}${ownControl('另一位')}`,
     `<section data-testid="group-member">${ownControl()}</section>`]) {
-    const { result, drawn } = await probe({ session: assigned, doc: page(t, control) });
-    assert.equal(result.name, '');
-    assert.equal(result.avatar, '');
+    const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc: page(t, control) });
+    assert.deepEqual(identity(wire), { name: '', avatar: '' });
     assert.deepEqual(drawn, []);
   }
 });
 
 test('missing fields are not borrowed from a different agent, even with an identical display name', async t => {
-  const { result, drawn, requests } = await probe({ session: { ...assigned, agent: { id: 'first', name: '织星' } },
+  const { wire, drawn, requests } = await probe({ mode: 'profile', session: { ...assigned, agent: { id: 'first', name: '织星' } },
     auth: { ok: true, current_agent: { id: 'other', name: '织星', avatar_url: viewer.avatar_url } }, doc: page(t, ownControl()) });
-  assert.equal(result.name, '织星');
-  assert.equal(result.avatar, '');
+  assert.deepEqual(identity(wire), { name: '织星', avatar: '' });
   assert.deepEqual(drawn, []);
   assert.ok(!requests.some(r => r.options.credentials === 'omit'));
-  const coincident = await probe({ session: { ...assigned, current_agent: { name: '织星' } },
+  const coincident = await probe({ mode: 'profile', session: { ...assigned, current_agent: { name: '织星' } },
     auth: { ok: true, agent: { name: '织星', avatar_url: viewer.avatar_url } } });
-  assert.equal(coincident.result.name, '织星');
-  assert.equal(coincident.result.avatar, '');
+  assert.deepEqual(identity(coincident.wire), { name: '织星', avatar: '' });
   assert.ok(!coincident.requests.some(r => r.options.credentials === 'omit'));
-  const matched = await probe({ session: { ...assigned, agent: { id: 'first', name: '织星' } },
+  const matched = await probe({ mode: 'profile', session: { ...assigned, agent: { id: 'first', name: '织星' } },
     auth: { ok: true, data: { currentAgent: { id: 'first', avatarUrl: face } } } });
-  assert.equal(matched.result.name, '织星');
-  assert.equal(matched.result.avatar, avatar);
+  assert.deepEqual(identity(matched.wire), { name: '织星', avatar });
 });
 
 test('identifiers are not names; a confirmed avatar survives a missing name and an auth-check timeout', async () => {
   for (const name of ['+1 (202) 555-0101', '1234567890', 'fixture@example.test']) {
-    const { result } = await probe({ session: { ...assigned, current_agent: { name, avatar_url: face } }, auth: 'timeout' });
-    assert.equal(result.name, '');
-    assert.equal(result.avatar, avatar);
-    assert.equal(result.remaining, '37');
+    const { wire } = await probe({ mode: 'profile', session: { ...assigned, current_agent: { name, avatar_url: face } }, auth: 'timeout' });
+    assert.deepEqual(identity(wire), { name: '', avatar });
   }
 });
 
 test('untrusted loaded images are neither drawn nor fetched; a trusted name still travels alone', async t => {
-  const { result, drawn, requests } = await probe({ session: assigned, doc: page(t, ownControl('织星', 'https://muse.ai.example.test/a.png')) });
-  assert.equal(result.name, '织星');
-  assert.equal(result.avatar, '');
+  const { wire, drawn, requests } = await probe({ mode: 'profile', session: assigned, doc: page(t, ownControl('织星', 'https://muse.ai.example.test/a.png')) });
+  assert.deepEqual(identity(wire), { name: '织星', avatar: '' });
   assert.deepEqual(drawn, []);
   assert.ok(!requests.some(r => r.options.credentials === 'omit'));
 });
 
-test('positive evidence is required; login surfaces and either session-check 401 never contribute profile fields', async t => {
+test('positive evidence is required; a refused auth check and a challenge surface never contribute profile fields', async t => {
   const doc = page(t, ownControl());
-  const checked = await probe({ session: 503, auth: { ok: true, data: { agent: { name: '已核对的智能体' } } } });
-  assert.equal(checked.result.name, '已核对的智能体');
-  assert.equal(checked.result.workspace, 'unknown');
-  for (const options of [{ session: 503, auth: { ok: false, agent: viewer }, doc },
-    { session: defaultSession, pathname: '/login', doc },
-    { session: defaultSession, doc: page(t, ownControl(), '<form><input autocomplete="one-time-code"></form>') }]) {
-    const { result, drawn } = await probe(options);
-    assert.equal(result.name, '');
-    assert.equal(result.avatar, '');
-    assert.deepEqual(drawn, []);
-    assert.equal(result.remaining, '37');
-  }
-  for (const options of [{ session: 401, doc }, { session: { ...assigned, agent: { name: '旧名' } }, auth: 401 }]) {
-    const { result } = await probe(options);
-    assert.deepEqual(result, { auth: 'reauthRequired', workspace: 'unknown', vm: 'unknown', name: '', avatar: '', state: 'unknown', remaining: '', code: 'reauth' });
-  }
-});
-
-test('probe diagnostics distinguish unavailable owner fields, refused requests and unreadable avatars', async () => {
-  assert.equal((await probe({ session: assigned })).wire.detail, 'profile-missing');
-  assert.equal((await probe({ session: 403, auth: 403 })).wire.detail, 'session-forbidden');
-  assert.equal((await probe({ session: 429, auth: 429 })).wire.detail, 'session-rate-limited');
-  assert.equal((await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } }, imageError: true })).wire.detail, 'avatar-unreadable');
-  assert.equal((await probe({ session: { ...assigned, current_agent: { name: 'Agent B', avatar_url: face } } })).wire.detail, 'complete');
+  const checked = await probe({ mode: 'profile', session: 503, auth: { ok: true, data: { agent: { name: '已核对的智能体' } } } });
+  assert.deepEqual(identity(checked.wire), { name: '已核对的智能体', avatar: '' });
+  const refused = await probe({ mode: 'profile', session: 503, auth: { ok: false, agent: viewer }, doc: page(t, '') });
+  assert.deepEqual(identity(refused.wire), { name: '', avatar: '' });
+  // An owner-labelled control is read on its own evidence, independently of the session result.
+  const ownerOnly = await probe({ mode: 'profile', session: 503, auth: { ok: false, agent: viewer }, doc });
+  assert.deepEqual(identity(ownerOnly.wire), { name: '织星', avatar });
+  const challenge = await probe({ mode: 'profile', session: defaultSession, doc: page(t, ownControl(), '<form><input autocomplete="one-time-code"></form>') });
+  assert.deepEqual(challenge.wire, { ...emptyProfile, detail: 'login-surface' });
+  const unauthorized = await probe({ mode: 'profile', session: { ...assigned, agent: { name: '旧名' } }, auth: 401 });
+  assert.deepEqual(unauthorized.wire, { ...emptyProfile, detail: 'profile-unauthorized' });
 });
 
 const labeledOwner = (label, alt) => `<button aria-label="${label}"><img id="own-photo" alt="${alt}" data-fixture-src="${face}"></button>`;
@@ -287,9 +308,8 @@ const labeledOwner = (label, alt) => `<button aria-label="${label}"><img id="own
 test('localized own-Muse controls provide both owner fields without a private test id', async t => {
   for (const [label, alt] of [['Luna (your Muse)', 'Agent avatar'], ['Luna（你的 Muse）', '智能体虚拟形象'], ['Luna（你的 Muse）', '代理虛擬替身']]) {
     const doc = page(t, `<header>${labeledOwner(label, alt)}</header>`);
-    const { wire, drawn } = await probe({ session: assigned, doc });
-    assert.equal(wire.agentName, 'Luna');
-    assert.equal(wire.agentAvatar, avatar);
+    const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc });
+    assert.deepEqual(identity(wire), { name: 'Luna', avatar });
     assert.deepEqual(drawn, ['own-photo']);
   }
 });
@@ -297,9 +317,8 @@ test('localized own-Muse controls provide both owner fields without a private te
 test('an owner label in a chat, member list or ambiguous toolbar never supplies account data', async t => {
   const button = labeledOwner('Luna (your Muse)', 'Agent avatar');
   for (const content of [`<article data-message-role="user"><header>${button}</header></article>`, `<nav role="listbox">${button}</nav>`, `<header>${button}${labeledOwner('Peer (your Muse)', 'Agent avatar')}</header>`]) {
-    const { wire, drawn } = await probe({ session: assigned, doc: page(t, content) });
-    assert.equal(wire.agentName, undefined);
-    assert.equal(wire.agentAvatar, undefined);
+    const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc: page(t, content) });
+    assert.deepEqual(identity(wire), { name: '', avatar: '' });
     assert.deepEqual(drawn, []);
   }
 });
@@ -308,9 +327,8 @@ test('an explicitly owned control that renders after auth/check still updates bo
   const doc = page(t, `<header hidden>${ownControl('Late Muse')}</header>`);
   const timer = setTimeout(() => doc.querySelector('header').removeAttribute('hidden'), 25);
   t.after(() => clearTimeout(timer));
-  const { wire } = await probe({ session: assigned, doc });
-  assert.equal(wire.agentName, 'Late Muse');
-  assert.equal(wire.agentAvatar, avatar);
+  const { wire } = await probe({ mode: 'profile', session: assigned, doc });
+  assert.deepEqual(identity(wire), { name: 'Late Muse', avatar });
 });
 
 test('a late avatar belongs to the same labelled control even without an agent id', async t => {
@@ -319,9 +337,8 @@ test('a late avatar belongs to the same labelled control even without an agent i
   photo.hidden = true;
   const timer = setTimeout(() => { photo.hidden = false; }, 25);
   t.after(() => clearTimeout(timer));
-  const { wire, drawn } = await probe({ session: assigned, doc });
-  assert.equal(wire.agentName, 'Luna');
-  assert.equal(wire.agentAvatar, avatar);
+  const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc });
+  assert.deepEqual(identity(wire), { name: 'Luna', avatar });
   assert.deepEqual(drawn, ['own-photo']);
 });
 
@@ -332,8 +349,72 @@ test('a different control with the same label cannot supply a late avatar', asyn
     doc.querySelector('nav > div').hidden = false;
   }, 25);
   t.after(() => clearTimeout(timer));
-  const { wire, drawn } = await probe({ session: assigned, doc });
-  assert.equal(wire.agentName, 'Luna');
-  assert.equal(wire.agentAvatar, '');
+  const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc });
+  assert.deepEqual(identity(wire), { name: 'Luna', avatar: '' });
   assert.deepEqual(drawn, []);
+});
+
+test('quota probe reads the settings panel usage bar and closes only a panel it opened', async t => {
+  const panel = settingsPage(t);
+  const { wire, protocol, requests } = await probe({ mode: 'quota', doc: panel.doc });
+  assert.equal(protocol, 'muse-quota:');
+  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '' });
+  assert.equal(panel.dialog.hidden, true, 'a panel opened by the probe is closed again');
+  assert.equal(panel.menu.hidden, true, 'the settings menu is closed again');
+  assert.equal(rscReads(requests), 0);
+  assert.ok(!requests.some(request => request.url.pathname.startsWith('/api/')));
+
+  const open = settingsPage(t, { alreadyOpen: true });
+  const kept = await probe({ mode: 'quota', doc: open.doc });
+  assert.deepEqual(kept.wire, { state: 'available', remaining: '37', code: '' });
+  assert.equal(open.dialog.hidden, false, 'a panel the user already opened is left open');
+  assert.ok(!kept.requests.some(request => request.url.pathname === '/'));
+
+  const labelled = settingsPage(t, { entry: 'label' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: labelled.doc })).wire, { state: 'available', remaining: '37', code: '' });
+  assert.equal(labelled.dialog.hidden, true);
+
+  const escaped = settingsPage(t, { withClose: false });
+  assert.deepEqual((await probe({ mode: 'quota', doc: escaped.doc })).wire, { state: 'available', remaining: '37', code: '' });
+  assert.equal(escaped.dialog.hidden, true, 'Escape closes a panel that has no close button');
+});
+
+test('quota probe falls back to visible text, then to the RSC action, and reports unknown when neither is readable', async t => {
+  const text = settingsPage(t, { used: null, label: '每周上限将于 10月22日重置 已使用 12.5%' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: text.doc })).wire, { state: 'available', remaining: '88', code: '' });
+  const full = settingsPage(t, { used: '100', label: '已使用 100%' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: full.doc })).wire, { state: 'depleted', remaining: '0', code: '' });
+  const unlimited = settingsPage(t, { used: null, label: '无限额度' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: unlimited.doc })).wire, { state: 'unlimited', remaining: '', code: '' });
+
+  // A plan label alone is not a quota reading: the isolated RSC fallback answers instead.
+  const planOnly = settingsPage(t, { used: null, label: '免费计划' });
+  const fallback = await probe({ mode: 'quota', doc: planOnly.doc });
+  assert.deepEqual(fallback.wire, { state: 'available', remaining: '37', code: '' });
+  assert.equal(rscReads(fallback.requests), 1);
+  assert.equal(planOnly.dialog.hidden, true);
+
+  const changed = await probe({ mode: 'quota', doc: settingsPage(t, { used: null, label: '免费计划' }).doc, withAction: false });
+  assert.deepEqual(changed.wire, { state: 'unknown', remaining: '', code: 'unsupported' });
+
+  const zero = await probe({ mode: 'quota', subscription: { usage: { percentUsed: 100 } } });
+  assert.deepEqual(zero.wire, { state: 'depleted', remaining: '0', code: '' });
+  assert.deepEqual((await probe({ mode: 'quota', subscription: { usage: { state: 'UNLIMITED' } } })).wire, { state: 'unlimited', remaining: '', code: '' });
+  assert.deepEqual((await probe({ mode: 'quota', subscription: { usage: { percentUsed: null } } })).wire, { state: 'unknown', remaining: '', code: 'unsupported' });
+  assert.deepEqual((await probe({ mode: 'quota', home: 401 })).wire, { state: 'unknown', remaining: '', code: 'reauth' });
+  assert.deepEqual((await probe({ mode: 'quota', subscription: 503 })).wire, { state: 'unknown', remaining: '', code: 'network' });
+  for (const result of [zero]) assert.ok(!result.requests.some(request => request.url.pathname.startsWith('/api/')));
+});
+
+test('quota probe has its own deadline: a 13 s read succeeds and a hanging read times out', async () => {
+  const slow = await probe({ mode: 'quota', slowMs: 13000, scale: 0.01 });
+  assert.deepEqual(slow.wire, { state: 'available', remaining: '37', code: '' });
+  const hung = await probe({ mode: 'quota', timeout: true });
+  assert.deepEqual(hung.wire, { state: 'unknown', remaining: '', code: 'timeout' });
+});
+
+test('external pages never probe in any mode', async () => {
+  for (const mode of ['session', 'profile', 'quota']) {
+    assert.equal((await probe({ mode, origin: 'https://muse.ai.example.test' })).requests.length, 0);
+  }
 });

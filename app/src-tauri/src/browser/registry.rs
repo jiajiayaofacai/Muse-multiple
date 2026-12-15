@@ -831,40 +831,93 @@ mod tests {
         }
     }
 
-    fn agent_receipt(nonce: &str, name: &str, avatar: &str) -> logic::SessionProbeResult {
-        let mut url = tauri::Url::parse(&format!("muse-status://result/{nonce}")).unwrap();
+    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+    fn session_receipt(nonce: &str, auth: &str, detail: &str) -> logic::SessionProbeResult {
+        logic::parse_session_probe_url(&format!(
+            "muse-status://result/{nonce}?auth={auth}&workspace=unknown&vm=unknown&detail={detail}"
+        ))
+        .unwrap()
+    }
+
+    fn profile_receipt(
+        nonce: &str,
+        detail: &str,
+        name: &str,
+        avatar: &str,
+    ) -> logic::ProfileProbeResult {
+        let mut url = tauri::Url::parse(&format!("muse-profile://result/{nonce}")).unwrap();
         url.query_pairs_mut().extend_pairs([
-            ("auth", "confirmed"),
-            ("workspace", "assigned"),
-            ("vm", "unknown"),
+            ("detail", detail),
+            ("name", ""),
+            ("avatar", ""),
             ("agentName", name),
             ("agentAvatar", avatar),
-            ("state", "unknown"),
-            ("remaining", ""),
-            ("code", "unsupported"),
         ]);
-        logic::parse_session_probe_url(url.as_str()).unwrap()
+        logic::parse_profile_probe_url(url.as_str()).unwrap()
+    }
+
+    fn site_receipt(nonce: &str, name: &str) -> logic::ProfileProbeResult {
+        let mut url = tauri::Url::parse(&format!("muse-profile://result/{nonce}")).unwrap();
+        url.query_pairs_mut().extend_pairs([
+            ("detail", "site-only"),
+            ("name", name),
+            ("avatar", ""),
+            ("agentName", ""),
+            ("agentAvatar", ""),
+        ]);
+        logic::parse_profile_probe_url(url.as_str()).unwrap()
+    }
+
+    fn known_quota() -> AccountQuota {
+        AccountQuota {
+            state: "available",
+            remaining_percent: Some(37),
+            checked_at: Some(now()),
+            safe_message: None,
+        }
+    }
+
+    fn failed_quota(nonce: &str) -> crate::browser::quota::QuotaProbeResult {
+        crate::browser::quota::QuotaProbeResult {
+            nonce: nonce.into(),
+            state: "unknown",
+            remaining_percent: None,
+            safe_message: Some("额度查询超时；不会据此判断账号已退出".into()),
+        }
+    }
+
+    fn runtime<'a>(registry: &'a Registry, account: &str) -> &'a Runtime {
+        registry
+            .snapshot
+            .runtimes
+            .iter()
+            .find(|runtime| runtime.account_id == account)
+            .unwrap()
     }
 
     #[test]
     fn confirmed_agent_fields_merge_independently_and_reload_without_reauthenticating() {
         let state = profile_state();
-        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
         {
             let mut r = state.registry.lock().unwrap();
-            r.begin_session_probe_with_source(A, T, T, false).unwrap();
-            assert!(!r.complete_session_probe(
-                A,
+            r.begin_profile_probe(A, T, T).unwrap();
+            assert!(!r.complete_profile_probe(
+                B,
                 T,
-                agent_receipt(T, "Viewer claiming agent", png)
+                profile_receipt(T, "complete", "Wrong account", PNG)
             ));
             r.cancel_probes(A, T);
-            r.begin_session_probe(A, T, U).unwrap();
-            assert!(!r.complete_session_probe(B, U, agent_receipt(U, "Wrong owner", png)));
-            assert!(r.complete_session_probe(
+            r.begin_profile_probe(A, T, U).unwrap();
+            assert!(!r.complete_profile_probe(
+                B,
+                U,
+                profile_receipt(U, "complete", "Wrong owner", PNG)
+            ));
+            assert!(r.complete_profile_probe(
                 A,
                 T,
-                agent_receipt(U, "  Agent One  ", "https://example.test/avatar")
+                profile_receipt(U, "complete", "  Agent One  ", "https://example.test/avatar")
             ));
             r.snapshot.accounts[0].note = "edited after receipt".into();
             r.snapshot.accounts[1].name = "Other account".into();
@@ -876,8 +929,8 @@ mod tests {
             let mut r = state.registry.lock().unwrap();
             assert_eq!(r.snapshot.accounts[0].name, "Agent One");
             assert!(r.snapshot.accounts[0].avatar_data_url.is_none());
-            r.begin_session_probe(A, T, B).unwrap();
-            assert!(r.complete_session_probe(A, T, agent_receipt(B, " ", png)));
+            r.begin_profile_probe(A, T, B).unwrap();
+            assert!(r.complete_profile_probe(A, T, profile_receipt(B, "profile-partial", " ", PNG)));
         }
         state.save_agent_profile(A, B).unwrap();
         let cold = Registry::new(super::super::storage::load(&state.root).unwrap());
@@ -888,9 +941,10 @@ mod tests {
             saved.account_identifier.as_deref(),
             Some("old@example.test")
         );
-        assert_eq!(saved.avatar_data_url.as_deref(), Some(png));
+        assert_eq!(saved.avatar_data_url.as_deref(), Some(PNG));
         assert_eq!(cold.snapshot.accounts[1].name, "Other account");
         assert_eq!(cold.snapshot.runtimes[0].session_status, "unknown");
+        assert_eq!(cold.snapshot.runtimes[0].profile_status, "unknown");
         let root = state.root.clone();
         drop(state);
         std::fs::remove_dir_all(root).unwrap();
@@ -899,16 +953,15 @@ mod tests {
     #[test]
     fn manual_rename_during_probe_keeps_manual_account_fields_and_updates_avatar() {
         let state = profile_state();
-        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
         {
             let mut r = state.registry.lock().unwrap();
-            r.begin_session_probe(A, T, U).unwrap();
+            r.begin_profile_probe(A, T, U).unwrap();
             let account = &mut r.snapshot.accounts[0];
             account.name = "手工名称".into();
             account.note = "探测中保存的备注".into();
             account.account_identifier = Some("manual@example.test".into());
             super::super::storage::save(&state.root, &r.snapshot.accounts).unwrap();
-            assert!(r.complete_session_probe(A, T, agent_receipt(U, "探测名称", png)));
+            assert!(r.complete_profile_probe(A, T, profile_receipt(U, "complete", "探测名称", PNG)));
         }
         state.save_agent_profile(A, U).unwrap();
 
@@ -919,7 +972,7 @@ mod tests {
             accounts[0].account_identifier.as_deref(),
             Some("manual@example.test")
         );
-        assert_eq!(accounts[0].avatar_data_url.as_deref(), Some(png));
+        assert_eq!(accounts[0].avatar_data_url.as_deref(), Some(PNG));
         assert_eq!(accounts[1].name, "合成账号");
 
         let root = state.root.clone();
@@ -934,8 +987,8 @@ mod tests {
         std::fs::write(&path, b"malformed synthetic metadata").unwrap();
         {
             let mut r = state.registry.lock().unwrap();
-            r.begin_session_probe_with_source(A, T, U, true).unwrap();
-            assert!(r.complete_session_probe(A, T, agent_receipt(U, "Agent One", "")));
+            r.begin_profile_probe(A, T, U).unwrap();
+            assert!(r.complete_profile_probe(A, T, profile_receipt(U, "complete", "Agent One", "")));
         }
         assert!(state.save_agent_profile(A, U).is_err());
         assert_eq!(
@@ -946,8 +999,8 @@ mod tests {
             let mut r = state.registry.lock().unwrap();
             assert_eq!(r.snapshot.accounts[0].name, "old@example.test");
             assert!(r.snapshot.accounts[0].account_identifier.is_none());
-            r.begin_session_probe_with_source(A, T, B, true).unwrap();
-            assert!(r.complete_session_probe(A, T, agent_receipt(B, "Late", "")));
+            r.begin_profile_probe(A, T, B).unwrap();
+            assert!(r.complete_profile_probe(A, T, profile_receipt(B, "complete", "Late", "")));
             assert!(r.forget_tab(A, T));
             r.forget_account(A).unwrap();
         }
@@ -985,28 +1038,10 @@ mod tests {
         let mut registry = two_accounts_with_tabs();
         registry.begin_quota_probe(A, T, U).unwrap();
         assert_eq!(
-            registry
-                .snapshot
-                .runtimes
-                .iter()
-                .find(|runtime| runtime.account_id == A)
-                .unwrap()
-                .quota
-                .as_ref()
-                .unwrap()
-                .state,
+            runtime(&registry, A).quota.as_ref().unwrap().state,
             "checking"
         );
-        assert!(
-            registry
-                .snapshot
-                .runtimes
-                .iter()
-                .find(|runtime| runtime.account_id == B)
-                .unwrap()
-                .quota
-                .is_none()
-        );
+        assert!(runtime(&registry, B).quota.is_none());
         let result = || crate::browser::quota::QuotaProbeResult {
             nonce: U.into(),
             state: "available",
@@ -1016,12 +1051,7 @@ mod tests {
         assert!(!registry.complete_quota_probe(B, U, result()));
         assert!(registry.complete_quota_probe(A, T, result()));
         assert_eq!(
-            registry
-                .snapshot
-                .runtimes
-                .iter()
-                .find(|runtime| runtime.account_id == A)
-                .unwrap()
+            runtime(&registry, A)
                 .quota
                 .as_ref()
                 .unwrap()
@@ -1033,19 +1063,10 @@ mod tests {
         registry.begin_quota_probe(A, T, U).unwrap();
         assert!(registry.forget_tab(A, T));
         assert!(!registry.complete_quota_probe(A, T, result()));
-        assert_eq!(
-            registry
-                .snapshot
-                .runtimes
-                .iter()
-                .find(|runtime| runtime.account_id == A)
-                .unwrap()
-                .quota
-                .as_ref()
-                .unwrap()
-                .state,
-            "unknown"
-        );
+        let kept = runtime(&registry, A).quota.as_ref().unwrap();
+        assert_eq!(kept.state, "available");
+        assert_eq!(kept.remaining_percent, Some(37));
+        assert!(kept.safe_message.is_some());
     }
 
     #[test]
@@ -1054,82 +1075,122 @@ mod tests {
         registry.begin_session_probe(A, T, U).unwrap();
         assert_eq!(registry.snapshot.runtimes[0].session_status, "checking");
         assert!(registry.begin_session_probe(A, T, B).is_err());
-        let result = logic::parse_session_probe_url(&format!(
-            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=&avatar=&state=unknown&remaining=&code=unsupported"
-        ))
-        .unwrap();
-        assert!(registry.complete_session_probe(A, T, result));
+        assert!(registry.complete_session_probe(
+            A,
+            T,
+            session_receipt(U, "confirmed", "session-confirmed")
+        ));
         assert_eq!(registry.snapshot.runtimes[0].session_status, "confirmed");
-        assert_eq!(registry.snapshot.runtimes[0].workspace_status, "assigned");
-        assert_eq!(registry.snapshot.runtimes[0].vm_state, "RUNNING");
         assert_eq!(registry.snapshot.runtimes[1].session_status, "unknown");
-        let stale = logic::parse_session_probe_url(&format!(
-            "muse-status://result/{U}?auth=reauthRequired&workspace=unknown&vm=unknown&name=&avatar=&state=unknown&remaining=&code=reauth"
-        ))
-        .unwrap();
-        assert!(!registry.complete_session_probe(A, T, stale));
+        assert!(!registry.complete_session_probe(
+            A,
+            T,
+            session_receipt(U, "reauthRequired", "session-unauthorized")
+        ));
     }
 
     #[test]
-    fn viewer_profile_stays_transient_and_never_renames_or_cross_updates_accounts() {
+    fn session_probe_never_touches_quota_or_profile_state() {
         let mut registry = two_accounts_with_tabs();
-        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
-        registry.snapshot.accounts[0].name = "owner@example.test".into();
-        registry.snapshot.accounts[0].note = "manual note".into();
-        registry.snapshot.accounts[0].avatar_data_url = Some(png.into());
-        registry.snapshot.accounts[1].account_identifier = Some("other@example.test".into());
-        let other_before = serde_json::to_value(&registry.snapshot.accounts[1]).unwrap();
+        registry.snapshot.runtimes[0].quota = Some(known_quota());
+        registry.snapshot.runtimes[0].muse_profile = Some(MuseProfile {
+            display_name: Some("旧名".into()),
+            avatar_data_url: Some(PNG.into()),
+        });
         registry.begin_session_probe(A, T, U).unwrap();
-        let result = || {
-            logic::parse_session_probe_url(&format!(
-                "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
-            ))
-            .expect("valid combined probe result")
-        };
-        assert!(!registry.complete_session_probe(B, U, result()));
-        assert!(registry.complete_session_probe(A, T, result()));
-        let data = serde_json::to_value(&registry.snapshot).unwrap();
-        assert_eq!(data["runtimes"][0]["quota"]["remainingPercent"], 37);
         assert_eq!(
-            data["runtimes"][0]["museProfile"]["displayName"],
-            "Muse User"
+            runtime(&registry, A).quota.as_ref().unwrap().state,
+            "available"
         );
-        assert!(data["runtimes"][1].get("museProfile").is_none());
-        assert!(data["runtimes"][1].get("quota").is_none());
-        assert_eq!(registry.snapshot.accounts[0].name, "owner@example.test");
-        assert_eq!(registry.snapshot.accounts[0].note, "manual note");
-        assert!(registry.snapshot.accounts[0].account_identifier.is_none());
-        assert_eq!(
-            registry.snapshot.accounts[0].avatar_data_url.as_deref(),
-            Some(png)
-        );
-        assert_eq!(
-            serde_json::to_value(&registry.snapshot.accounts[1]).unwrap(),
-            other_before
-        );
-        assert!(!registry.complete_session_probe(A, T, result()));
+        assert!(runtime(&registry, A).muse_profile.is_some());
+        for (auth, detail) in [
+            ("unavailable", "session-forbidden"),
+            ("unavailable", "session-rate-limited"),
+            ("unavailable", "session-unavailable"),
+            ("error", "session-network"),
+            ("error", "session-timeout"),
+            ("confirmed", "session-confirmed"),
+        ] {
+            registry.begin_session_probe(A, T, U).unwrap();
+            assert!(registry.complete_session_probe(A, T, session_receipt(U, auth, detail)));
+            let state = runtime(&registry, A);
+            assert_eq!(state.session_status, auth);
+            assert_eq!(state.quota.as_ref().unwrap().remaining_percent, Some(37));
+            assert_eq!(
+                state
+                    .muse_profile
+                    .as_ref()
+                    .and_then(|profile| profile.display_name.as_deref()),
+                Some("旧名")
+            );
+        }
     }
 
     #[test]
-    fn reauthentication_receipt_invalidates_runtime_but_preserves_persisted_account_fields() {
+    fn probes_of_different_kinds_do_not_block_each_other() {
+        let mut registry = two_accounts_with_tabs();
+        registry.begin_session_probe(A, T, U).unwrap();
+        assert!(registry.begin_quota_probe(A, T, B).is_ok());
+        assert!(registry.begin_profile_probe(A, T, T).is_ok());
+        assert!(registry.begin_session_probe(A, T, B).is_err());
+        assert!(registry.begin_quota_probe(A, T, U).is_err());
+        assert!(registry.begin_profile_probe(A, T, U).is_err());
+        assert_eq!(runtime(&registry, A).session_status, "checking");
+        assert_eq!(
+            runtime(&registry, A).quota.as_ref().unwrap().state,
+            "checking"
+        );
+        assert_eq!(runtime(&registry, A).profile_status, "checking");
+    }
+
+    #[test]
+    fn quota_failure_keeps_the_last_known_reading_and_only_records_the_reason() {
+        let mut registry = two_accounts_with_tabs();
+        registry.snapshot.runtimes[0].quota = Some(known_quota());
+        registry.begin_quota_probe(A, T, U).unwrap();
+        assert!(registry.complete_quota_probe(A, T, failed_quota(U)));
+        let quota = runtime(&registry, A).quota.as_ref().unwrap();
+        assert_eq!(quota.state, "available");
+        assert_eq!(quota.remaining_percent, Some(37));
+        assert!(quota.safe_message.as_deref().is_some_and(|m| m.contains("超时")));
+
+        registry.begin_quota_probe(A, T, B).unwrap();
+        assert!(registry.fail_quota_probe(A, T, B, "timeout"));
+        let quota = runtime(&registry, A).quota.as_ref().unwrap();
+        assert_eq!(quota.state, "available");
+        assert!(quota.safe_message.as_deref().is_some_and(|m| m.contains("超时")));
+
+        // Without a previous reading a failure stays unknown.
+        registry.begin_quota_probe(B, U, T).unwrap();
+        assert!(registry.complete_quota_probe(B, U, failed_quota(T)));
+        assert_eq!(runtime(&registry, B).quota.as_ref().unwrap().state, "unknown");
+    }
+
+    #[test]
+    fn confirmed_logout_clears_stale_quota_but_keeps_profile_and_account_fields() {
         let mut registry = two_accounts_with_tabs();
         registry.snapshot.accounts[0].name = "owner@example.test".into();
         registry.snapshot.accounts[0].account_identifier = Some("owner@example.test".into());
-        registry.snapshot.accounts[0].avatar_data_url = Some(
-            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=".into(),
-        );
+        registry.snapshot.accounts[0].avatar_data_url = Some(PNG.into());
+        registry.snapshot.runtimes[0].quota = Some(known_quota());
+        registry.snapshot.runtimes[0].muse_profile = Some(MuseProfile {
+            display_name: Some("旧名".into()),
+            avatar_data_url: Some(PNG.into()),
+        });
         let account_before = serde_json::to_value(&registry.snapshot.accounts[0]).unwrap();
         registry.begin_session_probe(A, T, U).unwrap();
-        let result = logic::parse_session_probe_url(&format!(
-            "muse-status://result/{U}?auth=reauthRequired&workspace=unknown&vm=unknown&name=Muse+User&avatar=&state=unknown&remaining=&code=reauth"
-        ))
-        .unwrap();
-        assert!(registry.complete_session_probe(A, T, result));
-        assert_eq!(
-            registry.snapshot.runtimes[0].session_status,
-            "reauthRequired"
-        );
-        assert!(registry.snapshot.runtimes[0].muse_profile.is_none());
+        assert!(registry.complete_session_probe(
+            A,
+            T,
+            session_receipt(U, "reauthRequired", "session-unauthorized")
+        ));
+        let state = runtime(&registry, A);
+        assert_eq!(state.session_status, "reauthRequired");
+        let quota = state.quota.as_ref().unwrap();
+        assert_eq!(quota.state, "unknown");
+        assert_eq!(quota.remaining_percent, None);
+        assert!(quota.safe_message.as_deref().is_some_and(|m| m.contains("重新认证")));
+        assert!(state.muse_profile.is_some());
         assert_eq!(
             serde_json::to_value(&registry.snapshot.accounts[0]).unwrap(),
             account_before
@@ -1137,26 +1198,59 @@ mod tests {
     }
 
     #[test]
+    fn viewer_profile_stays_transient_and_never_renames_or_cross_updates_accounts() {
+        let mut registry = two_accounts_with_tabs();
+        registry.snapshot.accounts[0].name = "owner@example.test".into();
+        registry.snapshot.accounts[0].note = "manual note".into();
+        registry.snapshot.accounts[0].avatar_data_url = Some(PNG.into());
+        registry.snapshot.accounts[1].account_identifier = Some("other@example.test".into());
+        let other_before = serde_json::to_value(&registry.snapshot.accounts[1]).unwrap();
+        registry.begin_profile_probe(A, T, U).unwrap();
+        assert!(!registry.complete_profile_probe(B, U, site_receipt(U, "Muse User")));
+        assert!(registry.complete_profile_probe(A, T, site_receipt(U, "Muse User")));
+        let data = serde_json::to_value(&registry.snapshot).unwrap();
+        assert_eq!(
+            data["runtimes"][0]["museProfile"]["displayName"],
+            "Muse User"
+        );
+        assert_eq!(data["runtimes"][0]["profileStatus"], "unavailable");
+        assert!(data["runtimes"][1].get("museProfile").is_none());
+        assert!(data["runtimes"][1].get("quota").is_none());
+        assert_eq!(registry.snapshot.accounts[0].name, "owner@example.test");
+        assert_eq!(registry.snapshot.accounts[0].note, "manual note");
+        assert!(registry.snapshot.accounts[0].account_identifier.is_none());
+        assert_eq!(
+            serde_json::to_value(&registry.snapshot.accounts[1]).unwrap(),
+            other_before
+        );
+        assert!(!registry.complete_profile_probe(A, T, site_receipt(U, "Muse User")));
+    }
+
+    #[test]
     fn a_tab_cancelled_or_closed_mid_probe_cannot_apply_a_delayed_result() {
         let mut registry = two_accounts_with_tabs();
         registry.begin_session_probe(A, T, U).unwrap();
-        assert!(registry.begin_quota_probe(A, T, T).is_err());
+        registry.begin_quota_probe(A, T, B).unwrap();
+        registry.begin_profile_probe(A, T, T).unwrap();
         registry.cancel_probes(B, T);
         assert_eq!(registry.snapshot.runtimes[0].session_status, "checking");
+        assert_eq!(registry.snapshot.runtimes[0].profile_status, "checking");
         registry.cancel_probes(A, T);
         assert_eq!(registry.snapshot.runtimes[0].session_status, "error");
-        let stale = logic::parse_session_probe_url(&format!(
-            "muse-status://result/{U}?auth=confirmed&workspace=assigned&vm=RUNNING&name=Muse+User&avatar=&state=available&remaining=37&code="
-        )).unwrap();
-        assert!(!registry.complete_session_probe(A, T, stale));
-        assert!(registry.snapshot.runtimes[0].muse_profile.is_none());
-        registry.begin_session_probe(A, T, U).unwrap();
-        assert!(registry.forget_tab(A, T));
-        assert!(!registry.fail_session_probe(A, T, U, "timeout"));
+        assert_eq!(registry.snapshot.runtimes[0].profile_status, "unavailable");
         assert_eq!(
-            registry.snapshot.runtimes[0].quota.as_ref().unwrap().state,
+            runtime(&registry, A).quota.as_ref().unwrap().state,
             "unknown"
         );
+        assert!(!registry.complete_session_probe(
+            A,
+            T,
+            session_receipt(U, "confirmed", "session-confirmed")
+        ));
+        assert!(!registry.complete_profile_probe(A, T, profile_receipt(T, "complete", "Late", PNG)));
+        registry.begin_profile_probe(A, T, U).unwrap();
+        assert!(registry.forget_tab(A, T));
+        assert!(!registry.fail_profile_probe(A, T, U, "timeout"));
     }
 
     #[test]

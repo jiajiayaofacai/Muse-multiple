@@ -9,6 +9,7 @@ const runtime = vi.hoisted(() => ({
   receive: null as ((snapshot: WorkspaceSnapshot) => void) | null,
   actions: [] as WorkspaceAction[],
   actionError: null as unknown,
+  failActions: [] as string[],
   layoutError: null as unknown,
   connectError: null as unknown,
   updates: '已是最新正式版（0.1.0）。',
@@ -25,6 +26,7 @@ vi.mock('../bridge/native', () => ({
     action = async (action: WorkspaceAction) => {
       runtime.actions.push(action);
       if (runtime.actionError) throw runtime.actionError;
+      if (runtime.failActions.includes(action.type)) throw { code: 'session_probe_busy', safeMessage: '此账号已有会话检查进行中' };
       const next = { ...runtime.snapshot!, revision: runtime.snapshot!.revision + 1 };
       runtime.snapshot = next;
       return next;
@@ -114,6 +116,7 @@ beforeEach(() => {
   runtime.snapshot = null;
   runtime.receive = null;
   runtime.actions = [];
+  runtime.failActions = [];
   runtime.actionError = null;
   runtime.layoutError = null;
   runtime.connectError = null;
@@ -393,14 +396,19 @@ describe('工作台活动标签与账号菜单', () => {
     click(root, '.account-menu-trigger[data-id="a"]');
     click(root, '#account-menu [data-action="check-account-session"]');
     await settle();
-    expect(runtime.actions).toEqual([{ type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' }]);
+    expect(runtime.actions).toEqual([
+      { type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' },
+      { type: 'detectAccountProfile', accountId: 'a', tabId: 'tab-a' },
+      { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
+    ]);
     expect(root.querySelector('.account-feedback')?.textContent).toContain('账号「A」');
     expect(root.querySelector('.account-feedback')?.textContent).toContain('暂不能确认登录状态');
-    expect(root.querySelector('.account-feedback')?.textContent).not.toContain('资料部分缺失');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('尚未读取');
 
     const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==';
     const accountRuntime = {
       ...runtime.snapshot.runtimes[0], sessionStatus: 'confirmed' as const,
+      profileStatus: 'available' as const, profileMessage: '只读取到部分智能体资料；缺失字段保持原值。',
       quota: { state: 'available' as const, remainingPercent: 37, checkedAt: Date.now(), safeMessage: null },
       museProfile: { displayName: 'Muse <蓝>', avatarDataUrl: avatar },
     };
@@ -415,10 +423,9 @@ describe('工作台活动标签与账号菜单', () => {
     expect(row.textContent).toContain('37%');
     expect(row?.querySelector('img')?.getAttribute('src')).toBe(avatar);
     expect(row?.querySelector('img')?.getAttribute('alt')).toBe('');
-    expect(root.querySelector('.account-feedback')?.textContent).toContain('额度状态独立');
-    expect(root.querySelector('.account-feedback')?.textContent).toContain('Muse API 报告会话有效');
-    expect(root.querySelector('.account-feedback')?.textContent).toContain('资料部分缺失');
-    expect(root.querySelector('.account-feedback')?.textContent).toContain('保留本机资料');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('会话有效');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('只读取到部分智能体资料');
+    expect(root.querySelector('.account-feedback')?.textContent).toContain('37%');
     const otherRow = root.querySelector('.account-row[data-id="b"]')!;
     const list = root.querySelector('#account-list')!;
     const extraDetails = /合成备注|合成分组|合成标签|Muse <蓝>|合成网络错误|置顶|当前|活跃|休眠/;
@@ -446,6 +453,19 @@ describe('工作台活动标签与账号菜单', () => {
     expect(target.querySelector('img')?.getAttribute('src')).toBe(avatar);
     expect(other.textContent).not.toContain('local-A');
     expect(other.querySelector('img')).toBeNull();
+  });
+
+  it('探测账号依次发三条独立命令，任一命令失败仍继续其余两项', async () => {
+    await mount(true);
+    runtime.snapshot = { ...snapshotWithActiveTab(), revision: 2 };
+    runtime.receive?.(runtime.snapshot);
+    runtime.failActions = ['checkAccountSession'];
+    click(root, '.account-menu-trigger[data-id="a"]');
+    click(root, '#account-menu [data-action="check-account-session"]');
+    await settle();
+    await settle();
+    expect(runtime.actions.map(action => action.type)).toEqual(['checkAccountSession', 'detectAccountProfile', 'refreshQuota']);
+    expect(root.querySelector('.error-banner')?.textContent).toContain('会话检查进行中');
   });
 
   it('搜索和中文输入法组合期间不重建账号列表，组合结束后应用过滤', async () => {

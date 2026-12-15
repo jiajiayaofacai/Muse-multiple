@@ -52,7 +52,10 @@ describe('账号菜单操作模型', () => {
     expect(item?.label).toContain('查询进行中');
     expect(item?.enabled).toBe(false);
     const quotaChecking = { ...snapshot, runtimes: snapshot.runtimes.map(runtime => ({ ...runtime, quota: { state: 'checking' as const, remainingPercent: null, checkedAt: null, safeMessage: null } })) };
-    expect(accountMenuModel(quotaChecking, 'a')?.items.find(candidate => candidate.action === 'check-account-session')?.enabled).toBe(false);
+    const profileChecking = { ...snapshot, runtimes: snapshot.runtimes.map(runtime => ({ ...runtime, profileStatus: 'checking' as const })) };
+    const profileItem = accountMenuModel(profileChecking, 'a')?.items.find(candidate => candidate.action === 'check-account-session');
+    expect(profileItem?.label).toContain('查询进行中');
+    expect(profileItem?.enabled).toBe(false);
   });
 
 it('保持活动由目标账号的原生保护原因决定，并禁用手动休眠入口', () => {

@@ -418,67 +418,193 @@ mod tests {
     const B: &str = "194b5aa2-c1f4-45c3-9e00-ab0637999e4e";
 
     #[test]
-    fn account_probe_accepts_legacy_or_known_detail_only() {
+    fn session_receipt_is_session_only_and_rejects_combined_or_unknown_fields() {
+        let parsed = parse_session_probe_url(&format!(
+            "muse-status://result/{A}?auth=confirmed&workspace=assigned&vm=RUNNING&detail=session-confirmed"
+        ))
+        .expect("session-only receipt");
+        assert_eq!(parsed.session_status, "confirmed");
+        assert_eq!(parsed.workspace_status, "assigned");
+        assert_eq!(parsed.vm_state, "RUNNING");
+        assert!(parsed.probe_message.is_some());
+        for (auth, detail) in [
+            ("reauthRequired", "session-unauthorized"),
+            ("unavailable", "session-forbidden"),
+            ("unavailable", "session-rate-limited"),
+            ("unavailable", "session-unassigned"),
+            ("unavailable", "session-unavailable"),
+            ("unavailable", "login-surface"),
+            ("error", "session-network"),
+            ("error", "session-timeout"),
+        ] {
+            let parsed = parse_session_probe_url(&format!(
+                "muse-status://result/{A}?auth={auth}&workspace=unknown&vm=unknown&detail={detail}"
+            ))
+            .expect("known session outcome");
+            assert_eq!(parsed.session_status, auth);
+            assert!(parsed.probe_message.is_some());
+        }
+        // The former combined receipt carried profile and quota fields; it is no longer accepted.
         let legacy = format!(
             "muse-status://result/{A}?auth=unavailable&workspace=unknown&vm=unknown&name=&avatar=&state=available&remaining=37&code="
         );
-        assert!(
-            parse_session_probe_url(&legacy)
-                .unwrap()
-                .probe_message
-                .is_none()
-        );
-        let parse = |suffix: &str| parse_session_probe_url(&format!("{legacy}&{suffix}"));
-        let result = parse("detail=session-forbidden").expect("known failure stage");
-        assert!(result.probe_message.unwrap().contains("403"));
-        assert_eq!(result.quota.remaining_percent, Some(37));
-        assert!(result.profile.is_none());
+        assert!(parse_session_probe_url(&legacy).is_none());
         for invalid in [
             "detail=untrusted",
-            "extra=untrusted",
-            "detail=complete&detail=complete",
+            "detail=complete",
+            "detail=profile-missing",
             "auth=confirmed",
+            "detail=session-confirmed&detail=session-confirmed",
+            "detail=session-confirmed&extra=untrusted",
         ] {
-            assert!(parse(invalid).is_none());
+            assert!(
+                parse_session_probe_url(&format!(
+                    "muse-status://result/{A}?auth=confirmed&workspace=assigned&vm=RUNNING&{invalid}"
+                ))
+                .is_none()
+            );
         }
-    }
-
-    #[test]
-    fn combined_probe_rejects_remote_avatars_and_keeps_valid_fields() {
-        let make = |auth: &str, name: &str, avatar: &str, amount: &str| {
-            let mut url = tauri::Url::parse(&format!("muse-status://result/{A}")).unwrap();
-            url.query_pairs_mut().extend_pairs([
-                ("auth", auth),
-                ("workspace", "assigned"),
-                ("vm", "RUNNING"),
-                ("name", name),
-                ("avatar", avatar),
-                ("state", "available"),
-                ("remaining", amount),
-                ("code", ""),
-            ]);
-            parse_session_probe_url(url.as_str()).unwrap()
-        };
-        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
-        let valid = make("confirmed", "  测试账号  ", png, "37");
-        assert_eq!(valid.quota.remaining_percent, Some(37));
-        let profile = valid.profile.unwrap();
-        assert_eq!(profile.display_name.as_deref(), Some("测试账号"));
-        assert_eq!(profile.avatar_data_url.as_deref(), Some(png));
-        let unsafe_data = make(
-            "confirmed",
-            "fixture@example.test",
-            "https://muse.ai/avatar.png",
-            "101",
+        assert!(
+            parse_session_probe_url(&format!("muse-status://result/{A}?auth=confirmed")).is_none()
         );
-        assert!(unsafe_data.profile.is_none());
-        assert_eq!(unsafe_data.quota.state, "unknown");
-        let logged_out = make("reauthRequired", "测试账号", png, "37");
-        assert!(logged_out.profile.is_none());
-        assert_eq!(logged_out.quota.remaining_percent, None);
         assert!(
             parse_session_probe_url(&format!("muse-status://result/{A}?{}", "a".repeat(33_000)))
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn profile_receipt_carries_only_attributable_agent_fields() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        let receipt = |pairs: &[(&str, &str)]| {
+            let mut url = tauri::Url::parse(&format!("muse-profile://result/{A}")).unwrap();
+            url.query_pairs_mut()
+                .extend_pairs(pairs.iter().copied());
+            parse_profile_probe_url(url.as_str())
+        };
+        let agent = receipt(&[
+            ("detail", "complete"),
+            ("name", ""),
+            ("avatar", ""),
+            ("agentName", "  Agent One  "),
+            ("agentAvatar", png),
+        ])
+        .expect("attributable agent receipt");
+        assert!(agent.agent_profile);
+        assert_eq!(agent.status, "available");
+        assert!(agent.profile_message.is_some());
+        let profile = agent.profile.expect("agent profile");
+        assert_eq!(profile.display_name.as_deref(), Some("Agent One"));
+        assert_eq!(profile.avatar_data_url.as_deref(), Some(png));
+
+        let site = receipt(&[
+            ("detail", "site-only"),
+            ("name", "Muse User"),
+            ("avatar", ""),
+            ("agentName", ""),
+            ("agentAvatar", ""),
+        ])
+        .expect("site-only receipt");
+        assert!(!site.agent_profile);
+        assert_eq!(site.status, "unavailable");
+        assert_eq!(
+            site.profile.and_then(|profile| profile.display_name).as_deref(),
+            Some("Muse User")
+        );
+
+        let remote = receipt(&[
+            ("detail", "avatar-unreadable"),
+            ("name", ""),
+            ("avatar", ""),
+            ("agentName", "fixture@example.test"),
+            ("agentAvatar", "https://muse.ai/avatar.png"),
+        ])
+        .expect("receipt with unusable fields");
+        assert!(!remote.agent_profile);
+        assert_eq!(remote.status, "missing");
+        assert!(remote.profile.is_none());
+
+        let missing = receipt(&[
+            ("detail", "profile-missing"),
+            ("name", ""),
+            ("avatar", ""),
+            ("agentName", ""),
+            ("agentAvatar", ""),
+        ])
+        .expect("empty agent receipt");
+        assert_eq!(missing.status, "missing");
+
+        // Exactly one identity pair may be present.
+        assert!(
+            receipt(&[
+                ("detail", "complete"),
+                ("name", "x"),
+                ("avatar", ""),
+                ("agentName", "y"),
+                ("agentAvatar", ""),
+            ])
+            .is_none()
+        );
+        // Failure outcomes never carry fields.
+        for detail in [
+            "login-surface",
+            "profile-unauthorized",
+            "profile-network",
+            "profile-timeout",
+        ] {
+            assert!(
+                receipt(&[
+                    ("detail", detail),
+                    ("name", ""),
+                    ("avatar", ""),
+                    ("agentName", "Late"),
+                    ("agentAvatar", ""),
+                ])
+                .is_none()
+            );
+            assert!(
+                receipt(&[
+                    ("detail", detail),
+                    ("name", "Late"),
+                    ("avatar", ""),
+                    ("agentName", ""),
+                    ("agentAvatar", ""),
+                ])
+                .is_none()
+            );
+            let empty = receipt(&[
+                ("detail", detail),
+                ("name", ""),
+                ("avatar", ""),
+                ("agentName", ""),
+                ("agentAvatar", ""),
+            ])
+            .expect("empty failure receipt");
+            assert_eq!(empty.status, "unavailable");
+        }
+        for invalid in ["untrusted", "session-forbidden", "session-confirmed"] {
+            assert!(
+                receipt(&[
+                    ("detail", invalid),
+                    ("name", ""),
+                    ("avatar", ""),
+                    ("agentName", ""),
+                    ("agentAvatar", ""),
+                ])
+                .is_none()
+            );
+        }
+        assert!(
+            parse_profile_probe_url(&format!(
+                "muse-status://result/{A}?detail=complete&name=&avatar=&agentName=&agentAvatar="
+            ))
+            .is_none()
+        );
+        assert!(
+            parse_profile_probe_url(&format!(
+                "muse-profile://result/{A}?detail=complete&name=&avatar=&agentName="
+            ))
+            .is_none()
         );
     }
 
