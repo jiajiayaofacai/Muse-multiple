@@ -269,7 +269,7 @@
   const panelDialogs = () => Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')).filter(visible);
   function usageTitle() {
     for (const root of [...panelDialogs().reverse(), document.body].filter(Boolean)) {
-      const title = Array.from(root.querySelectorAll('*')).find(el => el.children.length === 0 && USAGE_TITLES.has(norm(el.textContent)));
+      const title = Array.from(root.querySelectorAll('*')).find(el => el.children.length === 0 && visible(el) && USAGE_TITLES.has(norm(el.textContent)));
       if (title) return title;
     }
     return null;

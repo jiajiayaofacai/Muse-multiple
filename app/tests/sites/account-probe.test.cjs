@@ -67,17 +67,18 @@ function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = f
   const dialog = doc.querySelector('[role="dialog"]');
   const section = doc.querySelector('[data-section="usage"]');
   const opener = doc.querySelector('[data-testid="hatch-dock-more"], [aria-label="Settings"]');
+  const panel = { opens: 0, closes: 0 };
   if (opener) opener.addEventListener('click', () => { menu.hidden = false; });
-  doc.querySelector('[role="menuitem"]').addEventListener('click', () => { menu.hidden = true; dialog.hidden = false; });
+  doc.querySelector('[role="menuitem"]').addEventListener('click', () => { menu.hidden = true; dialog.hidden = false; panel.opens += 1; });
   doc.querySelector('[data-nav="general"]').addEventListener('click', () => { section.hidden = false; });
   const close = doc.querySelector('[aria-label="关闭"]');
-  if (close) close.addEventListener('click', () => { dialog.hidden = true; });
-  doc.addEventListener('keydown', event => { if (event.key === 'Escape') { menu.hidden = true; dialog.hidden = true; } });
+  if (close) close.addEventListener('click', () => { dialog.hidden = true; panel.closes += 1; });
+  doc.addEventListener('keydown', event => { if (event.key === 'Escape' && !dialog.hidden) panel.closes += 1; menu.hidden = true; dialog.hidden = true; });
   for (const el of doc.querySelectorAll('*')) {
     el.getClientRects = () => el.closest('[hidden]') ? [] : [{ width: 20, height: 20 }];
     el.checkVisibility = () => !el.closest('[hidden]');
   }
-  return { doc, dom, menu, dialog, section };
+  return { doc, dom, menu, dialog, section, panel };
 }
 
 async function probe({ mode = 'session', session = defaultSession, sessionError = false, sessionHang = false, auth = { ok: true },
@@ -369,6 +370,7 @@ test('quota probe reads the settings panel usage bar and closes only a panel it 
   assert.deepEqual(wire, { state: 'available', remaining: '37', code: '' });
   assert.equal(panel.dialog.hidden, true, 'a panel opened by the probe is closed again');
   assert.equal(panel.menu.hidden, true, 'the settings menu is closed again');
+  assert.deepEqual(panel.panel, { opens: 1, closes: 1 }, 'the probe opened and closed the panel exactly once');
   assert.equal(rscReads(requests), 0);
   assert.ok(!requests.some(request => request.url.pathname.startsWith('/api/')));
 
@@ -376,15 +378,18 @@ test('quota probe reads the settings panel usage bar and closes only a panel it 
   const kept = await probe({ mode: 'quota', doc: open.doc });
   assert.deepEqual(kept.wire, { state: 'available', remaining: '37', code: '' });
   assert.equal(open.dialog.hidden, false, 'a panel the user already opened is left open');
+  assert.deepEqual(open.panel, { opens: 0, closes: 0 }, 'a panel the user opened is neither opened nor closed by the probe');
   assert.ok(!kept.requests.some(request => request.url.pathname === '/'));
 
   const labelled = settingsPage(t, { entry: 'label' });
   assert.deepEqual((await probe({ mode: 'quota', doc: labelled.doc })).wire, { state: 'available', remaining: '37', code: '' });
   assert.equal(labelled.dialog.hidden, true);
+  assert.deepEqual(labelled.panel, { opens: 1, closes: 1 });
 
   const escaped = settingsPage(t, { withClose: false });
   assert.deepEqual((await probe({ mode: 'quota', doc: escaped.doc })).wire, { state: 'available', remaining: '37', code: '' });
   assert.equal(escaped.dialog.hidden, true, 'Escape closes a panel that has no close button');
+  assert.deepEqual(escaped.panel, { opens: 1, closes: 1 });
 });
 
 test('quota probe falls back to visible text, then to the RSC action, and reports unknown when neither is readable', async t => {
@@ -401,6 +406,7 @@ test('quota probe falls back to visible text, then to the RSC action, and report
   assert.deepEqual(fallback.wire, { state: 'available', remaining: '37', code: '' });
   assert.equal(rscReads(fallback.requests), 1);
   assert.equal(planOnly.dialog.hidden, true);
+  assert.deepEqual(planOnly.panel, { opens: 1, closes: 1 }, 'the panel is opened and closed even when it yields no reading');
 
   const changed = await probe({ mode: 'quota', doc: settingsPage(t, { used: null, label: '免费计划' }).doc, withAction: false });
   assert.deepEqual(changed.wire, { state: 'unknown', remaining: '', code: 'unsupported' });
