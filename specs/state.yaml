@@ -12,9 +12,9 @@ git:
   branch: feat/local-completion
   hash: aa6160165b94e1e1a453aa023d18ef80c12255ac
   hash_basis: last_product_commit_documentation_pending
-  remote_product_head: pending-push-verification
+  remote_product_head: aa6160165b94e1e1a453aa023d18ef80c12255ac
   remote_verified_at: "2026-12-15"
-  remote_evidence: pending
+  remote_evidence: push-e9e182a-and-ls-remote-exact-match-includes-aa61601
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
@@ -98,13 +98,13 @@ current:
       real_Muse_probe: not-verified
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: 25e3f54-exact-SHA256-EF418703-default-profile-visible-responding-same-pid-hwnd-relaunch-zero-duplicate-exit-debug-closed; diagnostic-process-stopped-after-check
+    last_open_observation: aa61601-exact-SHA256-1D73941D-default-profile-PID2776-HWND2034098-visible-responding-not-minimized-9224-not-listening; diagnostic-process-stopped-after-check
     account_or_login_verified: false
     existing_release_version: "0.1.0"
-    existing_release_source_commit: 25e3f549406cbbeaeb6014251ecffc5b97de989b
-    existing_release_sha256: EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E
-    existing_release_bytes: 13201408
-    existing_release_path: app/src-tauri/target/release/25e3f54/muse-multiple.exe
+    existing_release_source_commit: aa6160165b94e1e1a453aa023d18ef80c12255ac
+    existing_release_sha256: 1D73941DCEBF7A707D86CF83A625DA76BADFA47D38F9FF05709F55B118540F30
+    existing_release_bytes: 13422592
+    existing_release_path: app/src-tauri/target/release/aa61601/muse-multiple.exe
     current_process: none-diagnostic-instance-stopped; previous-run-exit-cause-not-established
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c

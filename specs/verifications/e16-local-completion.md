@@ -213,3 +213,9 @@ context: E16 follow-up in the isolated current worktree; account credentials are
 - 合成站点与专用 scratch 档案不证明真实 Muse 的面板结构、Action ID、身份字段或登录恢复。
 - 菜单在会话确认 401 后不再发起资料与额度探测；命令被拒绝时仍继续其余两项。
 - 闪退仍单独立项，未与探测失败合并。
+
+### 独立 Release（aa61601）
+
+从工作树干净状态执行 `npm run tauri -- build --ci --no-bundle -- --locked -j 2`，产物复制到 `app/src-tauri/target/release/aa61601/muse-multiple.exe`，13,422,592 字节，SHA-256 `1D73941DCEBF7A707D86CF83A625DA76BADFA47D38F9FF05709F55B118540F30`，版本 `0.1.0`。旧 `25e3f54`、`b78df9a`、`a1ad66e`、`8cdaf8d`、`9842af1` 包哈希复核未变。
+
+使用默认资料、移除调试环境启动：PID 2776、HWND 2034098，窗口可见、响应、未最小化，9224 未监听；检查后主动结束该进程，无残留。未操作任何账号，未读取 Profile、Cookie 或聊天内容；不宣称已登录或完整退出重开后真实 Muse 会话已恢复。
