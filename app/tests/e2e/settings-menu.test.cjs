@@ -112,7 +112,7 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await page.getByRole('button', { name: '取消', exact: true }).last().click();
   await gear.click();
   await menu.getByRole('menuitem', { name: '删除此账号' }).click(); // Auto-dismiss confirmation.
-  assert.deepEqual(await page.evaluate(() => window.testActions), [{ type: 'activateAccount', accountId: 'A' }, { type: 'checkAccountSession', accountId: 'A', tabId: 'tab-a' }]);
+  assert.deepEqual(await page.evaluate(() => window.testActions), [{ type: 'activateAccount', accountId: 'A' }, { type: 'checkAccountSession', accountId: 'A', tabId: 'tab-a' }, { type: 'detectAccountProfile', accountId: 'A', tabId: 'tab-a' }, { type: 'refreshQuota', accountId: 'A', tabId: 'tab-a' }]);
   await gear.click();
   await page.locator('.sidebar [data-action="settings"]').click();
   await expect(menu).toBeHidden();
