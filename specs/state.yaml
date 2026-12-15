@@ -2,7 +2,7 @@
 # git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
 updated_at: "2026-12-15"
 active_flow: fix_bug
-active_bug_id: BUG-2026-12-13T222924
+active_bug_id: BUG-2026-12-13T193135
 bug_cycle:
   current_step: 5
   completed_steps: [1, 2, 3, 4]
@@ -10,17 +10,17 @@ active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: 25e3f549406cbbeaeb6014251ecffc5b97de989b
+  hash: aa6160165b94e1e1a453aa023d18ef80c12255ac
   hash_basis: last_product_commit_documentation_pending
-  remote_product_head: 25e3f549406cbbeaeb6014251ecffc5b97de989b
-  remote_verified_at: "2026-12-14"
-  remote_evidence: fast-forward-push-and-ls-remote-exact-match-25e3f54
+  remote_product_head: pending-push-verification
+  remote_verified_at: "2026-12-15"
+  remote_evidence: pending
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: delivered-25e3f54-singleton-wake-real-Muse-full-restart-unverified
+  status: probe-split-aa61601-synthetic-gates-passed-real-Muse-unverified
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
   feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
@@ -85,6 +85,17 @@ current:
       connectors: 4-two-solo-reruns-after-first-popup-close
       edge: 11
       real_Muse_full_exit_restart: not-verified
+    probe_split:
+      commits: [0d79376, e75e5c2, aa61601]
+      red_commit: b63a895
+      rust: 118
+      vitest_files: 22
+      coverage_percent: {statements: 88.47, branches: 82.84}
+      account_probe_sites: 22
+      connectors: 4
+      edge: 11
+      scratch_webview2: 23
+      real_Muse_probe: not-verified
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
     last_open_observation: 25e3f54-exact-SHA256-EF418703-default-profile-visible-responding-same-pid-hwnd-relaunch-zero-duplicate-exit-debug-closed; diagnostic-process-stopped-after-check
@@ -106,9 +117,9 @@ current:
     - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: 25e3f54-product-pushed-release-built-and-opened-default-data-same-window-wake-verified
-  current_task: deliver-singleton-wake-release-and-record-real-Muse-full-restart-boundary
-  next_action: user-opens-delivered-release; optional-confirm-whether-Muse-login-appears-only-after-switch-or-after-complete-exit
+  last_step_completed: probe-split-implemented-verified-and-release-built
+  current_task: deliver-aa61601-release-and-record-real-Muse-probe-boundary
+  next_action: user-opens-delivered-release-and-runs-探测账号; report-only-the-three-feedback-lines-if-anything-fails
   open_decisions: []
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行

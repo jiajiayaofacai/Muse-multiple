@@ -11,7 +11,7 @@ context: E16 account editing, agent profile persistence and page lifecycle; earl
 - Target：`app/src-tauri/src/browser/account-probe.js`（三种模式、各自截止时间）、新增 `probe.rs`（分发与三类回执解析）、`logic.rs`（会话 4 字段与资料 5 字段回执）、`registry.rs`（三套 pending 与只写自身状态）、`model.rs`（`profileStatus/profileMessage`、新动作 `DetectAccountProfile`）、`views.rs`（`muse-profile` 回执与资料保存）、`actions.rs`；契约 `app/contracts/workspace.ts`、`src/shell/account-menu.ts`、`src/shell/workspace.ts`、`src/features/workspace-state.ts` 及对应测试。方案见[探测拆分方案](plans/PLAN-2026-12-15-account-probe-split.md)。
 - Dependents：账号菜单“探测账号”改为依次发三条命令；仪表盘“刷新额度”只发额度；`save_agent_profile` 仍按探测发起时的名称比较，保护手工改名；`cancel_probes`、账号删除与标签关闭需覆盖三类 pending。
 - Affected Stories：E16 账号探测缺陷（`BUG-2026-12-13T193135`）的后续修复；不改 UUID、Profile 映射、队列、协作、工作数据迁移、单实例唤醒与权限。
-- Test Coverage：先 RED（会话回执不再携带额度/资料、异类探测互不阻塞、额度失败保留旧值、401 清额度、资料归属、面板读取与清理、Action ID 改变、额度慢于旧 12 秒计时器、菜单与反馈文案），再 GREEN；随后跑完整前端/站点/连接器/Edge/Rust 门禁与专用 scratch WebView2。
+- Test Coverage：RED（`b63a895`）在旧实现上失败：站点脚本仍返回合并回执并在 12 秒超时，Rust 测试缺少资料探测 API 而无法编译，前端只发一条命令。GREEN（`0d79376`、`e75e5c2`、`aa61601`）：typecheck、lint、Vitest 22 个文件（语句 88.47%、分支 82.84%，门槛各 80%）、站点脚本、连接器 4、Edge 11、Rust fmt/Clippy/118、专用 scratch WebView2 23 通过。原生探针先在 `0d79376` 上复现隐藏面板缺陷（20 项通过后失败），`aa61601` 修复后 23/23。
 - Risk: High — 额度面板读取会短暂打开并关闭远端设置面板；身份字段误归属会改错账号名称/头像；会话 401 清额度是唯一的跨类影响且仅在确认登出时发生。真实 Muse 面板结构、Action ID 与身份字段仍待用户在原页复测。
 ## 最新影响：Windows 同资料再次启动唤醒（2026-12-14）
 

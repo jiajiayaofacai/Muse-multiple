@@ -1,7 +1,7 @@
 ---
 type: plan
 context: Reference implementations re-read on 2026-12-15; account probe split into independent session, quota and profile results
-status: approved-by-existing-bug-scope
+status: implemented-synthetic-verified-real-muse-pending
 ---
 
 # 账号探测拆分方案（会话 / 额度 / 资料）
@@ -96,3 +96,10 @@ Pop-Location
 - 不提取、导入或重放 Cookie、Web Storage、IndexedDB、Profile；不自动续签、不代填验证码；不向真实账号开启 CDP。
 - “闪退”没有崩溃记录、dump 或错误日志，仍单独立项，不与探测失败混为一谈。
 - 真实 Muse A/B 登录、切换、重建、重启恢复与 MSI 安装升级仍未验收。
+
+## 7. 实施结果（2026-12-15）
+
+- 提交：`0d79376`（实现）、`e75e5c2`（Edge 断言）、`aa61601`（可见性修复）。
+- 与方案的偏差：账号菜单在会话确认 401 后不再发起资料与额度探测（命令被拒绝时仍继续其余两项）；资料探测中 `/api/auth/check` 限时 3 秒，慢响应不会丢弃已归属的字段；资料超时不再携带已读字段。
+- 原生探针发现的缺陷：隐藏的“使用情况”标题曾被当作已打开的面板，导致既不打开也不关闭；`aa61601` 只认可见标题，站点夹具同步加入打开/关闭计数。
+- 门禁结果见[验证记录](../verifications/e16-local-completion.md)的“账号探测拆分”一节。真实 Muse 面板结构、Action ID、身份字段与登录恢复仍未验收。

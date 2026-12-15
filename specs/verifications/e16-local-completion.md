@@ -179,3 +179,37 @@ context: E16 follow-up in the isolated current worktree; account credentials are
 从干净产品提交归档，在新的 scratch 根执行 `npm ci --offline --include=dev` 与 `npm run tauri -- build --ci --no-bundle -- --locked -j 2`。产物已复制到独立目录 `app/src-tauri/target/release/25e3f54/muse-multiple.exe`，13,201,408 字节，SHA-256 `EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E`，版本 `0.1.0`。旧 `9842af1`、`8cdaf8d`、`a1ad66e`、`b78df9a` 包保留。
 
 使用默认资料、移除调试环境启动：窗口可见且响应；最小化后再次启动同一 EXE，原 PID 16852/HWND 2623702 恢复，重复进程 18692 退出码 0，9224 未监听。随后复查发现该进程已退出，原因未确认；独立重新启动 PID 10332 仍正常响应、9224 未监听，核实后主动结束诊断进程。当前没有运行中的工作台进程。该记录不宣称用户已登录，也不宣称完整退出重开后真实 Muse 会话已恢复。
+
+## 账号探测拆分（2026-12-15）
+
+### 范围
+
+`0d79376`（实现）、`e75e5c2`（Edge 断言）、`aa61601`（可见性修复）；RED 提交 `b63a895`。方案见[探测拆分方案](../plans/PLAN-2026-12-15-account-probe-split.md)。
+
+### RED（旧实现）
+
+- 站点脚本：返回 9 字段合并 `muse-status` 回执；额度在 12 秒被截断；`muse-profile` 不存在。
+- Rust：测试无法编译（缺少 `parse_profile_probe_url`、资料探测 begin/complete/fail 与 `profileStatus`）。
+- 前端：菜单只发 `checkAccountSession`；资料查询中不禁用；反馈不区分三段。
+
+### GREEN 门禁（`aa61601`）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm run typecheck`、`npm run lint` | 通过 |
+| `npm run test:coverage` | 22 个文件通过；语句 88.47%、分支 82.84%（门槛各 80%） |
+| `npm run test:sites` | 通过（含账号探测 22 项） |
+| `npm run test:connectors` | 4/4 |
+| `npm run build` | 通过 |
+| Edge 四文件 | 11/11 |
+| `cargo fmt --check`、`cargo clippy --offline --locked --all-targets -- -D warnings` | 通过 |
+| `cargo test --offline --locked` | 118 通过 |
+| 专用 scratch WebView2 `native-probe.cjs` | 23/23；`realMuseAuthentication=not-tested`，端口释放 |
+
+原生探针第一次在 `0d79376` 上 20 项通过后失败：隐藏的“使用情况”标题被当作已打开面板，面板计数 0/0；`aa61601` 修复后重跑通过。专用 Debug 产物 SHA-256 `A79676755CCBA2118D49F85C9469BFDBDDBB8A2714468F682D2538C8046DC469`。
+
+### 边界
+
+- 合成站点与专用 scratch 档案不证明真实 Muse 的面板结构、Action ID、身份字段或登录恢复。
+- 菜单在会话确认 401 后不再发起资料与额度探测；命令被拒绝时仍继续其余两项。
+- 闪退仍单独立项，未与探测失败合并。
