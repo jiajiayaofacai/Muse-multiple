@@ -152,22 +152,26 @@ impl Registry {
     }
 
     // Session, profile and quota probes are independent: each kind only blocks itself.
-    fn session_probing(&self, account: &str) -> bool {
+    pub(super) fn session_probing(&self, account: &str) -> bool {
         self.pending_session_probes
             .values()
             .any(|owner| owner.0 == account)
     }
 
-    fn profile_probing(&self, account: &str) -> bool {
+    pub(super) fn profile_probing(&self, account: &str) -> bool {
         self.pending_profile_probes
             .values()
             .any(|owner| owner.0 == account)
     }
 
-    fn quota_probing(&self, account: &str) -> bool {
+    pub(super) fn quota_probing(&self, account: &str) -> bool {
         self.pending_quota_probes
             .values()
             .any(|owner| owner.0 == account)
+    }
+    /// The profile is written off the WebView thread; its tab must stay open until that settles.
+    pub(super) fn agent_profile_pending(&self, account: &str) -> bool {
+        self.pending_agent_profiles.contains_key(account)
     }
 
     pub fn begin_session_probe(

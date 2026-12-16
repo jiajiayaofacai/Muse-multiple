@@ -867,6 +867,24 @@ pub(crate) fn browser_args(proxy: &super::model::ProxySettings, debug: bool) -> 
     Some(args)
 }
 
+const BASE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+const BACKGROUND_PROBE_ARGS: &str = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
+/// A hidden probe view must keep timers and rendering at full rate; every other view is unchanged.
+pub(crate) fn with_background_probe(base: Option<String>, background: bool) -> Option<String> {
+    if !background {
+        return base;
+    }
+    Some(match base {
+        Some(mut args) => {
+            args.push(' ');
+            args.push_str(BACKGROUND_PROBE_ARGS);
+            args
+        }
+        None => format!("{BASE_BROWSER_ARGS} {BACKGROUND_PROBE_ARGS}"),
+    })
+}
+
 #[cfg(test)]
 mod proxy_tests {
     use super::*;
@@ -948,5 +966,24 @@ mod proxy_tests {
             ..Settings::default()
         };
         assert!(!valid_settings(&invalid));
+    }
+}
+
+#[cfg(test)]
+mod background_probe_tests {
+    use super::*;
+
+    #[test]
+    fn background_probe_arguments_are_added_without_changing_other_views() {
+        let proxy = Some("--proxy-server=http://proxy.example:80".to_owned());
+        assert_eq!(with_background_probe(proxy.clone(), false), proxy);
+        assert_eq!(with_background_probe(None, false), None);
+        let hidden = with_background_probe(None, true).unwrap();
+        assert!(hidden.starts_with(BASE_BROWSER_ARGS));
+        assert!(hidden.ends_with(BACKGROUND_PROBE_ARGS));
+        assert_eq!(
+            with_background_probe(proxy, true).unwrap(),
+            format!("--proxy-server=http://proxy.example:80 {BACKGROUND_PROBE_ARGS}")
+        );
     }
 }

@@ -1,7 +1,7 @@
 //! Windows-first M0 browser verification. Real authentication remains unverified.
 mod actions;
-pub(crate) mod background;
 mod activity;
+pub(crate) mod background;
 pub(crate) mod collaboration;
 mod download_folder;
 #[cfg(windows)]

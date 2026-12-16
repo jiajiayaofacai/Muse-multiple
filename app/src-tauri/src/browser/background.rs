@@ -1,10 +1,31 @@
 //! Serial background probe for every account: hidden views, no UI, redacted report.
-use super::model::{AccountQuota, Runtime};
+use super::{
+    Action, AppError,
+    model::{LoadState, Runtime, Tab},
+    registry::{self, BrowserState, Registry},
+    views,
+};
 use serde::Serialize;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager};
 
 pub(crate) const FLAG: &str = "--probe-all";
 pub(crate) const REPORT_FILE: &str = "background-probe-report.json";
 pub(super) const PURPOSE: &str = "background-probe";
+
+const HOME: &str = "https://muse.ai/";
+const MUSE_ORIGIN: &str = "https://muse.ai";
+const TAB_LIMIT: usize = 100;
+const LOAD_WAIT: Duration = Duration::from_secs(45);
+const SETTLE: Duration = Duration::from_secs(2);
+const SESSION_WAIT: Duration = Duration::from_secs(20);
+const PROFILE_WAIT: Duration = Duration::from_secs(25);
+const SAVE_WAIT: Duration = Duration::from_secs(10);
+const QUOTA_WAIT: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(200);
 
 /// One account of a background run. Only the position and probe outcomes are ever published.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -29,49 +50,315 @@ pub(crate) struct Report {
     pub accounts: Vec<AccountReport>,
 }
 
-pub(crate) fn requested<I, S>(_args: I) -> bool
+pub(crate) fn requested<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    unimplemented!("RED: background probe flag detection")
+    args.into_iter().any(|arg| arg.as_ref() == FLAG)
 }
 
-pub(super) fn continue_after_session(_session: &str) -> bool {
-    unimplemented!("RED: session gate for profile and quota reads")
+/// Only a confirmed logout stops the remaining reads; every other session outcome is independent.
+pub(super) fn continue_after_session(session: &str) -> bool {
+    session != "reauthRequired"
 }
 
-pub(super) fn known_quota(_state: &str) -> bool {
-    unimplemented!("RED: known quota states")
+pub(super) fn known_quota(state: &str) -> bool {
+    matches!(state, "available" | "unlimited" | "depleted")
 }
 
-pub(super) fn failure_code(_session: &str, _profile: &str, _quota: &str) -> Option<&'static str> {
-    unimplemented!("RED: status derived failure reason")
+pub(super) fn failure_code(session: &str, profile: &str, quota: &str) -> Option<&'static str> {
+    if session != "confirmed" {
+        Some("session_not_confirmed")
+    } else if profile != "available" {
+        Some("profile_unavailable")
+    } else if !known_quota(quota) {
+        Some("quota_unknown")
+    } else {
+        None
+    }
 }
 
-pub(super) fn entry(
-    _index: usize,
-    _runtime: &Runtime,
-    _step: Option<&'static str>,
-) -> AccountReport {
-    unimplemented!("RED: redacted account report entry")
+pub(super) fn entry(index: usize, runtime: &Runtime, step: Option<&'static str>) -> AccountReport {
+    let quota = runtime.quota.as_ref();
+    let state = quota.map_or("unknown", |quota| quota.state);
+    let failure =
+        step.or_else(|| failure_code(runtime.session_status, runtime.profile_status, state));
+    AccountReport {
+        index,
+        session: runtime.session_status,
+        workspace: runtime.workspace_status,
+        vm: runtime.vm_state,
+        profile: runtime.profile_status,
+        quota: state,
+        quota_remaining_percent: quota.and_then(|quota| quota.remaining_percent),
+        ok: failure.is_none(),
+        failure,
+    }
 }
 
 impl Report {
-    pub(super) fn from_entries(_accounts: Vec<AccountReport>) -> Self {
-        unimplemented!("RED: report aggregation")
+    pub(super) fn from_entries(accounts: Vec<AccountReport>) -> Self {
+        let succeeded = accounts.iter().filter(|entry| entry.ok).count();
+        Self {
+            total: accounts.len(),
+            succeeded,
+            accounts,
+        }
     }
 
     pub(crate) fn exit_code(&self) -> i32 {
-        unimplemented!("RED: exit code")
+        if self.total > 0 && self.succeeded == self.total {
+            0
+        } else {
+            1
+        }
+    }
+}
+
+/// Probe every account once, strictly one after another, never touching the shell UI.
+pub(crate) fn run(app: &AppHandle) -> Report {
+    let accounts = registry::lock(app)
+        .map(|registry| {
+            registry
+                .snapshot
+                .accounts
+                .iter()
+                .map(|account| account.id.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let entries = accounts
+        .iter()
+        .enumerate()
+        .map(|(position, account)| probe_account(app, account, position + 1))
+        .collect();
+    Report::from_entries(entries)
+}
+
+pub(crate) fn write(app: &AppHandle, report: &Report) -> Result<(), AppError> {
+    let root = app.state::<BrowserState>().root.clone();
+    let json = serde_json::to_string_pretty(report)
+        .map_err(|_| AppError::new("report_serialize_failed", "后台探测报告无法序列化"))?;
+    std::fs::write(root.join(REPORT_FILE), json).map_err(|_| AppError::storage())
+}
+
+pub(crate) fn summary(report: &Report) -> String {
+    report
+        .accounts
+        .iter()
+        .map(|account| {
+            format!(
+                "#{} session={} workspace={} vm={} profile={} quota={} remaining={} ok={} failure={}",
+                account.index,
+                account.session,
+                account.workspace,
+                account.vm,
+                account.profile,
+                account.quota,
+                account
+                    .quota_remaining_percent
+                    .map_or_else(|| "-".to_owned(), |value| value.to_string()),
+                account.ok,
+                account.failure.unwrap_or("-"),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport {
+    let tab = match open_probe_view(app, account) {
+        Ok(tab) => tab,
+        Err(_) => return entry(index, &runtime(app, account), Some("view_open_failed")),
+    };
+    let mut step = wait_for_page(app, &tab).err();
+    if step.is_none() {
+        // The single-page app keeps hydrating after the load event; the page script waits for its own controls.
+        thread::sleep(SETTLE);
+        run_probe(
+            app,
+            account,
+            session_action(account, &tab),
+            SESSION_WAIT,
+            Registry::session_probing,
+        );
+        if continue_after_session(runtime(app, account).session_status) {
+            run_probe(
+                app,
+                account,
+                profile_action(account, &tab),
+                PROFILE_WAIT,
+                Registry::profile_probing,
+            );
+            // The profile is written off the WebView thread and still needs its tab; never close first.
+            wait_until(app, SAVE_WAIT, |registry| {
+                !registry.agent_profile_pending(account)
+            });
+            run_probe(
+                app,
+                account,
+                quota_action(account, &tab),
+                QUOTA_WAIT,
+                Registry::quota_probing,
+            );
+        }
+    }
+    if views::close(app, account, &tab).is_err() {
+        step = step.or(Some("view_close_failed"));
+    }
+    entry(index, &runtime(app, account), step)
+}
+
+fn session_action(account: &str, tab: &str) -> Action {
+    Action::CheckAccountSession {
+        account_id: account.to_owned(),
+        tab_id: tab.to_owned(),
+    }
+}
+
+fn profile_action(account: &str, tab: &str) -> Action {
+    Action::DetectAccountProfile {
+        account_id: account.to_owned(),
+        tab_id: tab.to_owned(),
+    }
+}
+
+fn quota_action(account: &str, tab: &str) -> Action {
+    Action::RefreshQuota {
+        account_id: account.to_owned(),
+        tab_id: tab.to_owned(),
+    }
+}
+
+/// A rejected command keeps the recorded status; the remaining probes stay independent.
+fn run_probe(
+    app: &AppHandle,
+    account: &str,
+    action: Action,
+    limit: Duration,
+    pending: fn(&Registry, &str) -> bool,
+) {
+    let _ = super::dispatch(app, action);
+    wait_until(app, limit, |registry| !pending(registry, account));
+}
+
+fn open_probe_view(app: &AppHandle, account: &str) -> Result<String, AppError> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let url = views::url(HOME)?;
+    {
+        let mut registry = registry::lock(app)?;
+        registry.account(account)?;
+        if registry.snapshot.tabs.len() >= TAB_LIMIT {
+            return Err(AppError::new("tab_limit", "后台探测标签已达上限"));
+        }
+        // Registered before native creation so synchronous and late callbacks can validate ownership.
+        registry.snapshot.tabs.push(Tab {
+            id: id.clone(),
+            account_id: account.to_owned(),
+            opener_tab_id: None,
+            purpose: PURPOSE,
+            title: String::new(),
+            display_url: views::display_url(&url),
+            load_state: LoadState::Loading,
+            can_go_back: false,
+            can_go_forward: false,
+        });
+    }
+    // Never selected and never opened: the probe view stays out of the workspace's active account.
+    if let Err(error) = views::build_background(app, account, &id, url) {
+        views::discard(app, account, &id);
+        return Err(error);
+    }
+    Ok(id)
+}
+
+fn wait_for_page(app: &AppHandle, tab: &str) -> Result<(), &'static str> {
+    let deadline = Instant::now() + LOAD_WAIT;
+    loop {
+        let state = registry::lock(app).ok().and_then(|registry| {
+            registry
+                .snapshot
+                .tabs
+                .iter()
+                .find(|entry| entry.id == tab)
+                .map(|entry| {
+                    (
+                        matches!(entry.load_state, LoadState::Ready),
+                        matches!(entry.load_state, LoadState::Error),
+                        entry.display_url.clone(),
+                    )
+                })
+        });
+        match state {
+            Some((true, _, url)) if url == MUSE_ORIGIN => return Ok(()),
+            Some((true, _, _)) => return Err("page_not_muse"),
+            Some((false, true, _)) => return Err("page_error"),
+            _ => {}
+        }
+        if Instant::now() >= deadline {
+            return Err("page_not_ready");
+        }
+        thread::sleep(POLL);
+    }
+}
+
+fn wait_until(app: &AppHandle, limit: Duration, done: impl Fn(&Registry) -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        if registry::lock(app).is_ok_and(|registry| done(&registry)) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(POLL);
+    }
+}
+
+fn runtime(app: &AppHandle, account: &str) -> Runtime {
+    registry::lock(app)
+        .ok()
+        .and_then(|registry| {
+            registry
+                .snapshot
+                .runtimes
+                .iter()
+                .find(|runtime| runtime.account_id == account)
+                .cloned()
+        })
+        .unwrap_or_else(|| blank_runtime(account))
+}
+
+fn blank_runtime(account: &str) -> Runtime {
+    Runtime {
+        account_id: account.to_owned(),
+        lifecycle: "unopened",
+        session_status: "unknown",
+        session_source: None,
+        probe_message: None,
+        session_checked_at: None,
+        workspace_status: "unknown",
+        vm_state: "unknown",
+        active_tab_id: None,
+        protection_reasons: Vec::new(),
+        quota: None,
+        muse_profile: None,
+        profile_status: "unknown",
+        profile_message: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::model::AccountQuota;
 
-    fn runtime(session: &'static str, profile: &'static str, quota: Option<AccountQuota>) -> Runtime {
+    fn runtime(
+        session: &'static str,
+        profile: &'static str,
+        quota: Option<AccountQuota>,
+    ) -> Runtime {
         Runtime {
             account_id: "6ee7080e-e0ba-4a70-bd01-df306c2d351f".into(),
             lifecycle: "unopened",
@@ -136,7 +423,11 @@ mod tests {
             ("confirmed", "available", "unknown"),
             ("confirmed", "available", "checking"),
         ] {
-            let report = entry(1, &runtime(session, profile, Some(quota(state, None))), None);
+            let report = entry(
+                1,
+                &runtime(session, profile, Some(quota(state, None))),
+                None,
+            );
             assert!(!report.ok, "{session}/{profile}/{state}");
             assert!(report.failure.is_some(), "{session}/{profile}/{state}");
         }
@@ -149,12 +440,19 @@ mod tests {
     #[test]
     fn the_report_counts_successes_and_never_carries_account_identity() {
         let good = runtime("confirmed", "available", Some(quota("available", Some(42))));
-        let bad = runtime("reauthRequired", "unavailable", Some(quota("unknown", None)));
+        let bad = runtime(
+            "reauthRequired",
+            "unavailable",
+            Some(quota("unknown", None)),
+        );
         let report = Report::from_entries(vec![entry(1, &good, None), entry(2, &bad, None)]);
         assert_eq!(report.total, 2);
         assert_eq!(report.succeeded, 1);
         assert_eq!(report.exit_code(), 1);
-        assert_eq!(Report::from_entries(vec![entry(1, &good, None)]).exit_code(), 0);
+        assert_eq!(
+            Report::from_entries(vec![entry(1, &good, None)]).exit_code(),
+            0
+        );
         assert_eq!(Report::from_entries(Vec::new()).exit_code(), 1);
         let json = serde_json::to_string(&report).unwrap();
         for secret in [good.account_id.as_str(), "合成账号", "data:image/png"] {
@@ -162,5 +460,8 @@ mod tests {
         }
         assert!(json.contains("\"index\":1") && json.contains("\"index\":2"));
         assert!(json.contains("\"quotaRemainingPercent\":42"));
+        let lines = summary(&report);
+        assert!(lines.contains("#1 session=confirmed"));
+        assert!(!lines.contains(good.account_id.as_str()));
     }
 }

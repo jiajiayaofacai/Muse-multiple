@@ -215,7 +215,7 @@ fn connector_child(
         blocked_popup(app, account, opener);
         return NewWindowResponse::Deny;
     }
-    let child = match build_with_features(app, account, &id, blank, Some(features)) {
+    let child = match build_with_features(app, account, &id, blank, Some(features), false) {
         Ok(child) => child,
         Err(_) => {
             // Roll back this UUID only; never restore a stale selection or opener.
@@ -258,7 +258,29 @@ pub(super) fn build(
     tab: &str,
     target: Url,
 ) -> Result<Webview, AppError> {
-    build_with_features(app, account, tab, target, None)
+    build_with_features(app, account, tab, target, None, false)
+}
+
+/// A background probe view: same profile and probe handlers, hidden, with a real offscreen viewport.
+pub(super) fn build_background(
+    app: &AppHandle,
+    account: &str,
+    tab: &str,
+    target: Url,
+) -> Result<Webview, AppError> {
+    let view = build_with_features(app, account, tab, target, None, true)?;
+    // A hidden view still needs a real layout viewport so responsive UI and visibility checks behave like the workspace.
+    let bounds = Rect {
+        position: LogicalPosition::new(-10000., -10000.).into(),
+        size: LogicalSize::new(1280., 800.).into(),
+    };
+    for result in [view.set_bounds(bounds), view.hide()] {
+        if let Err(error) = result {
+            let _ = close_inner(app, account, tab, true);
+            return Err(AppError::native(error));
+        }
+    }
+    Ok(view)
 }
 
 fn build_with_features(
@@ -267,6 +289,7 @@ fn build_with_features(
     tab: &str,
     target: Url,
     features: Option<tauri::webview::NewWindowFeatures>,
+    background: bool,
 ) -> Result<Webview, AppError> {
     registry::lock(app)?.tab(account, tab)?;
     let state = app.state::<BrowserState>();
@@ -401,13 +424,14 @@ fn build_with_features(
     let builder = {
         let debug =
             cfg!(debug_assertions) && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1");
-        if has_account_proxy {
-            builder
+        let base = if has_account_proxy {
+            None
         } else {
-            match logic::browser_args(&state.startup_proxy, debug) {
-                Some(args) => builder.additional_browser_args(&args),
-                None => builder,
-            }
+            logic::browser_args(&state.startup_proxy, debug)
+        };
+        match logic::with_background_probe(base, background) {
+            Some(args) => builder.additional_browser_args(&args),
+            None => builder,
         }
     };
     let builder = {
@@ -428,7 +452,7 @@ fn build_with_features(
         }
     };
     #[cfg(not(windows))]
-    let _ = features;
+    let _ = (features, background);
     let window = app
         .get_window("shell")
         .ok_or_else(|| AppError::new("shell_missing", "工作台窗口不存在"))?;

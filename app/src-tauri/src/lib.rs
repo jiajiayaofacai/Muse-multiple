@@ -127,10 +127,27 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 
 pub fn run() {
     let context = tauri::generate_context!();
+    let background = browser::background::requested(std::env::args());
+    #[cfg(not(windows))]
+    if background {
+        eprintln!("后台探测仅支持 Windows。");
+        std::process::exit(2);
+    }
     #[cfg(windows)]
-    let (_instance_owner, wake) = match single_instance::claim(&context.config().identifier) {
+    let (_instance_owner, wake) = match if background {
+        single_instance::claim_quiet(&context.config().identifier)
+    } else {
+        single_instance::claim(&context.config().identifier)
+    } {
         Ok(Some(events)) => events,
-        Ok(None) => return,
+        Ok(None) => {
+            if background {
+                // Never wake or disturb the workspace the user already has open.
+                eprintln!("已有工作台在运行；后台探测已退出。");
+                std::process::exit(2);
+            }
+            return;
+        }
         Err(error) => {
             eprintln!("无法检查已有工作台：{error}");
             std::process::exit(1);
@@ -142,6 +159,24 @@ pub fn run() {
         .manage(browser::collaboration::DeliveryState::default())
         .register_uri_scheme_protocol("studio-media", creative::preview)
         .setup(move |app| {
+            if background {
+                // No frontend, no tray, no wake listener and never shown: only a hidden container for the probe views.
+                tauri::window::WindowBuilder::new(app, "shell")
+                    .visible(false)
+                    .build()?;
+                if browser::install(app).is_err() {
+                    eprintln!("后台探测初始化失败；未创建任何账号视图。");
+                    std::process::exit(2);
+                }
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let report = browser::background::run(&handle);
+                    let _ = browser::background::write(&handle, &report);
+                    eprintln!("{}", browser::background::summary(&report));
+                    handle.exit(report.exit_code());
+                });
+                return Ok(());
+            }
             let config = &app.config().app.windows[0];
             let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
             if cfg!(debug_assertions)

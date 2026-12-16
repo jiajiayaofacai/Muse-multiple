@@ -33,7 +33,10 @@ fn claim_for(identifier: &str, signal: bool) -> SysResult<Option<(Event, Event)>
     let scratch = cfg!(debug_assertions)
         .then(|| std::env::var_os("MUSE_MULTIPLE_M0_DATA_DIR"))
         .flatten();
-    claim_named_with(&instance_name_for_root(identifier, scratch.as_deref()), signal)
+    claim_named_with(
+        &instance_name_for_root(identifier, scratch.as_deref()),
+        signal,
+    )
 }
 
 #[cfg(test)]
@@ -41,7 +44,7 @@ fn claim_named(identifier: &str) -> SysResult<Option<(Event, Event)>> {
     claim_named_with(identifier, true)
 }
 
-fn claim_named_with(identifier: &str, _signal: bool) -> SysResult<Option<(Event, Event)>> {
+fn claim_named_with(identifier: &str, signal: bool) -> SysResult<Option<(Event, Event)>> {
     // Create wake first so a launch during startup can signal before the listener starts.
     let wake = HEVENT::CreateEvent(
         None,
@@ -58,7 +61,10 @@ fn claim_named_with(identifier: &str, _signal: bool) -> SysResult<Option<(Event,
     )?;
     match owner.WaitForSingleObject(Some(0))? {
         co::WAIT::TIMEOUT => {
-            wake.SetEvent()?;
+            // A background run must leave an already running workspace exactly as it is.
+            if signal {
+                wake.SetEvent()?;
+            }
             // Do not open a second WebView or touch the existing workspace's files.
             Ok(None)
         }
