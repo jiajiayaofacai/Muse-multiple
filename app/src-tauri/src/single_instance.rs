@@ -21,13 +21,27 @@ fn instance_name_for_root(identifier: &str, scratch: Option<&OsStr>) -> String {
 }
 
 pub(super) fn claim(identifier: &str) -> SysResult<Option<(Event, Event)>> {
+    claim_for(identifier, true)
+}
+
+/// A background run must never wake or disturb a workspace the user already has open.
+pub(super) fn claim_quiet(identifier: &str) -> SysResult<Option<(Event, Event)>> {
+    claim_for(identifier, false)
+}
+
+fn claim_for(identifier: &str, signal: bool) -> SysResult<Option<(Event, Event)>> {
     let scratch = cfg!(debug_assertions)
         .then(|| std::env::var_os("MUSE_MULTIPLE_M0_DATA_DIR"))
         .flatten();
-    claim_named(&instance_name_for_root(identifier, scratch.as_deref()))
+    claim_named_with(&instance_name_for_root(identifier, scratch.as_deref()), signal)
 }
 
+#[cfg(test)]
 fn claim_named(identifier: &str) -> SysResult<Option<(Event, Event)>> {
+    claim_named_with(identifier, true)
+}
+
+fn claim_named_with(identifier: &str, _signal: bool) -> SysResult<Option<(Event, Event)>> {
     // Create wake first so a launch during startup can signal before the listener starts.
     let wake = HEVENT::CreateEvent(
         None,
@@ -106,6 +120,23 @@ mod tests {
         assert_ne!(
             instance_name_for_root(id, Some(OsStr::new("X:\\scratch\\A"))),
             instance_name_for_root(id, Some(OsStr::new("X:\\scratch\\B")))
+        );
+    }
+
+    #[test]
+    fn a_quiet_claim_refuses_without_waking_the_running_workspace() {
+        let id = format!("muse-multiple.quiet.{}", uuid::Uuid::new_v4());
+        let (_owner, wake) = claim_named(&id).unwrap().unwrap();
+        assert!(claim_named_with(&id, false).unwrap().is_none());
+        assert_eq!(
+            wake.WaitForSingleObject(Some(0)).unwrap(),
+            co::WAIT::TIMEOUT
+        );
+        // An ordinary duplicate still wakes the owner and still finds it running.
+        assert!(claim_named(&id).unwrap().is_none());
+        assert_eq!(
+            wake.WaitForSingleObject(Some(0)).unwrap(),
+            co::WAIT::OBJECT_0
         );
     }
 }
