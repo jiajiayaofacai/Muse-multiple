@@ -24,7 +24,7 @@
   const timer = setTimeout(() => {
     if (mode === 'session') send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-timeout' });
     else if (mode === 'profile') send('muse-profile', emptyProfile('profile-timeout'));
-    else if (mode === 'diagnose') send('muse-diag', { paths: '', keys: '' });
+    else if (mode === 'diagnose') send('muse-diag', { paths: '', keys: '', hook: '0' });
     else send('muse-quota', unknownQuota('timeout'));
   }, { session: 10000, profile: 12000, quota: 20000, diagnose: 8000 }[mode]);
 
@@ -32,7 +32,8 @@
     // Structural diagnostic only: which same-origin API paths the page used and the key names of their JSON answers.
     const diag = (typeof window !== 'undefined' && window.__museAccountDiagnostic) || { paths: [], keys: [] };
     const clean = list => (Array.isArray(list) ? list : []).filter(v => typeof v === 'string' && /^[A-Za-z0-9_./-]{1,64}$/.test(v)).slice(0, 40).join(',');
-    send('muse-diag', { paths: clean(diag.paths), keys: clean(diag.keys) });
+    const hook = typeof window !== 'undefined' && window.__museAccountIdentityHook ? '1' : '0';
+    send('muse-diag', { paths: clean(diag.paths), keys: clean(diag.keys), hook });
     return;
   }
 

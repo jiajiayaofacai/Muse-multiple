@@ -372,6 +372,7 @@ fn build_with_features(
                 {
                     slot.paths = result.paths;
                     slot.keys = result.keys;
+                    slot.hook = result.hook;
                 }
                 return false;
             }

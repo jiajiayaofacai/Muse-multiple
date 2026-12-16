@@ -72,7 +72,8 @@
   window.fetch = function (...args) {
     const result = original.apply(this, args);
     try {
-      const input = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+      const first = args[0];
+      const input = typeof first === 'string' ? first : (first && (first.url || first.href)) || '';
       const url = new URL(input || '', location.origin);
       if (url.origin === location.origin && url.pathname.startsWith('/api/')) note(diag.paths, url.pathname);
       if (url.origin === location.origin && url.pathname.startsWith('/api/') && !CHAT_PATH.test(url.pathname)) {

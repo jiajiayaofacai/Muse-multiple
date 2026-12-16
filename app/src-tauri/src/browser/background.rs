@@ -44,6 +44,7 @@ pub(crate) struct AccountReport {
     pub quota_message: Option<String>,
     pub api_paths: Vec<String>,
     pub json_keys: Vec<String>,
+    pub identity_hook: bool,
     pub ok: bool,
     pub failure: Option<&'static str>,
 }
@@ -104,6 +105,7 @@ pub(super) fn entry(index: usize, runtime: &Runtime, step: Option<&'static str>)
         quota_message: quota.and_then(|quota| quota.safe_message.clone()),
         api_paths: Vec::new(),
         json_keys: Vec::new(),
+        identity_hook: false,
         ok: failure.is_none(),
         failure,
     }
@@ -230,6 +232,7 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
     let mut report = entry(index, &runtime(app, account), step);
     report.api_paths = diagnostic.paths;
     report.json_keys = diagnostic.keys;
+    report.identity_hook = diagnostic.hook;
     report
 }
 
@@ -246,7 +249,11 @@ fn collect_diagnostic(app: &AppHandle, account: &str, tab: &str) -> ApiDiagnosti
             .lock()
             .map(|slot| slot.clone())
             .unwrap_or_default();
-        if !current.paths.is_empty() || !current.keys.is_empty() || Instant::now() >= deadline {
+        if current.hook
+            || !current.paths.is_empty()
+            || !current.keys.is_empty()
+            || Instant::now() >= deadline
+        {
             return current;
         }
         thread::sleep(POLL);

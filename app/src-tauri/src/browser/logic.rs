@@ -415,11 +415,12 @@ pub(super) fn parse_profile_probe_url(input: &str) -> Option<ProfileProbeResult>
 pub(super) struct DiagResult {
     pub paths: Vec<String>,
     pub keys: Vec<String>,
+    pub hook: bool,
 }
 
 /// Only API path names and JSON key names may travel through this receipt; nothing else is accepted.
 pub(super) fn parse_diag_url(input: &str) -> Option<DiagResult> {
-    let (_nonce, values) = probe_fields(input, "muse-diag", 2)?;
+    let (_nonce, values) = probe_fields(input, "muse-diag", 3)?;
     let split = |raw: &str| {
         raw.split(',')
             .filter(|value| !value.is_empty())
@@ -428,6 +429,7 @@ pub(super) fn parse_diag_url(input: &str) -> Option<DiagResult> {
     };
     let paths = split(values.get("paths")?);
     let keys = split(values.get("keys")?);
+    let hook = matches!(values.get("hook")?.as_str(), "1");
     if paths.len() > 40 || keys.len() > 40 {
         return None;
     }
@@ -441,7 +443,7 @@ pub(super) fn parse_diag_url(input: &str) -> Option<DiagResult> {
     let keys_ok = keys
         .iter()
         .all(|key| key.len() <= 64 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
-    (paths_ok && keys_ok).then_some(DiagResult { paths, keys })
+    (paths_ok && keys_ok).then_some(DiagResult { paths, keys, hook })
 }
 
 pub(super) fn validated_avatar(input: &str) -> Option<String> {
@@ -1028,25 +1030,27 @@ mod diag_tests {
     fn a_diagnostic_receipt_carries_only_path_and_key_names() {
         let nonce = uuid::Uuid::new_v4().to_string();
         let parsed = parse_diag_url(&format!(
-            "muse-diag://result/{nonce}?paths=/api/session,/api/auth/check&keys=status,vm_state"
+            "muse-diag://result/{nonce}?paths=/api/session,/api/auth/check&keys=status,vm_state&hook=1"
         ))
         .unwrap();
         assert_eq!(parsed.paths, vec!["/api/session", "/api/auth/check"]);
         assert_eq!(parsed.keys, vec!["status", "vm_state"]);
+        assert!(parsed.hook);
         assert!(
             parse_diag_url(&format!(
-                "muse-diag://result/{nonce}?paths=https://evil.test&keys=a"
+                "muse-diag://result/{nonce}?paths=https://evil.test&keys=a&hook=1"
             ))
             .is_none()
         );
         assert!(
             parse_diag_url(&format!(
-                "muse-diag://result/{nonce}?paths=/api/session&keys=display name"
+                "muse-diag://result/{nonce}?paths=/api/session&keys=display name&hook=1"
             ))
             .is_none()
         );
         assert!(
-            parse_diag_url("muse-diag://result/not-a-uuid?paths=/api/session&keys=a").is_none()
+            parse_diag_url("muse-diag://result/not-a-uuid?paths=/api/session&keys=a&hook=1")
+                .is_none()
         );
     }
 }

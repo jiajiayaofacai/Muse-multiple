@@ -65,6 +65,7 @@ pub struct MuseProfile {
 pub struct ApiDiagnostic {
     pub paths: Vec<String>,
     pub keys: Vec<String>,
+    pub hook: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
