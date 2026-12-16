@@ -117,9 +117,10 @@
     const controls = `${tagged}, ${ownerLabels}`;
     const excluded = '[hidden], [inert], [aria-hidden="true"], [data-message-role], [role="log"], [role="listbox"], [role="option"], [data-testid="group-member"], [data-testid="group-members"], [data-testid="hatch-side-chats-panel-shell"], [class*="hatch-chat-groupable-bubble"]';
     const shown = el => !el.closest(excluded) && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+    const shell = document.querySelector(SHELL);
     let found = null;
     for (const control of document.querySelectorAll(controls)) {
-      if (!control.closest('[data-hatch-boot-surface]') || !shown(control)) continue;
+      if ((shell && !control.closest(SHELL)) || !shown(control)) continue;
       const inNavigation = control.closest('header, nav, [role="banner"], [role="toolbar"], [role="navigation"]');
       const ownName = inNavigation && control.matches('button, a, [role="button"], [role="link"]')
         ? [control.getAttribute('aria-label'), control.getAttribute('title')].map(s => profileName(s?.trim().match(selfLabel)?.[1])).find(Boolean) : '';
@@ -196,6 +197,15 @@
   }
 
   // Profile: only an explicit current-agent record or a unique owner-labelled control. Independent of the session result.
+  // A shell that reports a hydration marker must finish hydrating before its controls can be trusted.
+  async function waitForHydration() {
+    for (let i = 0; i < 8 && !sent; i++) {
+      const marker = document.querySelector('[data-hatch-shell-hydration-state]');
+      if (!marker || marker.getAttribute('data-hatch-shell-hydration-state') === 'hydrated') return;
+      await sleep(250);
+    }
+  }
+
   async function readProfile() {
     if (!profilePage()) return send('muse-profile', emptyProfile('login-surface'));
     let assigned = null;
@@ -207,6 +217,7 @@
     } catch (_) { network = true; }
     if (sent) return;
     const fromSession = assigned && profileFromBody(assigned);
+    await waitForHydration();
     let control = accountAgentControl();
     let profile = null;
     let currentAgent = false;
@@ -246,7 +257,7 @@
       }
     }
     // Search only owner-scoped controls while the authenticated shell finishes rendering.
-    if (document.querySelector('[data-hatch-boot-surface]')) {
+    if (document.querySelector(SHELL)) {
       for (let i = 0; i < 5 && !sent && (!currentAgent || !profile?.name || !profile.url); i++) {
         await sleep(120);
         if (sent || !profilePage()) break;
@@ -266,6 +277,8 @@
   const USAGE_TITLES = new Set(['使用情况', '用量', '使用量', 'Usage']);
   const GENERAL_LABELS = ['通用', '一般', 'General'];
   const SETTINGS_LABELS = ['设置', 'Settings', '設定'];
+  const SETTINGS_ENTRY_LABELS = [...SETTINGS_LABELS, '更多'];
+  const SHELL = '[data-hatch-boot-surface], [data-hatch-shell-hydration-state]';
   const panelDialogs = () => Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')).filter(visible);
   function usageTitle() {
     for (const root of [...panelDialogs().reverse(), document.body].filter(Boolean)) {
@@ -305,17 +318,36 @@
     const dock = Array.from(document.querySelectorAll('[data-testid="hatch-dock-more"]')).find(visible);
     if (dock) return dock;
     return Array.from(document.querySelectorAll('button, [role="button"]')).find(el => visible(el) &&
-      SETTINGS_LABELS.includes(norm(el.getAttribute('aria-label') || el.getAttribute('title') || '')));
+      SETTINGS_ENTRY_LABELS.includes(norm(el.getAttribute('aria-label') || el.getAttribute('title') || '')));
   }
   function settingsMenuItem() {
     const exact = el => SETTINGS_LABELS.includes(norm(el.textContent));
     return Array.from(document.querySelectorAll('[role="menuitem"]')).find(el => visible(el) && (exact(el) || Array.from(el.querySelectorAll('span, div')).some(exact)))
       || Array.from(document.querySelectorAll('[role="menu"] button, [role="menu"] span, [role="menu"] div')).find(el => visible(el) && exact(el));
   }
-  async function openSettings() {
-    const entry = settingsEntry();
-    if (!entry) return false;
-    entry.click();
+async function waitForShell() {
+  if (!document.body) return false;
+  for (let i = 0; i < 8 && !sent; i++) {
+    const marker = document.querySelector('[data-hatch-shell-hydration-state]');
+    if (marker && marker.getAttribute('data-hatch-shell-hydration-state') !== 'hydrated') { await sleep(250); continue; }
+    if (document.querySelector('textarea') || settingsEntry() || marker) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+function pressSettingsShortcut() {
+  if (typeof KeyboardEvent !== 'function' || typeof document.dispatchEvent !== 'function') return false;
+  // One bubbling event reaches both document and window listeners; meta and control cover either platform.
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
+  return true;
+}
+
+async function openSettings() {
+  await waitForShell();
+  const entry = settingsEntry();
+  if (entry) entry.click();
+  else if (!pressSettingsShortcut()) return false;
     for (let i = 0; i < 40 && !sent && !usageTitle(); i++) {
       await sleep(250);
       const item = settingsMenuItem();

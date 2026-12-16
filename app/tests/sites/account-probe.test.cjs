@@ -19,11 +19,11 @@ let Window;
 before(async () => { ({ Window } = await import('happy-dom')); });
 
 // Only semantic structure is real. Images have no src attribute and cannot initiate a request.
-function page(t, control, extra = '') {
+function page(t, control, extra = '', shell = 'data-hatch-boot-surface') {
   const dom = new Window();
   t.after(() => dom.happyDOM.close());
   const doc = dom.document;
-  doc.body.innerHTML = `${extra}<main data-hatch-boot-surface>
+  doc.body.innerHTML = `${extra}<main ${shell}>
     <h1>其他标题</h1><button data-testid="hatch-invite-friends-button">本地首字</button>
     <article data-message-role="assistant"><button data-testid="current-agent-profile"><span data-testid="agent-name">聊天对象</span></button></article>
     <aside data-testid="hatch-side-chats-panel-shell"><span data-testid="agent-name">其他组员</span></aside>
@@ -56,7 +56,7 @@ function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = f
   t.after(() => dom.happyDOM.close());
   const doc = dom.document;
   doc.body.innerHTML = `<main data-hatch-boot-surface>
-    ${entry === 'dock' ? '<button data-testid="hatch-dock-more" aria-label="更多">更多</button>' : entry === 'label' ? '<button aria-label="Settings">S</button>' : ''}
+    ${entry === 'dock' ? '<button data-testid="hatch-dock-more" aria-label="更多">更多</button>' : entry === 'label' ? '<button aria-label="Settings">S</button>' : entry === 'more' ? '<button aria-label="更多">更多</button>' : ''}
     <div role="menu" hidden><button role="menuitem"><span>设置</span></button></div>
     <div role="dialog" ${alreadyOpen ? '' : 'hidden'}>
       <nav><button type="button" data-nav="general">通用</button></nav>
@@ -66,14 +66,18 @@ function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = f
   const menu = doc.querySelector('[role="menu"]');
   const dialog = doc.querySelector('[role="dialog"]');
   const section = doc.querySelector('[data-section="usage"]');
-  const opener = doc.querySelector('[data-testid="hatch-dock-more"], [aria-label="Settings"]');
+  const opener = doc.querySelector('[data-testid="hatch-dock-more"], [aria-label="Settings"], [aria-label="更多"]');
   const panel = { opens: 0, closes: 0 };
   if (opener) opener.addEventListener('click', () => { menu.hidden = false; });
   doc.querySelector('[role="menuitem"]').addEventListener('click', () => { menu.hidden = true; dialog.hidden = false; panel.opens += 1; });
   doc.querySelector('[data-nav="general"]').addEventListener('click', () => { section.hidden = false; });
   const close = doc.querySelector('[aria-label="关闭"]');
   if (close) close.addEventListener('click', () => { dialog.hidden = true; panel.closes += 1; });
-  doc.addEventListener('keydown', event => { if (event.key === 'Escape' && !dialog.hidden) panel.closes += 1; menu.hidden = true; dialog.hidden = true; });
+  doc.addEventListener('keydown', event => {
+    if (event.key === ',' && (event.metaKey || event.ctrlKey)) { menu.hidden = true; dialog.hidden = false; panel.opens += 1; return; }
+    if (event.key === 'Escape' && !dialog.hidden) panel.closes += 1;
+    menu.hidden = true; dialog.hidden = true;
+  });
   for (const el of doc.querySelectorAll('*')) {
     el.getClientRects = () => el.closest('[hidden]') ? [] : [{ width: 20, height: 20 }];
     el.checkVisibility = () => !el.closest('[hidden]');
@@ -431,4 +435,33 @@ test('external pages never probe in any mode', async () => {
   for (const mode of ['session', 'profile', 'quota']) {
     assert.equal((await probe({ mode, origin: 'https://muse.ai.example.test' })).requests.length, 0);
   }
+});
+
+test('a settings entry labelled 更多 opens the usage panel', async t => {
+  const panel = settingsPage(t, { entry: 'more' });
+  const { wire, requests } = await probe({ mode: 'quota', doc: panel.doc });
+  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(panel.panel, { opens: 1, closes: 1 });
+  assert.equal(rscReads(requests), 0);
+});
+
+test('the settings shortcut opens the usage panel when no entry button exists', async t => {
+  const panel = settingsPage(t, { entry: 'shortcut' });
+  const { wire, requests } = await probe({ mode: 'quota', doc: panel.doc });
+  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(panel.panel, { opens: 1, closes: 1 });
+  assert.equal(rscReads(requests), 0);
+});
+
+test('a current-agent control inside the hydrated shell supplies identity without the old boot surface', async t => {
+  const doc = page(t, ownControl(), '', 'data-hatch-shell-hydration-state="hydrated"');
+  const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc });
+  assert.deepEqual(identity(wire), { name: '织星', avatar });
+  assert.deepEqual(drawn, ['owned']);
+});
+
+test('a unique tagged control still supplies identity when the page has no shell marker', async t => {
+  const doc = page(t, ownControl(), '', '');
+  const { wire } = await probe({ mode: 'profile', session: assigned, doc });
+  assert.deepEqual(identity(wire), { name: '织星', avatar });
 });
