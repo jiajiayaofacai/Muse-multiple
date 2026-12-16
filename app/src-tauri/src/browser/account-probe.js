@@ -332,7 +332,6 @@
     if (pool.length !== 1) return null;
     return pool[0];
   }
-  }
 
   // Profile: only an explicit current-agent record or a unique owner-labelled control. Independent of the session result.
   // A shell that reports a hydration marker must finish hydrating before its controls can be trusted.
