@@ -38,6 +38,9 @@ pub(crate) struct AccountReport {
     pub profile: &'static str,
     pub quota: &'static str,
     pub quota_remaining_percent: Option<u8>,
+    pub session_message: Option<&'static str>,
+    pub profile_message: Option<&'static str>,
+    pub quota_message: Option<String>,
     pub ok: bool,
     pub failure: Option<&'static str>,
 }
@@ -92,6 +95,10 @@ pub(super) fn entry(index: usize, runtime: &Runtime, step: Option<&'static str>)
         profile: runtime.profile_status,
         quota: state,
         quota_remaining_percent: quota.and_then(|quota| quota.remaining_percent),
+        // Fixed product sentences only; they explain an outcome without carrying any page or account content.
+        session_message: runtime.probe_message,
+        profile_message: runtime.profile_message,
+        quota_message: quota.and_then(|quota| quota.safe_message.clone()),
         ok: failure.is_none(),
         failure,
     }
