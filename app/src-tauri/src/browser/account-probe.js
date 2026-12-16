@@ -305,8 +305,8 @@
   ];
   const AVATAR_EXCLUDED = '[hidden], [inert], [aria-hidden="true"], [data-message-role], [role="log"], [role="listbox"], [role="option"], [data-testid="group-member"], [data-testid="group-members"], [data-testid="hatch-side-chats-panel-shell"], [class*="hatch-chat-groupable-bubble"], .landing-rebus-avatar-slot';
   function domAccountControl(root = document) {
+    const all = [];
     for (const selector of AVATAR_SELECTORS) {
-      const matches = [];
       for (const el of root.querySelectorAll(selector)) {
         if (el.closest(AVATAR_EXCLUDED)) continue;
         const rect = el.getBoundingClientRect?.() || { width: 0, height: 0 };
@@ -315,20 +315,23 @@
         if (!measured && !(el.getClientRects?.().length > 0)) continue;
         const ready = el.tagName === 'IMG' ? el.complete && el.naturalWidth > 0
           : el.tagName === 'VIDEO' ? el.readyState >= 2 && el.videoWidth > 0 : false;
-        if (ready && !matches.includes(el)) matches.push(el);
+        if (ready && !all.includes(el)) all.push(el);
       }
-      // Only a selector with exactly one candidate can be trusted; otherwise try the next one.
-      if (matches.length !== 1) continue;
-      const image = matches[0];
+    }
+    const records = all.map(image => {
       const control = image.closest('button, a, [role="button"], [role="link"], header, nav') || image.parentElement;
       const label = control
         ? [control.getAttribute?.('aria-label'), control.getAttribute?.('title'), control.textContent].map(value => profileName(value)).find(Boolean) || ''
         : '';
-      const url = avatarSource(image.currentSrc || image.src, image.complete);
-      if (!label && !url) continue;
-      return { name: label, url, id: '', image, control, siteOnly: false };
-    }
-    return null;
+      return { name: label, url: avatarSource(image.currentSrc || image.src, image.complete), id: '', image, control, siteOnly: false };
+    }).filter(record => record.name || record.url);
+    if (!records.length) return null;
+    // A named control identifies the account; several named candidates stay ambiguous and are refused.
+    const named = records.filter(record => record.name);
+    const pool = named.length ? named : records;
+    if (pool.length !== 1) return null;
+    return pool[0];
+  }
   }
 
   // Profile: only an explicit current-agent record or a unique owner-labelled control. Independent of the session result.
