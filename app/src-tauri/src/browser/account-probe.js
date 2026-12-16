@@ -287,6 +287,49 @@
     return () => { try { if (root.fetch === wrapped) root.fetch = original; } catch (_) {} };
   }
 
+  // DOM fallback, as the reference switcher does: exactly one loaded avatar in an account-shaped control.
+  const AVATAR_SELECTORS = [
+    '[data-hatch-media-owner="avatar-layer"]',
+    '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) img',
+    '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) video',
+    '[data-hatch-avatar-media-static] img',
+    '[data-hatch-avatar-media-static] video',
+    '[class*="hatch-avatar"] img',
+    '[class*="hatch-avatar"] video',
+    '[data-avatar-parity-side] img',
+    '[data-testid*="avatar" i] img',
+    'header [class*="avatar" i] img',
+    'nav [class*="avatar" i] img',
+    'button[aria-label*="Profile" i] img',
+    'button[aria-label*="Account" i] img',
+  ];
+  const AVATAR_EXCLUDED = '[hidden], [inert], [aria-hidden="true"], [data-message-role], [role="log"], [role="listbox"], [role="option"], [data-testid="group-member"], [data-testid="group-members"], [data-testid="hatch-side-chats-panel-shell"], [class*="hatch-chat-groupable-bubble"], .landing-rebus-avatar-slot';
+  function domAccountControl() {
+    const found = [];
+    for (const selector of AVATAR_SELECTORS) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (el.closest(AVATAR_EXCLUDED)) continue;
+        const rect = el.getBoundingClientRect?.() || { width: 0, height: 0 };
+        const measured = rect.width > 0 || rect.height > 0;
+        if (measured && (rect.width < 16 || rect.height < 16 || rect.width > 520 || Math.abs(rect.width - rect.height) > 64)) continue;
+        if (!measured && !(el.getClientRects?.().length > 0)) continue;
+        const ready = el.tagName === 'IMG' ? el.complete && el.naturalWidth > 0
+          : el.tagName === 'VIDEO' ? el.readyState >= 2 && el.videoWidth > 0 : false;
+        if (ready && !found.includes(el)) found.push(el);
+      }
+    }
+    // No avatar at all, or an ambiguous page: never guess.
+    if (found.length !== 1) return null;
+    const image = found[0];
+    const control = image.closest('button, a, [role="button"], [role="link"], header, nav') || image.parentElement;
+    const label = control
+      ? [control.getAttribute?.('aria-label'), control.getAttribute?.('title'), control.textContent].map(value => profileName(value)).find(Boolean) || ''
+      : '';
+    const url = avatarSource(image.currentSrc || image.src, image.complete);
+    if (!label && !url) return null;
+    return { name: label, url, id: '', image, control, siteOnly: false };
+  }
+
   // Profile: only an explicit current-agent record or a unique owner-labelled control. Independent of the session result.
   // A shell that reports a hydration marker must finish hydrating before its controls can be trusted.
   async function waitForHydration() {
@@ -346,8 +389,16 @@
       if (!profile || profile.siteOnly !== false) { use(api); return; }
       if (!profile.name || !profile.url) use({ ...profile, name: profile.name || api.name, url: profile.url || api.url });
     }
+    // A single loaded avatar in an account-shaped control can still supply what the answers did not.
+    function applyDomIdentity() {
+      const dom = domAccountControl();
+      if (!dom) return;
+      if (!profile || profile.siteOnly !== false) { use(dom); return; }
+      if (!profile.name || !profile.url) use({ ...profile, name: profile.name || dom.name, url: profile.url || dom.url, image: profile.image || dom.image });
+    }
     use(combine(fromSession, control));
     applyApiIdentity();
+    applyDomIdentity();
     if (!profile?.name || !profile.url) {
       // The secondary check is bounded so a slow answer cannot discard already attributable fields.
       const response = await Promise.race([
@@ -366,6 +417,7 @@
         } catch (_) { /* Keep independently confirmed fields, including an in-flight thumbnail. */ }
       }
       applyApiIdentity();
+      applyDomIdentity();
     }
     // Search only owner-scoped controls while the authenticated shell finishes rendering.
     if (document.querySelector(SHELL)) {
@@ -374,6 +426,7 @@
         if (sent || !profilePage()) break;
         use(combine(profile, accountAgentControl()));
         applyApiIdentity();
+        applyDomIdentity();
       }
     }
     await avatarTask;

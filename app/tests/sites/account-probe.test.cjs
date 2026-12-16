@@ -490,3 +490,10 @@ test('an identity recorded while the page loaded supplies the account name and a
   const { wire } = await probe({ mode: 'profile', session: assigned, seededIdentity: { name: '账号丙', url: 'https://image.fbcdn.net/c.png' } });
   assert.deepEqual(identity(wire), { name: '账号丙', avatar });
 });
+
+test('a single loaded avatar in an account control supplies the account name and avatar', async t => {
+  const doc = page(t, `<header><button aria-label="账号甲"><span data-hatch-avatar-host><img id="dom-avatar" data-fixture-src="${face}"></span></button></header>`);
+  const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc });
+  assert.deepEqual(identity(wire), { name: '账号甲', avatar });
+  assert.deepEqual(drawn, ['dom-avatar']);
+});
