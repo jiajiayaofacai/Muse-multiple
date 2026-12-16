@@ -20,7 +20,6 @@ pub(super) const PURPOSE: &str = "background-probe";
 const HOME: &str = "https://muse.ai/";
 const SHELL_ROUTE: &str = "https://muse.ai/thread/new";
 const MUSE_ORIGIN: &str = "https://muse.ai";
-const MUSE_ORIGIN: &str = "https://muse.ai";
 const TAB_LIMIT: usize = 100;
 const LOAD_WAIT: Duration = Duration::from_secs(45);
 const SETTLE: Duration = Duration::from_secs(5);
@@ -214,7 +213,9 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
         if continue_after_session(runtime(app, account).session_status) {
             read_identity_and_quota(app, account, &tab);
             // A landing page never renders the account area; the app route does, so retry there once.
-            if !reads_complete(app, account) && open_shell_route(app, account, &tab) {
+            if runtime(app, account).profile_status != "available"
+                && open_shell_route(app, account, &tab)
+            {
                 thread::sleep(SETTLE);
                 read_identity_and_quota(app, account, &tab);
             }
@@ -253,15 +254,6 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
             },
             QUOTA_ATTEMPTS,
         );
-    }
-
-    fn reads_complete(app: &AppHandle, account: &str) -> bool {
-        let runtime = runtime(app, account);
-        runtime.profile_status == "available"
-            && runtime
-                .quota
-                .as_ref()
-                .is_some_and(|quota| known_quota(quota.state))
     }
 
     fn open_shell_route(app: &AppHandle, account: &str, tab: &str) -> bool {
