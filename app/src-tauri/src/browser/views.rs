@@ -269,12 +269,13 @@ pub(super) fn build_background(
     target: Url,
 ) -> Result<Webview, AppError> {
     let view = build_with_features(app, account, tab, target, None, true)?;
-    // A hidden view still needs a real layout viewport so responsive UI and visibility checks behave like the workspace.
+    // The view keeps a real viewport and stays visible inside the hidden window so the app hydrates and renders;
+    // the parent window is never shown, so nothing appears on screen.
     let bounds = Rect {
-        position: LogicalPosition::new(-10000., -10000.).into(),
+        position: LogicalPosition::new(0., 0.).into(),
         size: LogicalSize::new(1280., 800.).into(),
     };
-    for result in [view.set_bounds(bounds), view.hide()] {
+    for result in [view.set_bounds(bounds), view.show()] {
         if let Err(error) = result {
             let _ = close_inner(app, account, tab, true);
             return Err(AppError::native(error));
@@ -521,6 +522,8 @@ pub(super) fn apply_layout(app: &AppHandle) -> Result<(), AppError> {
             r.snapshot
                 .tabs
                 .iter()
+                // A background probe view keeps its own visibility; the workspace layout never touches it.
+                .filter(|t| t.purpose != super::background::PURPOSE)
                 .map(|t| t.id.clone())
                 .collect::<Vec<_>>(),
             active,
