@@ -47,3 +47,34 @@
 - 继续盲改不可靠。下一步需要**结构化诊断**（只返回计数、布尔与接口 JSON 的顶层键名，不含任何页面内容、
   账号标识或聊天内容），据此再改读取器；或由用户在可见界面下确认一次面板与控件的实际结构。
 - 会话探测不依赖上述读取器，其结论不受影响。
+
+## 6. 账号名称与头像（第二轮）
+
+参考项目方案（只读调研）：
+
+- **Muse Switcher（最新，macOS `MuseScripts.swift`）**：唯一实现账号身份识别的参考项目。
+  - 在页面内包装 `window.fetch`，读取同源 `/api/*` 的 JSON 响应（排除登出、检查点、falco、marketing 与聊天类路径）。
+  - 递归遍历 JSON（深度 ≤ 10），跳过消息/会话/集成/邮箱等子树；只认「像账号」的节点
+    （含 `user_id` / `viewer_id` / `subscription` / `is_authenticated` 等键）。
+  - 从这类节点取名称（`display_name` / `displayName` / `full_name` / `username` / `preferred_username`）
+    与头像（`avatar_url` / `picture`）。
+  - 主动调用 `POST /api/auth/check`，必要时通过 Turbopack 运行时调用资料类 Server Action。
+  - DOM 头像兜底：`[data-hatch-media-owner="avatar-layer"]`、`[data-hatch-avatar-host] …` 等选择器。
+- **Muse Panel / Muse2API**：不读取账号名称与头像（Panel 用本地别名，iOS 徽标用本地首字母）；
+  额度走设置面板 DOM，Muse2API 另读 `/api/session` 的 `status` / `vm_state`。
+
+本项目已按该方案实现（`account-probe.js` + `account-identity.js`）：
+
+- 探测视图在页面脚本之前注入 `account-identity.js`，记录页面自身 API 响应里的账号名称与头像；
+- 资料探测另外读取 `/api/session`、`/api/auth/check`，并在探测窗口内继续监听同源 `/api/*` 响应；
+- 只接受「像账号」的节点，跳过聊天回合、成员、已保存账号与第三方集成；不读取凭据或消息内容；
+- API 身份只补齐可归属记录缺失的字段，不覆盖已有的当前智能体记录。
+
+验证：`cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test`（124）通过；
+站点测试 72 通过（账号探测 30，本轮新增 4 条）。
+
+真实账号结果（Release `2d6eca0`，6 个账号）：会话 6/6 confirmed；**名称与头像仍为 `missing`**，额度仍为 `unknown`。
+即：当前 Muse 页面在隐藏视图下没有产生包含账号节点的同源 `/api/*` JSON 响应，或其字段名不在参考项目的键集合内。
+
+下一步（需用户确认）：加一个**结构化诊断**——只记录页面实际请求的 `/api/*` 路径名与 JSON 顶层键名
+（不含任何值、账号标识或聊天内容），据此确定真实字段后再改读取器。
