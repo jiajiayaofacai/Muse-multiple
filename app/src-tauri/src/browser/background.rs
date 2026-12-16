@@ -17,7 +17,8 @@ pub(crate) const FLAG: &str = "--probe-all";
 pub(crate) const REPORT_FILE: &str = "background-probe-report.json";
 pub(super) const PURPOSE: &str = "background-probe";
 
-const HOME: &str = "https://muse.ai/";
+// The reference service navigates to this route to reach the app shell; the root page can stay on a landing view.
+const HOME: &str = "https://muse.ai/thread/new";
 const MUSE_ORIGIN: &str = "https://muse.ai";
 const TAB_LIMIT: usize = 100;
 const LOAD_WAIT: Duration = Duration::from_secs(45);

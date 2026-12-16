@@ -313,7 +313,8 @@
         const measured = rect.width > 0 || rect.height > 0;
         if (measured && (rect.width < 16 || rect.height < 16 || rect.width > 520 || Math.abs(rect.width - rect.height) > 64)) continue;
         if (!measured && !(el.getClientRects?.().length > 0)) continue;
-        const ready = el.tagName === 'IMG' ? el.complete && el.naturalWidth > 0
+        const trusted = avatarSource(el.currentSrc || el.src, false);
+        const ready = el.tagName === 'IMG' ? (trusted || (el.complete && el.naturalWidth > 0))
           : el.tagName === 'VIDEO' ? el.readyState >= 2 && el.videoWidth > 0 : false;
         if (ready && !all.includes(el)) all.push(el);
       }
