@@ -290,6 +290,9 @@
   async function readProfile() {
     if (!profilePage()) return send('muse-profile', emptyProfile('login-surface'));
     const identity = { name: '', url: '' };
+    // The page's own load-time answers were recorded by the injected identity hook; validate them here.
+    const seeded = (typeof window !== 'undefined' && window.__museAccountIdentity) || null;
+    if (seeded) { identity.name = profileName(seeded.name); identity.url = avatarSource(seeded.url); }
     const stopWatching = watchAccountResponses(identity);
     let assigned = null;
     let network = false;

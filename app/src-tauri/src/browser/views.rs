@@ -308,6 +308,12 @@ fn build_with_features(
         .data_directory(directory)
         .focused(false)
         .disable_drag_drop_handler();
+    // A background probe view records the account identity from the page's own API answers from the start.
+    let builder = if background {
+        builder.initialization_script(include_str!("account-identity.js"))
+    } else {
+        builder
+    };
     let account_proxy = crate::feature_store::proxy_url_for_account(app, account, Some(tab))?;
     let has_account_proxy = account_proxy.is_some();
     let builder = match account_proxy {

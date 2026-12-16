@@ -87,7 +87,7 @@ function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = f
 
 async function probe({ mode = 'session', session = defaultSession, sessionError = false, sessionHang = false, auth = { ok: true },
   imageError = false, origin = 'https://muse.ai', pathname = '/', doc = null, subscription = { usage: { percentUsed: 63 } },
-  withAction = true, home = 200, timeout = false, slowMs = 0, scale = 0 } = {}) {
+  withAction = true, home = 200, timeout = false, slowMs = 0, scale = 0, seededIdentity = null } = {}) {
   const requests = [];
   const replies = [];
   const drawn = [];
@@ -98,6 +98,7 @@ async function probe({ mode = 'session', session = defaultSession, sessionError 
   const next = vm.runInNewContext(script, {
     URL, URLSearchParams, AbortController, Blob, KeyboardEvent: doc?.defaultView?.KeyboardEvent,
     performance: { getEntriesByType: () => [{ name: `https://muse.ai${asset}` }] },
+    window: seededIdentity ? { __museAccountIdentity: seededIdentity } : undefined,
     setTimeout: timers, clearTimeout,
     location: { origin, pathname, set href(value) { replies.push(new URL(value)); } },
     document: doc ? {
@@ -483,4 +484,9 @@ test('integrations and chat turns never supply account identity', async () => {
     messages: [{ user_id: 2, display_name: '聊天对象', avatar_url: 'https://image.fbcdn.net/m.png' }] };
   const { wire } = await probe({ mode: 'profile', session, auth: { ok: true } });
   assert.deepEqual(identity(wire), { name: '', avatar: '' });
+});
+
+test('an identity recorded while the page loaded supplies the account name and avatar', async () => {
+  const { wire } = await probe({ mode: 'profile', session: assigned, seededIdentity: { name: '账号丙', url: 'https://image.fbcdn.net/c.png' } });
+  assert.deepEqual(identity(wire), { name: '账号丙', avatar });
 });
