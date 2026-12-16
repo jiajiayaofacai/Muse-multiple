@@ -78,3 +78,20 @@
 
 下一步（需用户确认）：加一个**结构化诊断**——只记录页面实际请求的 `/api/*` 路径名与 JSON 顶层键名
 （不含任何值、账号标识或聊天内容），据此确定真实字段后再改读取器。
+
+## 7. 结构化诊断结果（第三轮，Release `82a567d`）
+
+- 注入钩子确认生效（`identityHook: true`），但页面自身在隐藏视图下**没有发起任何同源 `/api/*` 请求**；
+  记录到的两个路径都是探测自己发的：`/api/session`、`/api/auth/check`。
+- `/api/session` 顶层键：`status, cvm_eligibility, vm_selection, vm_id, endpoint_url, vm_name, vm_state,
+  vm_type, replaced_vm_id, migration_state, replace_attempt_id, vm_state_source, vms`。
+- `/api/auth/check` 顶层键：`ok, access_token, session_binding_id, viewer_id, outcome`。
+- 两个响应都不含名称或头像字段；`viewer_id` 只是账号标识（`access_token` 仅记录键名，未读取值）。
+- 参考项目的 DOM 头像选择器（`[data-hatch-media-owner="avatar-layer"]`、`[data-hatch-avatar-host] img/video`、
+  `[class*="hatch-avatar"]`、`[data-testid*="avatar"]`、`header/nav [class*="avatar"]`、
+  `button[aria-label*=Profile|Account] img`）在真实页面上没有唯一候选。
+- 结论：当前 Muse 页面在后台隐藏视图下既不请求账号资料，也没有可归属的头像控件，
+  因此**名称与头像无法从页面侧取得**；会话探测结论不受影响（6/6 confirmed）。
+
+下一步可选：把诊断扩展为记录任意来源的请求 URL（只记录 origin + 路径名）并统计页面中带 avatar 类名/属性的元素数量，
+以判断资料是否来自其他域、或需要用户交互后才加载。
