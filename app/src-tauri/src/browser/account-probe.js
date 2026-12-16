@@ -196,6 +196,87 @@
     finally { bitmap?.close(); }
   }
 
+  // Account identity: the signed-in account's own display name and avatar. Chat turns, participants and
+  // third-party integrations are never inspected, and no credential or message content is read.
+  const IDENTITY_NAME_KEYS = ['display_name', 'displayName', 'full_name', 'fullName', 'username', 'user_name', 'userName', 'preferred_username'];
+  const IDENTITY_AVATAR_KEYS = ['avatar_url', 'avatarUrl', 'picture', 'profile_picture_url', 'profilePictureUrl', 'profile_pic_url'];
+  const IDENTITY_SKIP_KEYS = new Set([
+    'messages', 'message', 'conversation', 'conversations', 'turns', 'history', 'content', 'contents',
+    'prompt', 'prompts', 'choices', 'parts', 'examples', 'samples', 'suggestions', 'tool_calls', 'toolCalls', 'delta', 'deltas',
+    'integrations', 'integration', 'connectors', 'connector', 'connected_accounts', 'connectedAccounts',
+    'linked_accounts', 'linkedAccounts', 'third_party_accounts', 'thirdPartyAccounts',
+    'oauth_accounts', 'oauthAccounts', 'external_accounts', 'externalAccounts',
+    'mailboxes', 'mailbox', 'mail_accounts', 'mailAccounts', 'gmail', 'smtp', 'imap',
+    'connections', 'connection', 'apps', 'tools', 'plugins', 'mcp', 'mcp_servers', 'mcpServers',
+    'channels', 'channel', 'webhooks', 'recipients', 'senders', 'emails', 'from', 'to', 'cc', 'bcc',
+    'members', 'member', 'participants', 'group_members', 'groupMembers', 'chat', 'chats', 'saved_accounts', 'savedAccounts', 'agents',
+  ]);
+  const INTEGRATION_VALUE = /gmail|outlook|imap|smtp|oauth|connector|integration|mcp|calendar|drive|slack|notion|github|discord|telegram|whatsapp|mailbox|mail_account|email_tool/i;
+  function integrationNode(node) {
+    if ('provider' in node || 'provider_id' in node || 'providerId' in node || 'connector_id' in node || 'connectorId' in node ||
+        'integration_id' in node || 'integrationId' in node || 'oauth_provider' in node || 'oauthProvider' in node ||
+        'scopes' in node || 'smtp_host' in node || 'imap_host' in node || 'mailbox_id' in node || 'mailboxId' in node ||
+        'mcp_server' in node || 'mcpServer' in node || 'connection_id' in node || 'connectionId' in node) return true;
+    for (const key of ['type', 'kind', 'service', 'app', 'source', 'tool', 'tool_name', 'toolName', 'connector', 'integration']) {
+      if (typeof node[key] === 'string' && INTEGRATION_VALUE.test(node[key])) return true;
+    }
+    return false;
+  }
+  function accountNode(node) {
+    return 'user_id' in node || 'userId' in node || 'viewer_id' in node || 'viewerId' in node ||
+      'subscription' in node || 'subscriptionType' in node || 'subscription_type' in node ||
+      'is_authenticated' in node || 'authenticated' in node;
+  }
+  function collectIdentity(node, depth, found) {
+    if (!node || typeof node !== 'object' || depth > 8) return;
+    if (Array.isArray(node)) { for (let i = 0; i < node.length && i < 20; i++) collectIdentity(node[i], depth + 1, found); return; }
+    if (integrationNode(node)) return;
+    if (accountNode(node)) {
+      if (!found.name) for (const key of IDENTITY_NAME_KEYS) { const value = profileName(node[key]); if (value) { found.name = value; break; } }
+      if (!found.url) for (const key of IDENTITY_AVATAR_KEYS) { const value = avatarSource(node[key]); if (value) { found.url = value; break; } }
+    }
+    const keys = Object.keys(node);
+    for (let i = 0; i < keys.length && i < 40; i++) {
+      const key = keys[i];
+      if (IDENTITY_SKIP_KEYS.has(key)) continue;
+      const value = node[key];
+      if (value && typeof value === 'object') collectIdentity(value, depth + 1, found);
+    }
+  }
+  function collectIdentityFromText(text, found) {
+    if (typeof text !== 'string' || text.length < 2 || text.length > 180000) return;
+    try { collectIdentity(JSON.parse(text), 0, found); return; } catch (_) { /* Not one JSON document. */ }
+    for (const line of text.split('\n').slice(0, 400)) {
+      const start = line.search(/[[{]/);
+      if (start < 0) continue;
+      try { collectIdentity(JSON.parse(line.slice(start)), 0, found); } catch (_) { /* Non-data row. */ }
+    }
+  }
+  // Same-origin API answers the app fetches itself; chat and file endpoints are never read.
+  const IDENTITY_CHAT_PATH = /^\/api\/(?:chat|messages|conversations|threads|upload|files)\b/i;
+  function watchAccountResponses(found) {
+    const root = typeof window !== 'undefined' ? window : globalThis;
+    const original = root && root.fetch;
+    if (typeof original !== 'function') return () => {};
+    const wrapped = function (...args) {
+      const result = original.apply(this, args);
+      try {
+        const input = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+        const url = new URL(input || '', location.origin);
+        if (url.origin === location.origin && url.pathname.startsWith('/api/') && !IDENTITY_CHAT_PATH.test(url.pathname)) {
+          Promise.resolve(result).then(response => {
+            const type = response.headers?.get?.('content-type') || '';
+            if (!response.ok || !type.includes('json')) return;
+            response.clone().text().then(text => collectIdentityFromText(text, found)).catch(() => {});
+          }).catch(() => {});
+        }
+      } catch (_) { /* Never disturb the page's own request. */ }
+      return result;
+    };
+    root.fetch = wrapped;
+    return () => { try { if (root.fetch === wrapped) root.fetch = original; } catch (_) {} };
+  }
+
   // Profile: only an explicit current-agent record or a unique owner-labelled control. Independent of the session result.
   // A shell that reports a hydration marker must finish hydrating before its controls can be trusted.
   async function waitForHydration() {
@@ -208,15 +289,22 @@
 
   async function readProfile() {
     if (!profilePage()) return send('muse-profile', emptyProfile('login-surface'));
+    const identity = { name: '', url: '' };
+    const stopWatching = watchAccountResponses(identity);
     let assigned = null;
     let network = false;
     try {
       const response = await request('/api/session');
-      if (response.status === 401) return send('muse-profile', emptyProfile('profile-unauthorized'));
-      if (response.ok) { try { assigned = await response.json(); } catch (_) { assigned = null; } }
+      if (response.status === 401) { stopWatching(); return send('muse-profile', emptyProfile('profile-unauthorized')); }
+      if (response.ok) {
+        try { assigned = await response.json(); } catch (_) { assigned = null; }
+        if (assigned) collectIdentity(assigned, 0, identity);
+      }
     } catch (_) { network = true; }
-    if (sent) return;
+    if (sent) { stopWatching(); return; }
     const fromSession = assigned && profileFromBody(assigned);
+    const apiRecord = () => (identity.name || identity.url
+      ? { name: identity.name, url: identity.url, id: '', image: null, control: null, siteOnly: false } : null);
     await waitForHydration();
     let control = accountAgentControl();
     let profile = null;
@@ -238,23 +326,33 @@
         if (!sent && profile.url === next.url && png) avatar = png;
       });
     }
+    // The account node only fills what an attributable record is still missing; it never overrides one.
+    function applyApiIdentity() {
+      const api = apiRecord();
+      if (!api) return;
+      if (!profile || profile.siteOnly !== false) { use(api); return; }
+      if (!profile.name || !profile.url) use({ ...profile, name: profile.name || api.name, url: profile.url || api.url });
+    }
     use(combine(fromSession, control));
+    applyApiIdentity();
     if (!profile?.name || !profile.url) {
       // The secondary check is bounded so a slow answer cannot discard already attributable fields.
       const response = await Promise.race([
         request('/api/auth/check', { method: 'POST', headers: { Accept: 'application/json' } }).catch(() => null),
         sleep(3000).then(() => null),
       ]);
-      if (response?.status === 401) return send('muse-profile', emptyProfile('profile-unauthorized'));
+      if (response?.status === 401) { stopWatching(); return send('muse-profile', emptyProfile('profile-unauthorized')); }
       if (response?.ok) {
         try {
           const body = await response.json();
+          if (body && typeof body === 'object') collectIdentity(body, 0, identity);
           if (body?.ok === true && !sent && profilePage()) {
             const checked = combine(combine(fromSession, profileFromBody(body)), control || accountAgentControl());
             if (checked?.name || checked?.url) use(checked);
           }
         } catch (_) { /* Keep independently confirmed fields, including an in-flight thumbnail. */ }
       }
+      applyApiIdentity();
     }
     // Search only owner-scoped controls while the authenticated shell finishes rendering.
     if (document.querySelector(SHELL)) {
@@ -262,14 +360,16 @@
         await sleep(120);
         if (sent || !profilePage()) break;
         use(combine(profile, accountAgentControl()));
+        applyApiIdentity();
       }
     }
     await avatarTask;
     if (sent) return;
-    if (!profilePage()) return send('muse-profile', emptyProfile('login-surface'));
+    if (!profilePage()) { stopWatching(); return send('muse-profile', emptyProfile('login-surface')); }
     const detail = !currentAgent && (name || avatar) ? 'site-only' : avatarExpected && !avatar ? 'avatar-unreadable'
       : !name && !avatar ? (network ? 'profile-network' : 'profile-missing') : !name || !avatar ? 'profile-partial' : 'complete';
     const agent = currentAgent && (name || avatar);
+    stopWatching();
     send('muse-profile', { detail, name: agent ? '' : name, avatar: agent ? '' : avatar, agentName: agent ? name : '', agentAvatar: agent ? avatar : '' });
   }
 

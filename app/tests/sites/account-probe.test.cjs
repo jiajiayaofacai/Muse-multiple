@@ -225,15 +225,16 @@ test('profile probe diagnostics distinguish missing, partial, site-only, unreada
   assert.deepEqual(hung.wire, { ...emptyProfile, detail: 'profile-timeout' });
 });
 
-test('only the singleton agent of the current status response supplies identity; never a viewer, peer or saved account', async () => {
+test('the current agent record wins; peers and saved accounts never supply account data', async () => {
   const unrelated = { user: viewer, viewer, user_id: 'human', name: viewer.display_name, picture: viewer.avatar_url,
     chat: { agent: viewer }, members: [{ agent: viewer }], saved_accounts: [{ current_agent: viewer }] };
   const { wire, requests } = await probe({ mode: 'profile', session: { ...assigned, ...unrelated, muse_profile: viewer,
     data: { current_agent: { display_name: ' 织星 ', avatar_url: face } } } });
   assert.deepEqual(identity(wire), { name: '织星', avatar });
   assert.deepEqual(requests.filter(r => r.options.credentials === 'omit').map(r => r.url.href), [face]);
-  const onlyViewer = await probe({ mode: 'profile', session: { ...assigned, ...unrelated }, auth: { ok: true, data: unrelated } });
-  assert.deepEqual(identity(onlyViewer.wire), { name: '', avatar: '' });
+  // The signed-in account node still supplies its own avatar; chat members and saved accounts never do.
+  const onlyAccount = await probe({ mode: 'profile', session: { ...assigned, ...unrelated }, auth: { ok: true, data: unrelated } });
+  assert.deepEqual(identity(onlyAccount.wire), { name: '', avatar });
 });
 
 test('explicit current IDs take precedence over mismatched agent records and tagged human profiles', async () => {
@@ -464,4 +465,22 @@ test('a unique tagged control still supplies identity when the page has no shell
   const doc = page(t, ownControl(), '', '');
   const { wire } = await probe({ mode: 'profile', session: assigned, doc });
   assert.deepEqual(identity(wire), { name: '织星', avatar });
+});
+
+test('an account node in the session answer supplies the account name and avatar', async () => {
+  const { wire } = await probe({ mode: 'profile', session: { ...assigned, account: { user_id: 42, display_name: '账号甲', avatar_url: 'https://image.fbcdn.net/a.png' } } });
+  assert.deepEqual(identity(wire), { name: '账号甲', avatar });
+});
+
+test('the auth check answer can supply the account identity', async () => {
+  const { wire } = await probe({ mode: 'profile', session: assigned, auth: { ok: true, account: { viewer_id: 7, displayName: '账号乙', picture: 'https://image.fbcdn.net/b.png' } } });
+  assert.deepEqual(identity(wire), { name: '账号乙', avatar });
+});
+
+test('integrations and chat turns never supply account identity', async () => {
+  const session = { ...assigned,
+    integrations: [{ user_id: 1, display_name: 'Gmail 账号', avatar_url: 'https://image.fbcdn.net/g.png' }],
+    messages: [{ user_id: 2, display_name: '聊天对象', avatar_url: 'https://image.fbcdn.net/m.png' }] };
+  const { wire } = await probe({ mode: 'profile', session, auth: { ok: true } });
+  assert.deepEqual(identity(wire), { name: '', avatar: '' });
 });
