@@ -59,6 +59,14 @@ pub struct MuseProfile {
     pub avatar_data_url: Option<String>,
 }
 
+/// Structural diagnostic of one probe view: API path names and JSON key names only, never values.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiDiagnostic {
+    pub paths: Vec<String>,
+    pub keys: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Runtime {

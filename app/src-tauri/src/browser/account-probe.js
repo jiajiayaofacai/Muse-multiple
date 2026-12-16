@@ -1,6 +1,6 @@
 (async (nonce, mode) => {
   const origin = 'https://muse.ai';
-  if (location.origin !== origin || !['session', 'profile', 'quota'].includes(mode)) return;
+  if (location.origin !== origin || !['session', 'profile', 'quota', 'diagnose'].includes(mode)) return;
   const controller = new AbortController();
   const request = (path, options = {}) => fetch(new URL(path, origin), {
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal, ...options,
@@ -24,8 +24,17 @@
   const timer = setTimeout(() => {
     if (mode === 'session') send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-timeout' });
     else if (mode === 'profile') send('muse-profile', emptyProfile('profile-timeout'));
+    else if (mode === 'diagnose') send('muse-diag', { paths: '', keys: '' });
     else send('muse-quota', unknownQuota('timeout'));
-  }, { session: 10000, profile: 12000, quota: 20000 }[mode]);
+  }, { session: 10000, profile: 12000, quota: 20000, diagnose: 8000 }[mode]);
+
+  if (mode === 'diagnose') {
+    // Structural diagnostic only: which same-origin API paths the page used and the key names of their JSON answers.
+    const diag = (typeof window !== 'undefined' && window.__museAccountDiagnostic) || { paths: [], keys: [] };
+    const clean = list => (Array.isArray(list) ? list : []).filter(v => typeof v === 'string' && /^[A-Za-z0-9_./-]{1,64}$/.test(v)).slice(0, 40).join(',');
+    send('muse-diag', { paths: clean(diag.paths), keys: clean(diag.keys) });
+    return;
+  }
 
   function profilePage() {
     return location.origin === origin && !/(?:^|\/)(?:log-?in|sign-?in|sign-?up|log-?out|auth|oauth2?)(?:\/|$)/i.test(location.pathname) &&

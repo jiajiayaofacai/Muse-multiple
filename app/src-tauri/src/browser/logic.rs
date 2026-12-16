@@ -412,6 +412,38 @@ pub(super) fn parse_profile_probe_url(input: &str) -> Option<ProfileProbeResult>
     })
 }
 
+pub(super) struct DiagResult {
+    pub paths: Vec<String>,
+    pub keys: Vec<String>,
+}
+
+/// Only API path names and JSON key names may travel through this receipt; nothing else is accepted.
+pub(super) fn parse_diag_url(input: &str) -> Option<DiagResult> {
+    let (_nonce, values) = probe_fields(input, "muse-diag", 2)?;
+    let split = |raw: &str| {
+        raw.split(',')
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let paths = split(values.get("paths")?);
+    let keys = split(values.get("keys")?);
+    if paths.len() > 40 || keys.len() > 40 {
+        return None;
+    }
+    let paths_ok = paths.iter().all(|path| {
+        path.len() <= 64
+            && path.starts_with("/api/")
+            && path
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/_.-".contains(c))
+    });
+    let keys_ok = keys
+        .iter()
+        .all(|key| key.len() <= 64 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    (paths_ok && keys_ok).then_some(DiagResult { paths, keys })
+}
+
 pub(super) fn validated_avatar(input: &str) -> Option<String> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     if input.len() > 10_000 {
@@ -984,6 +1016,37 @@ mod background_probe_tests {
         assert_eq!(
             with_background_probe(proxy, true).unwrap(),
             format!("--proxy-server=http://proxy.example:80 {BACKGROUND_PROBE_ARGS}")
+        );
+    }
+}
+
+#[cfg(test)]
+mod diag_tests {
+    use super::*;
+
+    #[test]
+    fn a_diagnostic_receipt_carries_only_path_and_key_names() {
+        let nonce = uuid::Uuid::new_v4().to_string();
+        let parsed = parse_diag_url(&format!(
+            "muse-diag://result/{nonce}?paths=/api/session,/api/auth/check&keys=status,vm_state"
+        ))
+        .unwrap();
+        assert_eq!(parsed.paths, vec!["/api/session", "/api/auth/check"]);
+        assert_eq!(parsed.keys, vec!["status", "vm_state"]);
+        assert!(
+            parse_diag_url(&format!(
+                "muse-diag://result/{nonce}?paths=https://evil.test&keys=a"
+            ))
+            .is_none()
+        );
+        assert!(
+            parse_diag_url(&format!(
+                "muse-diag://result/{nonce}?paths=/api/session&keys=display name"
+            ))
+            .is_none()
+        );
+        assert!(
+            parse_diag_url("muse-diag://result/not-a-uuid?paths=/api/session&keys=a").is_none()
         );
     }
 }

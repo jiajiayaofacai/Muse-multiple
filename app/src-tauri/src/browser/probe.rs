@@ -82,3 +82,18 @@ pub(super) fn probe(
     });
     Ok(())
 }
+
+/// A structural diagnostic of what the page itself requested: path names and key names only.
+pub(super) fn diagnose(app: &AppHandle, account: &str, tab: &str) -> Result<(), AppError> {
+    let view = views::get(app, account, tab)?;
+    let current = view.url().map_err(AppError::native)?;
+    if current.origin().ascii_serialization() != "https://muse.ai" {
+        return Err(AppError::new(
+            "probe_wrong_page",
+            "请先在该账号打开 Muse 主站标签",
+        ));
+    }
+    let nonce = Uuid::new_v4().to_string();
+    view.eval(format!("{SCRIPT}('{nonce}', 'diagnose');"))
+        .map_err(AppError::native)
+}

@@ -6,6 +6,10 @@
   if (location.origin !== 'https://muse.ai' || window.__museAccountIdentityHook) return;
   window.__museAccountIdentityHook = true;
   const found = (window.__museAccountIdentity = { name: '', url: '' });
+  // Structural diagnostic: API path names and top-level JSON key names only, never values.
+  const diag = (window.__museAccountDiagnostic = { paths: [], keys: [] });
+  const note = (list, value) => { if (typeof value === 'string' && value && list.length < 40 && !list.includes(value)) list.push(value); };
+  const noteKeys = node => { if (node && typeof node === 'object' && !Array.isArray(node)) for (const key of Object.keys(node).slice(0, 40)) note(diag.keys, key); };
   const NAME_KEYS = ['display_name', 'displayName', 'full_name', 'fullName', 'username', 'user_name', 'userName', 'preferred_username'];
   const AVATAR_KEYS = ['avatar_url', 'avatarUrl', 'picture', 'profile_picture_url', 'profilePictureUrl', 'profile_pic_url'];
   const SKIP_KEYS = new Set([
@@ -56,11 +60,11 @@
   }
   function fromText(body) {
     if (typeof body !== 'string' || body.length < 2 || body.length > 180000) return;
-    try { collect(JSON.parse(body), 0); return; } catch (_) { /* Not one JSON document. */ }
+    try { const parsed = JSON.parse(body); noteKeys(parsed); collect(parsed, 0); return; } catch (_) { /* Not one JSON document. */ }
     for (const line of body.split('\n').slice(0, 400)) {
       const start = line.search(/[[{]/);
       if (start < 0) continue;
-      try { collect(JSON.parse(line.slice(start)), 0); } catch (_) { /* Non-data row. */ }
+      try { const parsed = JSON.parse(line.slice(start)); noteKeys(parsed); collect(parsed, 0); } catch (_) { /* Non-data row. */ }
     }
   }
   const original = window.fetch;
@@ -70,6 +74,7 @@
     try {
       const input = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
       const url = new URL(input || '', location.origin);
+      if (url.origin === location.origin && url.pathname.startsWith('/api/')) note(diag.paths, url.pathname);
       if (url.origin === location.origin && url.pathname.startsWith('/api/') && !CHAT_PATH.test(url.pathname)) {
         Promise.resolve(result).then(response => {
           const type = response.headers?.get?.('content-type') || '';

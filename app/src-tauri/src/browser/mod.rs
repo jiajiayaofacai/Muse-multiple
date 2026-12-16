@@ -76,6 +76,7 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         registry: Mutex::new(registry),
         operation: Mutex::new(()),
         feature_store: Mutex::new(()),
+        api_diagnostic: Mutex::new(model::ApiDiagnostic::default()),
     });
     let window = app
         .get_window("shell")

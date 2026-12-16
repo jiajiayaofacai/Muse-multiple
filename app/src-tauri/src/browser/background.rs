@@ -1,7 +1,8 @@
 //! Serial background probe for every account: hidden views, no UI, redacted report.
 use super::{
     Action, AppError,
-    model::{LoadState, Runtime, Tab},
+    model::{ApiDiagnostic, LoadState, Runtime, Tab},
+    probe,
     registry::{self, BrowserState, Registry},
     views,
 };
@@ -41,6 +42,8 @@ pub(crate) struct AccountReport {
     pub session_message: Option<&'static str>,
     pub profile_message: Option<&'static str>,
     pub quota_message: Option<String>,
+    pub api_paths: Vec<String>,
+    pub json_keys: Vec<String>,
     pub ok: bool,
     pub failure: Option<&'static str>,
 }
@@ -99,6 +102,8 @@ pub(super) fn entry(index: usize, runtime: &Runtime, step: Option<&'static str>)
         session_message: runtime.probe_message,
         profile_message: runtime.profile_message,
         quota_message: quota.and_then(|quota| quota.safe_message.clone()),
+        api_paths: Vec::new(),
+        json_keys: Vec::new(),
         ok: failure.is_none(),
         failure,
     }
@@ -185,6 +190,9 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
         Ok(tab) => tab,
         Err(_) => return entry(index, &runtime(app, account), Some("view_open_failed")),
     };
+    if let Ok(mut slot) = app.state::<BrowserState>().api_diagnostic.lock() {
+        *slot = ApiDiagnostic::default();
+    }
     let mut step = wait_for_page(app, &tab).err();
     if step.is_none() {
         // The single-page app keeps hydrating after the load event; the page script waits for its own controls.
@@ -214,11 +222,35 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
             );
         }
     }
+    let diagnostic = collect_diagnostic(app, account, &tab);
     settle_profile_write(app, account);
     if views::close(app, account, &tab).is_err() {
         step = step.or(Some("view_close_failed"));
     }
-    entry(index, &runtime(app, account), step)
+    let mut report = entry(index, &runtime(app, account), step);
+    report.api_paths = diagnostic.paths;
+    report.json_keys = diagnostic.keys;
+    report
+}
+
+/// Ask the page which same-origin API paths it used and the key names of their answers; names only.
+fn collect_diagnostic(app: &AppHandle, account: &str, tab: &str) -> ApiDiagnostic {
+    if probe::diagnose(app, account, tab).is_err() {
+        return ApiDiagnostic::default();
+    }
+    let state = app.state::<BrowserState>();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let current = state
+            .api_diagnostic
+            .lock()
+            .map(|slot| slot.clone())
+            .unwrap_or_default();
+        if !current.paths.is_empty() || !current.keys.is_empty() || Instant::now() >= deadline {
+            return current;
+        }
+        thread::sleep(POLL);
+    }
 }
 
 fn session_action(account: &str, tab: &str) -> Action {

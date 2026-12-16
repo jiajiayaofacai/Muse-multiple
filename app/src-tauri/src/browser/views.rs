@@ -365,6 +365,16 @@ fn build_with_features(
                 }
                 return false;
             }
+            if target.scheme() == "muse-diag" {
+                if let Some(result) = logic::parse_diag_url(target.as_str())
+                    && let Ok(mut slot) =
+                        navigation_app.state::<BrowserState>().api_diagnostic.lock()
+                {
+                    slot.paths = result.paths;
+                    slot.keys = result.keys;
+                }
+                return false;
+            }
             let mut allowed = url(target.as_str()).is_ok();
             update(
                 &navigation_app,

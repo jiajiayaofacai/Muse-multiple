@@ -19,6 +19,7 @@ pub(super) struct BrowserState {
     // Never hold the registry mutex while entering a native API (callbacks may reenter).
     pub operation: Mutex<()>,
     pub feature_store: Mutex<()>,
+    pub api_diagnostic: Mutex<ApiDiagnostic>,
 }
 
 struct PendingAgentProfile {
@@ -912,6 +913,7 @@ mod tests {
             registry: Mutex::new(r),
             operation: Mutex::new(()),
             feature_store: Mutex::new(()),
+            api_diagnostic: Mutex::new(ApiDiagnostic::default()),
         }
     }
 
