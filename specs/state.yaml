@@ -1,6 +1,6 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-15"
+updated_at: "2026-12-16"
 active_flow: fix_bug
 active_bug_id: BUG-2026-12-13T193135
 bug_cycle:
@@ -10,17 +10,19 @@ active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: aa6160165b94e1e1a453aa023d18ef80c12255ac
+  hash: 3b2c1ae1fe74eca62c43864fd68ddfbc2d95ff22
   hash_basis: last_product_commit_documentation_pending
-  remote_product_head: aa6160165b94e1e1a453aa023d18ef80c12255ac
-  remote_verified_at: "2026-12-15"
-  remote_evidence: push-e9e182a-and-ls-remote-exact-match-includes-aa61601
+  remote_product_head: pending-push-of-3b2c1ae
+  remote_verified_at: "2026-12-16"
+  remote_evidence: pending-push-verification
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: probe-split-aa61601-synthetic-gates-passed-real-Muse-unverified
+  status: background-probe-real-sessions-6-of-6-confirmed-profile-and-quota-unmatched
+  background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
+  background_probe_real: session-confirmed-6-of-6; profile-missing-6; quota-unsupported-6; see-verifications/background-probe-2026-12-16.md
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
   feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
