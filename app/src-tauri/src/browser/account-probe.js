@@ -425,8 +425,13 @@
     // The account control often only renders once a panel is open; read it there, then close the panel again.
     if (!sent && (!profile?.name || !profile.url) && await openPanel()) {
       const dialog = panelDialogs().at(-1);
-      const panelIdentity = dialog ? domAccountControl(dialog) : null;
-      if (panelIdentity) use(panelIdentity);
+      // The panel renders its account area a moment after it opens; keep looking while it settles.
+      for (let i = 0; i < 8 && !sent && (!profile?.name || !profile.url); i++) {
+        const panelIdentity = dialog ? domAccountControl(dialog) : null;
+        if (panelIdentity) { use(panelIdentity); break; }
+        use(combine(profile, accountAgentControl()));
+        await sleep(300);
+      }
       closeSettings();
     }
     // Search only owner-scoped controls while the authenticated shell finishes rendering.
