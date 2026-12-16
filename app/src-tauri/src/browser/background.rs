@@ -213,7 +213,12 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
         if continue_after_session(runtime(app, account).session_status) {
             read_identity_and_quota(app, account, &tab);
             // A landing page never renders the account area; the app route does, so retry there once.
-            if runtime(app, account).profile_status != "available"
+            let state = runtime(app, account);
+            let quota_known = state
+                .quota
+                .as_ref()
+                .is_some_and(|quota| known_quota(quota.state));
+            if (state.profile_status != "available" || !quota_known)
                 && open_shell_route(app, account, &tab)
             {
                 thread::sleep(SETTLE);
