@@ -22,6 +22,9 @@ const MUSE_ORIGIN: &str = "https://muse.ai";
 const TAB_LIMIT: usize = 100;
 const LOAD_WAIT: Duration = Duration::from_secs(45);
 const SETTLE: Duration = Duration::from_secs(5);
+const RETRY_WAIT: Duration = Duration::from_secs(4);
+const PROFILE_ATTEMPTS: u32 = 3;
+const QUOTA_ATTEMPTS: u32 = 3;
 const SESSION_WAIT: Duration = Duration::from_secs(20);
 const PROFILE_WAIT: Duration = Duration::from_secs(25);
 const SAVE_WAIT: Duration = Duration::from_secs(10);
@@ -207,20 +210,29 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
             Registry::session_probing,
         );
         if continue_after_session(runtime(app, account).session_status) {
-            run_probe(
+            retry_probe(
                 app,
                 account,
-                profile_action(account, &tab),
+                || profile_action(account, &tab),
                 PROFILE_WAIT,
                 Registry::profile_probing,
+                |runtime| runtime.profile_status == "available",
+                PROFILE_ATTEMPTS,
             );
             settle_profile_write(app, account);
-            run_probe(
+            retry_probe(
                 app,
                 account,
-                quota_action(account, &tab),
+                || quota_action(account, &tab),
                 QUOTA_WAIT,
                 Registry::quota_probing,
+                |runtime| {
+                    runtime
+                        .quota
+                        .as_ref()
+                        .is_some_and(|quota| known_quota(quota.state))
+                },
+                QUOTA_ATTEMPTS,
             );
         }
     }
@@ -234,6 +246,27 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
     report.json_keys = diagnostic.keys;
     report.identity_hook = diagnostic.hook;
     report
+}
+
+/// A page that has not finished rendering answers nothing; retry with a pause before giving up.
+fn retry_probe(
+    app: &AppHandle,
+    account: &str,
+    action: impl Fn() -> Action,
+    limit: Duration,
+    pending: fn(&Registry, &str) -> bool,
+    acceptable: impl Fn(&Runtime) -> bool,
+    attempts: u32,
+) {
+    for attempt in 0..attempts {
+        run_probe(app, account, action(), limit, pending);
+        if acceptable(&runtime(app, account)) {
+            return;
+        }
+        if attempt + 1 < attempts {
+            thread::sleep(RETRY_WAIT);
+        }
+    }
 }
 
 /// Ask the page which same-origin API paths it used and the key names of their answers; names only.
