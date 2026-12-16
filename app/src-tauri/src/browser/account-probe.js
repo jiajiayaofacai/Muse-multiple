@@ -26,7 +26,7 @@
     else if (mode === 'profile') send('muse-profile', emptyProfile('profile-timeout'));
     else if (mode === 'diagnose') send('muse-diag', { paths: '', keys: '', hook: '0' });
     else send('muse-quota', unknownQuota('timeout'));
-  }, { session: 10000, profile: 12000, quota: 20000, diagnose: 8000 }[mode]);
+  }, { session: 10000, profile: 18000, quota: 20000, diagnose: 8000 }[mode]);
 
   if (mode === 'diagnose') {
     // Structural diagnostic only: which same-origin API paths the page used and the key names of their JSON answers.
@@ -304,10 +304,10 @@
     'button[aria-label*="Account" i] img',
   ];
   const AVATAR_EXCLUDED = '[hidden], [inert], [aria-hidden="true"], [data-message-role], [role="log"], [role="listbox"], [role="option"], [data-testid="group-member"], [data-testid="group-members"], [data-testid="hatch-side-chats-panel-shell"], [class*="hatch-chat-groupable-bubble"], .landing-rebus-avatar-slot';
-  function domAccountControl() {
+  function domAccountControl(root = document) {
     for (const selector of AVATAR_SELECTORS) {
       const matches = [];
-      for (const el of document.querySelectorAll(selector)) {
+      for (const el of root.querySelectorAll(selector)) {
         if (el.closest(AVATAR_EXCLUDED)) continue;
         const rect = el.getBoundingClientRect?.() || { width: 0, height: 0 };
         const measured = rect.width > 0 || rect.height > 0;
@@ -420,6 +420,13 @@
       applyApiIdentity();
       applyDomIdentity();
     }
+    // The account control often only renders once a panel is open; read it there, then close the panel again.
+    if (!sent && (!profile?.name || !profile.url) && await openPanel()) {
+      const dialog = panelDialogs().at(-1);
+      const panelIdentity = dialog ? domAccountControl(dialog) : null;
+      if (panelIdentity) use(panelIdentity);
+      closeSettings();
+    }
     // Search only owner-scoped controls while the authenticated shell finishes rendering.
     for (let i = 0; i < 20 && !sent && (!currentAgent || !profile?.name || !profile.url); i++) {
       await sleep(150);
@@ -506,6 +513,20 @@ function pressSettingsShortcut() {
   // One bubbling event reaches both document and window listeners; meta and control cover either platform.
   document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
   return true;
+}
+
+// The account control often only renders once a panel is open; this opens one without waiting for a section.
+async function openPanel() {
+  await waitForShell();
+  const entry = settingsEntry();
+  if (entry) entry.click();
+  else if (!pressSettingsShortcut()) return false;
+  for (let i = 0; i < 8 && !sent && !panelDialogs().length; i++) {
+    await sleep(250);
+    const item = settingsMenuItem();
+    if (item) item.click();
+  }
+  return panelDialogs().length > 0;
 }
 
 async function openSettings() {
