@@ -17,8 +17,9 @@ pub(crate) const FLAG: &str = "--probe-all";
 pub(crate) const REPORT_FILE: &str = "background-probe-report.json";
 pub(super) const PURPOSE: &str = "background-probe";
 
-// The reference service navigates to this route to reach the app shell; the root page can stay on a landing view.
-const HOME: &str = "https://muse.ai/thread/new";
+const HOME: &str = "https://muse.ai/";
+const SHELL_ROUTE: &str = "https://muse.ai/thread/new";
+const MUSE_ORIGIN: &str = "https://muse.ai";
 const MUSE_ORIGIN: &str = "https://muse.ai";
 const TAB_LIMIT: usize = 100;
 const LOAD_WAIT: Duration = Duration::from_secs(45);
@@ -211,30 +212,12 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
             Registry::session_probing,
         );
         if continue_after_session(runtime(app, account).session_status) {
-            retry_probe(
-                app,
-                account,
-                || profile_action(account, &tab),
-                PROFILE_WAIT,
-                Registry::profile_probing,
-                |runtime| runtime.profile_status == "available",
-                PROFILE_ATTEMPTS,
-            );
-            settle_profile_write(app, account);
-            retry_probe(
-                app,
-                account,
-                || quota_action(account, &tab),
-                QUOTA_WAIT,
-                Registry::quota_probing,
-                |runtime| {
-                    runtime
-                        .quota
-                        .as_ref()
-                        .is_some_and(|quota| known_quota(quota.state))
-                },
-                QUOTA_ATTEMPTS,
-            );
+            read_identity_and_quota(app, account, &tab);
+            // A landing page never renders the account area; the app route does, so retry there once.
+            if !reads_complete(app, account) && open_shell_route(app, account, &tab) {
+                thread::sleep(SETTLE);
+                read_identity_and_quota(app, account, &tab);
+            }
         }
     }
     let diagnostic = collect_diagnostic(app, account, &tab);
@@ -244,6 +227,49 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
     }
     let mut report = entry(index, &runtime(app, account), step);
     report.api_paths = diagnostic.paths;
+
+    fn read_identity_and_quota(app: &AppHandle, account: &str, tab: &str) {
+        retry_probe(
+            app,
+            account,
+            || profile_action(account, tab),
+            PROFILE_WAIT,
+            Registry::profile_probing,
+            |runtime| runtime.profile_status == "available",
+            PROFILE_ATTEMPTS,
+        );
+        settle_profile_write(app, account);
+        retry_probe(
+            app,
+            account,
+            || quota_action(account, tab),
+            QUOTA_WAIT,
+            Registry::quota_probing,
+            |runtime| {
+                runtime
+                    .quota
+                    .as_ref()
+                    .is_some_and(|quota| known_quota(quota.state))
+            },
+            QUOTA_ATTEMPTS,
+        );
+    }
+
+    fn reads_complete(app: &AppHandle, account: &str) -> bool {
+        let runtime = runtime(app, account);
+        runtime.profile_status == "available"
+            && runtime
+                .quota
+                .as_ref()
+                .is_some_and(|quota| known_quota(quota.state))
+    }
+
+    fn open_shell_route(app: &AppHandle, account: &str, tab: &str) -> bool {
+        let (Ok(view), Ok(url)) = (views::get(app, account, tab), views::url(SHELL_ROUTE)) else {
+            return false;
+        };
+        view.navigate(url).is_ok() && wait_for_page(app, tab).is_ok()
+    }
     report.json_keys = diagnostic.keys;
     report.identity_hook = diagnostic.hook;
     report
