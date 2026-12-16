@@ -167,6 +167,12 @@ pub(crate) fn summary(report: &Report) -> String {
         .join("\n")
 }
 
+/// Every probe view is already closed; give the native teardown a moment, then end with the real outcome.
+pub(crate) fn finish(report: &Report) -> ! {
+    thread::sleep(Duration::from_secs(2));
+    std::process::exit(report.exit_code())
+}
+
 fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport {
     let tab = match open_probe_view(app, account) {
         Ok(tab) => tab,
@@ -191,10 +197,7 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
                 PROFILE_WAIT,
                 Registry::profile_probing,
             );
-            // The profile is written off the WebView thread and still needs its tab; never close first.
-            wait_until(app, SAVE_WAIT, |registry| {
-                !registry.agent_profile_pending(account)
-            });
+            settle_profile_write(app, account);
             run_probe(
                 app,
                 account,
@@ -204,6 +207,7 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
             );
         }
     }
+    settle_profile_write(app, account);
     if views::close(app, account, &tab).is_err() {
         step = step.or(Some("view_close_failed"));
     }
@@ -239,8 +243,32 @@ fn run_probe(
     limit: Duration,
     pending: fn(&Registry, &str) -> bool,
 ) {
+    wait_for_writer(app, limit);
     let _ = super::dispatch(app, action);
     wait_until(app, limit, |registry| !pending(registry, account));
+}
+
+/// A profile write runs off the WebView thread and still needs its tab; wait for the entry and the writer lock.
+fn settle_profile_write(app: &AppHandle, account: &str) {
+    wait_until(app, SAVE_WAIT, |registry| {
+        !registry.agent_profile_pending(account)
+    });
+    wait_for_writer(app, SAVE_WAIT);
+}
+
+/// Dispatching while a background write holds the workspace lock would only report "busy".
+fn wait_for_writer(app: &AppHandle, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        let free = app.state::<BrowserState>().operation.try_lock().is_ok();
+        if free {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(POLL);
+    }
 }
 
 fn open_probe_view(app: &AppHandle, account: &str) -> Result<String, AppError> {

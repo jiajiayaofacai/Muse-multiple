@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use tauri::Manager;
+
 mod browser;
 mod creative;
 mod feature_store;
@@ -173,7 +174,8 @@ pub fn run() {
                     let report = browser::background::run(&handle);
                     let _ = browser::background::write(&handle, &report);
                     eprintln!("{}", browser::background::summary(&report));
-                    handle.exit(report.exit_code());
+                    // Every probe view is already closed; end the process with the real outcome.
+                    browser::background::finish(&report);
                 });
                 return Ok(());
             }
