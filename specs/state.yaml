@@ -4,23 +4,23 @@ updated_at: "2026-12-17"
 active_flow: fix_bug
 active_bug_id: BUG-2026-12-17T223712
 bug_cycle:
-  current_step: 4
-  completed_steps: [1, 2, 3]
+  current_step: 5
+  completed_steps: [1, 2, 3, 4, 5]
 active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: dcfee0d
+  hash: f0297d70f9a761b369e44303bda2c979d704158b
   hash_basis: last_product_commit
-  remote_product_head: f436a3c2a601fab11e31ea9c509f2c52ce0393c2
+  remote_product_head: pending-push-after-sidebar-quota-fix
   remote_verified_at: "2026-12-17"
-  remote_evidence: origin/feat/local-completion-at-9c9b6b8-includes-f436a3c-with-no-app-diff
+  remote_evidence: last-verified-remotely-at-2cd9532-before-this-fix
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
-  merge_or_publish: not-performed
+  merge_or_publish: not-performed-on-feature-branch
   pr_ci_current_state: not-rechecked
 current:
-  status: standalone-production-workspace-verified-without-vite
+  status: sidebar-quota-fix-synthetic-verified-awaiting-real-Muse-quota
   background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
   background_probe_real: f436a3c-session-confirmed-6-of-6; profile-available-5-of-6; quota-available-5-of-6; ok-5-of-6; name-and-avatar-not-individually-verified
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
@@ -100,14 +100,14 @@ current:
       real_Muse_probe: not-verified
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: 2026-12-17-16-samples-over-32s-and-independent-recheck; enabled-add-account-dashboard-console; no-1420-or-9224-listener
+    last_open_observation: f0297d7-production-visible-responsive-16-samples-over-32s; screenshot-confirms-single-line-account-id; no-1420-or-9224
     account_or_login_verified: false
     existing_release_version: "0.1.0"
-    existing_release_source_commit: 9c9b6b8b968e6d45fb16b3eefcfc009c40e45502
-    existing_release_sha256: 267B2625983EE3E74C7580877A1DA13A9983F67CD6E431BD878B62DB38C588C8
-    existing_release_bytes: 13360128
-    existing_release_path: app/src-tauri/target/release/9c9b6b8-production/muse-multiple.exe
-    current_process: left-running-for-user-at-handoff-recheck-before-launch
+    existing_release_source_commit: f0297d70f9a761b369e44303bda2c979d704158b
+    existing_release_sha256: 2D2CE78825F98868EBFEE7FA54A4F4DC598822A6597F0EB6514E58544BB0F2DD
+    existing_release_bytes: 13366272
+    existing_release_path: app/src-tauri/target/release/f0297d7-production/muse-multiple.exe
+    current_process: f0297d7-production-left-open-for-user; verify-PID-before-interacting
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
@@ -117,14 +117,15 @@ current:
     - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
     - real-delivery-original-task-recovery-quota-and-proxy-exit
     - physical-two-device-workdata-and-authentication-acceptance
+    - real-Muse-quota-refresh-and-name-avatar-result-after-f0297d7
     - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: sidebar-two-lines-compact-icons-and-hidden-quota-timers-fixed
-  current_task: validate-fix-and-build-production-exe
-  next_action: run-full-gates-build-production-and-verify-shell
-  next_skill: investigate-bug
-  open_decisions: [account-one-missing-quota-and-profile-cause-unconfirmed]
+  last_step_completed: automated-gates-synthetic-quota-probe-and-f0297d7-release-UI-verified
+  current_task: wait-for-user-to-verify-real-Muse-quota-refresh
+  next_action: await-safe-quota-status-from-open-production-window
+  next_skill: null
+  open_decisions: [hidden-dashboard-synthetic-read-passes-real-Muse-quota-still-unverified]
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行
     session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
@@ -137,6 +138,7 @@ handoff:
     - specs/verifications/e16-local-completion.md
     - specs/bugs/BUG-2026-12-17T220543-release-shell.md
     - specs/verifications/background-probe-2026-12-16.md
+    - specs/bugs/BUG-2026-12-17T223712-sidebar-quota.md
 
 # 历史 M0–M6 与后续轮次：不要用这些旧分支、数量和缺口覆盖 current。
 
