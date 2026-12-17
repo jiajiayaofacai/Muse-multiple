@@ -14,13 +14,11 @@ bugs:
     commit_message: 'fix(release): require bundled UI for standalone Windows delivery'
   - id: BUG-2026-12-17T223712
     title: 账号长标识换行、收起侧栏仍显示操作按钮、额度刷新超时
-    status: fixed
+    status: partially-fixed
     report: BUG-2026-12-17T223712-sidebar-quota.md
-    approach: 单行省略和账号两行布局；收起时隐藏菜单与文字搜索；账号网页应用后台定时器防降速参数；旧名称回退到第一行。
+    approach: 单行省略和账号两行布局；收起时隐藏菜单与文字搜索；旧名称回退到第一行。额度超时的防节流参数经对照测量无效，已撤回。
     risk_level: medium
     files_changed:
-      - app/src-tauri/src/browser/logic.rs
-      - app/src-tauri/src/browser/views.rs
       - app/src/shell/workspace.css
       - app/src/shell/workspace.ts
       - app/src/shell/workspace.test.ts
@@ -28,4 +26,4 @@ bugs:
       - specs/bugs/BUG-2026-12-17T223712-sidebar-quota.md
       - specs/bugs/registry.yaml
       - specs/state.yaml
-    commit_message: 'fix(quota): keep account view timers active while the dashboard hides them'
+    commit_message: 'fix(sidebar): keep accounts on two lines and hide actions when compact'
