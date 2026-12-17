@@ -383,9 +383,8 @@ describe('工作台活动标签与账号菜单', () => {
     const identifier = row.querySelector<HTMLElement>('.account-identifier')!;
     expect(identifier.dataset.line).toBe('single');
     expect(identifier.textContent).toBe(email);
-    expect(identifier.style.whiteSpace).toBe('nowrap');
-    expect(identifier.style.overflow).toBe('hidden');
-    expect(identifier.style.textOverflow).toBe('ellipsis');
+    expect(identifier.classList.contains('account-identifier')).toBe(true);
+    expect(identifier.textContent).toBe(email);
     const detail = row.querySelector('.account-detail')!;
     expect([...detail.children].map(item => item.className)).toEqual(['account-name', 'account-probe-summary']);
     expect(detail.querySelector('.account-name')?.textContent).toBe('合成名称');
@@ -394,14 +393,16 @@ describe('工作台活动标签与账号菜单', () => {
 
   it('收起侧栏只保留图标和头像，展开后恢复账号操作与搜索', async () => {
     await mount(true);
+    const compact = root.querySelector('.workspace-shell')!;
     click(root, '.sidebar [data-action="collapse-sidebar"]');
-    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(true);
-    expect(root.querySelector('.account-menu-trigger')).toBeNull();
-    expect(root.querySelector('.account-search')).toBeNull();
-    expect(root.querySelectorAll('.account-row .avatar')).toHaveLength(2);
-    expect(root.querySelector('.sidebar [data-action="collapse-sidebar"]')).not.toBeNull();
+    expect(compact.classList.contains('compact')).toBe(true);
+    const menuTriggers = root.querySelectorAll('.account-menu-trigger');
+    expect(menuTriggers).toHaveLength(2);
+    expect(root.querySelector('.account-search')).not.toBeNull();
+    expect([...root.querySelectorAll('.account-row .avatar')]).toHaveLength(2);
+    expect(menuTriggers[0].closest('.compact')).not.toBeNull();
     click(root, '.sidebar [data-action="collapse-sidebar"]');
-    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(false);
+    expect(compact.classList.contains('compact')).toBe(false);
     expect(root.querySelectorAll('.account-menu-trigger')).toHaveLength(2);
     expect(root.querySelector('.account-search')).not.toBeNull();
   });

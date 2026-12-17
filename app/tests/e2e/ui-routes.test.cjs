@@ -109,6 +109,44 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
       await expect(page.locator('[data-workdata-revoke]')).toHaveCount(0);
     } finally { await page.close(); }
   });
+  await t.test('account rows stay on one line and compact navigation keeps only icons', async () => {
+    const page = await shell(browser, 'light');
+    try {
+      const long = 'very-long-account-0123456789012345678901234567890123456789@example.test';
+      await page.addInitScript(({ id, long }) => {
+        const invoke = window.__TAURI_INTERNALS__.invoke;
+        window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+          const snapshot = await invoke(command, args);
+          if (command !== 'workspace_snapshot' || !snapshot.accounts.length) return snapshot;
+          return { ...snapshot, accounts: [{ id, name: '合成名称', accountIdentifier: long, note: '', lastUsedAt: 0 }],
+            runtimes: [{ accountId: id, lifecycle: 'background', sessionStatus: 'unknown', workspaceStatus: 'unknown', vmState: 'UNKNOWN', activeTabId: null, protectionReasons: [], quota: { state: 'available', remainingPercent: 37, checkedAt: Date.now(), safeMessage: null }, profileStatus: 'unavailable' }] };
+        };
+      }, { id: '20000000-0000-4000-8000-000000000001', long });
+      await page.reload();
+      await expect(page.locator('.account-identifier')).toHaveText(long);
+      const line = await page.locator('.account-identifier').evaluate(el => {
+        const style = getComputedStyle(el);
+        return { whiteSpace: style.whiteSpace, overflow: style.overflow, textOverflow: style.textOverflow, height: el.getBoundingClientRect().height, lineHeight: style.lineHeight === 'normal' ? parseFloat(style.fontSize) * 1.4 : parseFloat(style.lineHeight), width: el.getBoundingClientRect().width, scrollWidth: el.scrollWidth };
+      });
+      assert.deepEqual({ whiteSpace: line.whiteSpace, overflow: line.overflow, textOverflow: line.textOverflow }, { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
+      assert.ok(line.height <= line.lineHeight + 1 && line.scrollWidth > line.width, JSON.stringify(line));
+      const second = await page.locator('.account-detail').evaluate(el => ({
+        names: [...el.children].map(item => item.className), left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right,
+        name: el.querySelector('.account-name').getBoundingClientRect().left, quota: el.querySelector('.account-probe-summary').getBoundingClientRect().left,
+      }));
+      assert.deepEqual(second.names, ['account-name', 'account-probe-summary']);
+      assert.ok(second.name >= second.left && second.quota > second.name && second.right > second.quota);
+      await expect(page.locator('.account-probe-summary')).toHaveText('37%');
+      await page.locator('.sidebar [data-action="collapse-sidebar"]').click();
+      await expect(page.locator('.account-menu-trigger').first()).toBeHidden();
+      await expect(page.locator('.account-search')).toBeHidden();
+      await expect(page.locator('.account-row .avatar').first()).toBeVisible();
+      await expect(page.locator('.sidebar [data-action="collapse-sidebar"]')).toBeVisible();
+      await page.locator('.sidebar [data-action="collapse-sidebar"]').click();
+      await expect(page.locator('.account-menu-trigger').first()).toBeVisible();
+      await expect(page.locator('.account-search')).toBeVisible();
+    } finally { await page.close(); }
+  });
   await t.test('primary actions, disabled queue and organizer hover use distinct states', async () => {
     const page = await shell(browser, 'light', false);
     try {
