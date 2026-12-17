@@ -449,8 +449,10 @@ fn build_with_features(
         };
         match logic::with_background_probe(base, background) {
             Some(args) if background => builder.additional_browser_args(&args),
-            Some(args) => builder.additional_browser_args(&logic::with_quota_probe(Some(args))),
-            None => builder.additional_browser_args(&logic::with_quota_probe(None)),
+            Some(args) => {
+                builder.additional_browser_args(&logic::with_quota_probe(Some(args)).unwrap())
+            }
+            None => builder.additional_browser_args(&logic::with_quota_probe(None).unwrap()),
         }
     };
     let builder = {

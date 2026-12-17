@@ -920,11 +920,15 @@ pub(crate) fn with_background_probe(base: Option<String>, background: bool) -> O
 }
 
 /// Quota reads open panels and poll with timers while the dashboard hides every account view.
-pub(crate) fn with_quota_probe(base: Option<String>) -> String {
-    let mut args = base.unwrap_or_else(|| BASE_BROWSER_ARGS.to_owned());
-    args.push(' ');
-    args.push_str(BACKGROUND_PROBE_ARGS);
-    args
+pub(crate) fn with_quota_probe(base: Option<String>) -> Option<String> {
+    Some(match base {
+        Some(mut args) => {
+            args.push(' ');
+            args.push_str(BACKGROUND_PROBE_ARGS);
+            args
+        }
+        None => format!("{BASE_BROWSER_ARGS} {BACKGROUND_PROBE_ARGS}"),
+    })
 }
 
 #[cfg(test)]
@@ -1033,15 +1037,17 @@ mod background_probe_tests {
     #[test]
     fn quota_probes_on_ordinary_views_keep_background_timers_active() {
         assert_eq!(browser_args(&ProxySettings::default(), false), None);
-        let args = with_quota_probe(browser_args(&ProxySettings::default(), false));
+        let args = with_quota_probe(browser_args(&ProxySettings::default(), false)).unwrap();
         assert!(args.ends_with(BACKGROUND_PROBE_ARGS));
         let proxy = Some("--proxy-server=http://proxy.example:80".to_owned());
         assert_eq!(
             with_quota_probe(proxy),
-            format!("--proxy-server=http://proxy.example:80 {BACKGROUND_PROBE_ARGS}")
+            Some(format!(
+                "--proxy-server=http://proxy.example:80 {BACKGROUND_PROBE_ARGS}"
+            ))
         );
         assert_eq!(
-            with_quota_probe(None),
+            with_quota_probe(None).unwrap(),
             format!("{BASE_BROWSER_ARGS} {BACKGROUND_PROBE_ARGS}")
         );
     }
@@ -1050,6 +1056,7 @@ mod background_probe_tests {
 #[cfg(test)]
 mod diag_tests {
     use super::*;
+
     #[test]
     fn a_diagnostic_receipt_carries_only_path_and_key_names() {
         let nonce = uuid::Uuid::new_v4().to_string();
