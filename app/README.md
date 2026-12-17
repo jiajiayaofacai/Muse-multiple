@@ -4,7 +4,7 @@ Windows 优先的 Muse 多账号工作台。使用 Rust、Tauri 2.11.5、TypeScr
 
 ## 日常使用：Release 与原有账号
 
-使用已安装的 Release 入口；若日常窗口已经打开，直接切回，不需要重新启动。本机上次使用的是 `X:\BuildCache\Cargo\release\muse-multiple.exe`，这是本机构建缓存，不是通用安装路径。选择左侧原有账号档案，在 Muse 原页自行完成验证码及适用的两步验证。
+使用已验收的独立 EXE 或已安装的正式版；若日常窗口已经打开，直接切回。不从 Cargo 共享构建缓存判断交付版本。选择左侧原有账号档案，在 Muse 原页自行完成验证码及适用的两步验证。
 
 Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要设置 `MUSE_MULTIPLE_M0_DEBUG`、`MUSE_MULTIPLE_M0_DATA_DIR`、`WEBVIEW2_USER_DATA_FOLDER` 或调试用的 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`。修改仅限启动进程的环境，不修改系统环境。
 
@@ -38,6 +38,19 @@ Pop-Location
 以上显式 Debug 开关还用于隔离 shell 资料，并开启本机 9224 调试端口；运行前须确认端口空闲。只允许合成空账号，不在此模式登录日常账号。需要真实登录时退出这份实例，使用 Release 默认资料。
 
 冷启动进入首页，不自动打开所有账号页面。点击账号时，首次启动该账号的 Muse 页面；之后使用该账号的原生页面和标签。账号名称仅用于本机辨认；改名或备注不改变 UUID/profile 路径。
+
+## Windows 独立 EXE（无需 Vite）
+
+在已安装开发依赖的干净工作树中，从 `app/` 执行：
+
+```powershell
+npm.cmd run tauri -- build --no-bundle --ci -- --locked
+if ($LASTEXITCODE -ne 0) { throw '构建失败，禁止交付缓存中的旧文件' }
+```
+
+Tauri CLI 会先构建前端，再启用 `custom-protocol` 内嵌 `dist`。不要只运行 `cargo build --release`：优化配置不能保证启用生产协议，程序仍可能访问 `127.0.0.1:1420`。
+
+以本次 `Built application at:` 输出为准，另存至新目录并记录源码提交和 SHA-256。执行[前端入口预检与独立启动验收](../specs/bugs/BUG-2026-12-17T220543-release-shell.md)：关闭开发服务、排除旧实例后，确认工作台按钮可见且已启用至少 30 秒。不要只检查窗口标题、版本号或后台探测退出码。
 
 ## Windows 安装包
 

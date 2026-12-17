@@ -1,0 +1,14 @@
+bugs:
+  - id: BUG-2026-12-17T220543
+    title: 独立 EXE 仍访问开发地址导致工作台拒绝连接
+    status: fixed
+    report: BUG-2026-12-17T220543-release-shell.md
+    approach: 使用 Tauri CLI 内嵌前端，以旧包反例和无 Vite 的真实工作台控件验证交付。
+    risk_level: low
+    files_changed:
+      - app/README.md
+      - specs/bugs/BUG-2026-12-17T220543-release-shell.md
+      - specs/bugs/registry.yaml
+      - specs/state.yaml
+      - specs/verifications/background-probe-2026-12-16.md
+    commit_message: 'fix(release): require bundled UI for standalone Windows delivery'

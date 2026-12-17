@@ -4,8 +4,8 @@ updated_at: "2026-12-17"
 active_flow: fix_bug
 active_bug_id: BUG-2026-12-17T220543
 bug_cycle:
-  current_step: 3
-  completed_steps: [1, 2]
+  current_step: 5
+  completed_steps: [1, 2, 3, 4, 5]
 active_epic_id: e16
 active_story_id: e16s01
 git:
@@ -20,7 +20,7 @@ git:
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: standalone-release-shell-regression-check
+  status: standalone-production-workspace-verified-without-vite
   background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
   background_probe_real: f436a3c-session-confirmed-6-of-6; profile-available-5-of-6; quota-available-5-of-6; ok-5-of-6; name-and-avatar-not-individually-verified
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
@@ -100,18 +100,19 @@ current:
       real_Muse_probe: not-verified
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: aa61601-exact-SHA256-1D73941D-default-profile-PID2776-HWND2034098-visible-responding-not-minimized-9224-not-listening; diagnostic-process-stopped-after-check
+    last_open_observation: 2026-12-17-16-samples-over-32s-and-independent-recheck; enabled-add-account-dashboard-console; no-1420-or-9224-listener
     account_or_login_verified: false
     existing_release_version: "0.1.0"
-    existing_release_source_commit: aa6160165b94e1e1a453aa023d18ef80c12255ac
-    existing_release_sha256: 1D73941DCEBF7A707D86CF83A625DA76BADFA47D38F9FF05709F55B118540F30
-    existing_release_bytes: 13422592
-    existing_release_path: app/src-tauri/target/release/aa61601/muse-multiple.exe
-    current_process: none-diagnostic-instance-stopped; previous-run-exit-cause-not-established
+    existing_release_source_commit: 9c9b6b8b968e6d45fb16b3eefcfc009c40e45502
+    existing_release_sha256: 267B2625983EE3E74C7580877A1DA13A9983F67CD6E431BD878B62DB38C588C8
+    existing_release_bytes: 13360128
+    existing_release_path: app/src-tauri/target/release/9c9b6b8-production/muse-multiple.exe
+    current_process: left-running-for-user-at-handoff-recheck-before-launch
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
   remaining:
+    - verify-account-one-and-check-name-avatar-and-quota-separately
     - real-Muse-session-cookie-reuse-switch-and-restart-verification
     - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
     - real-delivery-original-task-recovery-quota-and-proxy-exit
@@ -119,10 +120,10 @@ current:
     - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: isolated-cargo-only-release-using-dev-url
-  current_task: verify-standalone-tauri-production-shell-without-vite
-  next_action: compare-old-and-production-executables-and-record-window-acceptance
-  next_skill: validate-fix
+  last_step_completed: verified-tauri-production-exe-and-workspace-controls-without-vite
+  current_task: user-testing-standalone-exe
+  next_action: await-user-feedback-do-not-run-probe-all-beside-workspace
+  next_skill: null
   open_decisions: [account-one-missing-quota-and-profile-cause-unconfirmed]
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行
