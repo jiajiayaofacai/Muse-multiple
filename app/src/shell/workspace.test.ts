@@ -520,16 +520,15 @@ describe('工作台活动标签与账号菜单', () => {
     search.value = 'B';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect(root.querySelectorAll('.account-row')).toHaveLength(1);
-    expect(root.querySelector('.account-name')?.textContent).toBe('B');
-
+    expect(root.querySelector('.account-identifier')?.textContent).toBe('B');
     const composition = root.querySelector<HTMLInputElement>('.account-search')!;
     composition.focus();
     composition.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     composition.value = 'A';
     composition.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(root.querySelector('.account-name')?.textContent).toBe('B');
+    expect(root.querySelector('.account-identifier')?.textContent).toBe('B');
     composition.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-    expect(root.querySelector('.account-name')?.textContent).toBe('A');
+    expect(root.querySelector('.account-identifier')?.textContent).toBe('A');
     composition.value = 'missing';
     composition.dispatchEvent(new Event('input', { bubbles: true }));
     expect(root.querySelector('.sidebar-empty')?.textContent).toContain('没有匹配的账号');
@@ -644,10 +643,11 @@ describe('工作台编辑与清理路径', () => {
     expect(updatedRow.querySelector('img')?.getAttribute('src')).toBe(savedAvatar);
   });
 
-  it('普通旧别名不当账号；补齐账号并清空名称后，仍能从该行菜单编辑', async () => {
+  it('保留旧账号名称并允许补齐账号标识、清空名称后仍可编辑', async () => {
     await mount(true);
     const oldIdentifier = root.querySelector('.account-row[data-id="b"] .account-identifier')?.textContent ?? '';
-    expect(oldIdentifier).not.toContain('B');
+    expect(oldIdentifier).toBe('B');
+    expect(root.querySelector('.account-row[data-id="b"] .account-name')).toBeNull();
     click(root, '.account-menu-trigger[data-id="b"]');
     click(root, '#account-menu [data-action="edit-account"]');
     await settle();

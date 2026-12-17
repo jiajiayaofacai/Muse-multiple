@@ -199,10 +199,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       const balance = quota && ['available', 'depleted', 'unlimited'].includes(quota.state) ? quotaBalance(quota) : '';
       const summary = /^(?:\d+%|无限)$/.test(balance) ? balance : '';
       const identifier = displayAccountIdentifier(account);
-      const name = account.name.trim() === identifier ? '' : account.name.trim();
+      const storedName = account.name.trim();
+      const rowIdentifier = identifier || storedName;
+      const name = storedName === rowIdentifier ? '' : storedName;
       const label = esc(accountLabel(account));
-      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([identifier, name, summary].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        ${accountAvatar(name || identifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy"><span class="account-identifier" data-line="single">${esc(identifier)}</span><span class="account-detail">${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}</span></span></button>
+      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, name, summary].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
+        ${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}</span></span></button>
         <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
     }).join('')}${accounts.length && !visibleAccounts.length ? '<p class="sidebar-empty">没有匹配的账号</p>' : ''}${!accounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : ''}`;
   }
