@@ -372,6 +372,40 @@ describe('工作台活动标签与账号菜单', () => {
     }
   });
 
+  it('长账号保持一行并保留全文，第二行先名称后额度', async () => {
+    await mount(true);
+    const email = 'very-long-account-012345678901234567890123456789@example.test';
+    runtime.snapshot = { ...runtime.snapshot!, revision: 2,
+      accounts: runtime.snapshot!.accounts.map(account => account.id === 'a' ? { ...account, name: '合成名称', accountIdentifier: email } : account),
+      runtimes: runtime.snapshot!.runtimes.map(item => item.accountId === 'a' ? { ...item, quota: { state: 'available' as const, remainingPercent: 37, checkedAt: Date.now(), safeMessage: null } } : item) };
+    runtime.receive?.(runtime.snapshot);
+    const row = root.querySelector<HTMLElement>('.account-row[data-id="a"]')!;
+    const identifier = row.querySelector<HTMLElement>('.account-identifier')!;
+    expect(identifier.dataset.line).toBe('single');
+    expect(identifier.textContent).toBe(email);
+    expect(identifier.style.whiteSpace).toBe('nowrap');
+    expect(identifier.style.overflow).toBe('hidden');
+    expect(identifier.style.textOverflow).toBe('ellipsis');
+    const detail = row.querySelector('.account-detail')!;
+    expect([...detail.children].map(item => item.className)).toEqual(['account-name', 'account-probe-summary']);
+    expect(detail.querySelector('.account-name')?.textContent).toBe('合成名称');
+    expect(detail.querySelector('.account-probe-summary')?.textContent).toBe('37%');
+  });
+
+  it('收起侧栏只保留图标和头像，展开后恢复账号操作与搜索', async () => {
+    await mount(true);
+    click(root, '.sidebar [data-action="collapse-sidebar"]');
+    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(true);
+    expect(root.querySelector('.account-menu-trigger')).toBeNull();
+    expect(root.querySelector('.account-search')).toBeNull();
+    expect(root.querySelectorAll('.account-row .avatar')).toHaveLength(2);
+    expect(root.querySelector('.sidebar [data-action="collapse-sidebar"]')).not.toBeNull();
+    click(root, '.sidebar [data-action="collapse-sidebar"]');
+    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(false);
+    expect(root.querySelectorAll('.account-menu-trigger')).toHaveLength(2);
+    expect(root.querySelector('.account-search')).not.toBeNull();
+  });
+
   it('旧 QQ 邮箱完整显示一次，切换只使用原 UUID 且不修改邮箱', async () => {
     await mount(true);
     const email = 'legacy-qq-fixture-012345678901234567890@qq.com';
