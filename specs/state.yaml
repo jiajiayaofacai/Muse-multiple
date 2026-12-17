@@ -1,28 +1,28 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-16"
+updated_at: "2026-12-17"
 active_flow: fix_bug
-active_bug_id: BUG-2026-12-13T193135
+active_bug_id: BUG-2026-12-17T220543
 bug_cycle:
-  current_step: 5
-  completed_steps: [1, 2, 3, 4]
+  current_step: 3
+  completed_steps: [1, 2]
 active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: 3b2c1ae1fe74eca62c43864fd68ddfbc2d95ff22
-  hash_basis: last_product_commit_documentation_pending
-  remote_product_head: pending-push-of-3b2c1ae
-  remote_verified_at: "2026-12-16"
-  remote_evidence: pending-push-verification
+  hash: f436a3c2a601fab11e31ea9c509f2c52ce0393c2
+  hash_basis: last_product_commit_excluding_documentation
+  remote_product_head: f436a3c2a601fab11e31ea9c509f2c52ce0393c2
+  remote_verified_at: "2026-12-17"
+  remote_evidence: origin/feat/local-completion-at-9c9b6b8-includes-f436a3c-with-no-app-diff
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed
   pr_ci_current_state: not-rechecked
 current:
-  status: background-probe-real-sessions-6-of-6-confirmed-profile-and-quota-unmatched
+  status: standalone-release-shell-regression-check
   background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
-  background_probe_real: session-confirmed-6-of-6; profile-missing-6; quota-unsupported-6; see-verifications/background-probe-2026-12-16.md
+  background_probe_real: f436a3c-session-confirmed-6-of-6; profile-available-5-of-6; quota-available-5-of-6; ok-5-of-6; name-and-avatar-not-individually-verified
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
   feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
@@ -119,10 +119,11 @@ current:
     - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
 handoff:
-  last_step_completed: probe-split-implemented-verified-and-release-built
-  current_task: deliver-aa61601-release-and-record-real-Muse-probe-boundary
-  next_action: user-opens-delivered-release-and-runs-探测账号; report-only-the-three-feedback-lines-if-anything-fails
-  open_decisions: []
+  last_step_completed: isolated-cargo-only-release-using-dev-url
+  current_task: verify-standalone-tauri-production-shell-without-vite
+  next_action: compare-old-and-production-executables-and-record-window-acceptance
+  next_skill: validate-fix
+  open_decisions: [account-one-missing-quota-and-profile-cause-unconfirmed]
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行
     session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
@@ -133,6 +134,8 @@ handoff:
     - specs/EXECUTION_PLAN.md
     - specs/epics/e16-local-completion/e16s01.md
     - specs/verifications/e16-local-completion.md
+    - specs/bugs/BUG-2026-12-17T220543-release-shell.md
+    - specs/verifications/background-probe-2026-12-16.md
 
 # 历史 M0–M6 与后续轮次：不要用这些旧分支、数量和缺口覆盖 current。
 
