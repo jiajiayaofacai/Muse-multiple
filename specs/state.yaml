@@ -12,9 +12,9 @@ git:
   branch: feat/local-completion
   hash: 60bb69c6d51ba25b782745bb393e39badaddd5ca
   hash_basis: last_product_commit
-  remote_product_head: pending-push-after-quota-args-revert
+  remote_product_head: edd1316bc1b7a0596b938aa036cc96a4f747480b
   remote_verified_at: "2026-12-17"
-  remote_evidence: last-verified-remotely-at-f003443-before-revert
+  remote_evidence: origin/feat-local-completion-edd1316-includes-reverted-quota-flags-and-partial-sidebar-fix
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: not-performed-on-feature-branch
