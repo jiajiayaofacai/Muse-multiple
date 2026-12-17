@@ -391,6 +391,16 @@ describe('工作台活动标签与账号菜单', () => {
     expect(detail.querySelector('.account-probe-summary')?.textContent).toBe('37%');
   });
 
+  it('缺少账号标识的旧档案仍显示名称且只显示一次', async () => {
+    await mount(true);
+    runtime.snapshot = { ...runtime.snapshot!, revision: 2,
+      accounts: runtime.snapshot!.accounts.map(account => account.id === 'a' ? { ...account, name: '旧账号甲', accountIdentifier: undefined } : account) };
+    runtime.receive?.(runtime.snapshot);
+    const row = root.querySelector('.account-row[data-id="a"]')!;
+    expect(row.querySelector('.account-identifier')?.textContent).toBe('旧账号甲');
+    expect(row.querySelector('.account-name')).toBeNull();
+  });
+
   it('收起侧栏只保留图标和头像，展开后恢复账号操作与搜索', async () => {
     await mount(true);
     const compact = root.querySelector('.workspace-shell')!;
