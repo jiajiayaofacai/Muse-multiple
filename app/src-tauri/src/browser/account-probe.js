@@ -646,10 +646,17 @@ async function openSettings() {
     } catch (_) { return unknownQuota('network'); }
   }
   async function readQuota() {
-    const fromPanel = await readUsagePanel();
-    send('muse-quota', fromPanel ?? await readQuotaAction());
+    const panel = readUsagePanel();
+    const primary = await Promise.race([panel, sleep(1000).then(() => null)]);
+    if (primary?.state !== 'unknown' && primary) {
+      send('muse-quota', primary);
+      return;
+    }
+    const action = readQuotaAction();
+    const known = promise => promise.then(result => result && result.state !== 'unknown' ? result : new Promise(() => {}));
+    const fallback = Promise.all([panel, action]).then(([panelResult, actionResult]) => panelResult ?? actionResult ?? unknownQuota('unsupported'));
+    send('muse-quota', await Promise.race([known(panel), known(action), fallback]));
   }
-
   try {
     if (mode === 'session') await readSession();
     else if (mode === 'profile') await readProfile();
