@@ -559,6 +559,7 @@ async function openSettings() {
 }
 
 function closeSettings() {
+  if (sent) return;
   const dialog = panelDialogs().at(-1);
   const close = dialog && Array.from(dialog.querySelectorAll('button'))
     .find(el => /close|关闭/i.test(`${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`));
