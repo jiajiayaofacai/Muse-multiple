@@ -647,7 +647,7 @@ async function openSettings() {
   }
   async function readQuota() {
     const panel = readUsagePanel();
-    const primary = await Promise.race([panel, sleep(1000).then(() => null)]);
+    const primary = await Promise.race([panel, sleep(2500).then(() => null)]);
     if (primary?.state !== 'unknown' && primary) {
       send('muse-quota', primary);
       return;
