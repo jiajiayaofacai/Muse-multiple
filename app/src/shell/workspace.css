@@ -117,6 +117,9 @@ h1 { margin: 7px 0 0; font-size: 24px; letter-spacing: -.5px; font-weight: 600; 
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 29px 0 14px; }
 .section-heading h2 { margin: 0; font-size: 13px; font-weight: 600; }
 .section-heading > span { font-size: 10px; color: var(--muted); }
+.dashboard-quota-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.dashboard-quota-hint, .dashboard-quota-status { margin: 0 0 8px; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.dashboard-quota-status:empty { display: none; }
 .card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
 .recent-card { text-align: left; min-width: 0; padding: 19px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
 .recent-card:hover:not(:disabled) { background: var(--surface); border-color: var(--accent); box-shadow: var(--shadow-card); }

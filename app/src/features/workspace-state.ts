@@ -132,3 +132,14 @@ export function isMuseTab(tab: TabDto | null | undefined): boolean {
 export function isReadyMuseTab(tab: TabDto | null | undefined): boolean {
   return tab?.loadState === 'ready' && isMuseTab(tab);
 }
+export type QuotaRefreshTarget = { accountId: string; tabId: string };
+
+export function quotaRefreshTargets(snapshot: WorkspaceSnapshot | null): QuotaRefreshTarget[] {
+  if (!snapshot) return [];
+  return snapshot.accounts.flatMap(account => {
+    const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
+    const tab = snapshot.tabs.find(item => item.accountId === account.id && item.id === runtime?.activeTabId);
+    if (!tab || !isReadyMuseTab(tab) || runtime?.quota?.state === 'checking') return [];
+    return [{ accountId: account.id, tabId: tab.id }];
+  });
+}

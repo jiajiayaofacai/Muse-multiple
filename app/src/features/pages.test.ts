@@ -115,6 +115,12 @@ describe('仪表盘额度状态', () => {
     expect(html).toContain('登录状态未检查');
   });
 
+  it('没有可刷新的就绪 Muse 标签时显示禁用的全部刷新按钮', () => {
+    const html = dashboardPage(accountStatusSnapshot, true);
+    expect(html).toMatch(/data-action="refresh-all-quotas"[^>]*disabled/);
+    expect(html).toContain('未打开或休眠账号不会自动打开或唤醒');
+  });
+
   it('明确区分已知余量与过期额度', () => {
     const fresh: WorkspaceSnapshot = {
       ...accountStatusSnapshot,

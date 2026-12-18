@@ -442,7 +442,7 @@ describe('工作台活动标签与账号菜单', () => {
 
   it('仪表盘批量刷新只查询已打开且就绪的 Muse 主标签', async () => {
     await mount(true);
-    const snapshot = baseSnapshot();
+    const snapshot = { ...baseSnapshot(), revision: runtime.snapshot!.revision + 1 };
     snapshot.accounts.push({ id: 'c', name: 'C', note: '', lastUsedAt: 0 });
     snapshot.tabs = [
       { id: 'tab-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
@@ -468,6 +468,12 @@ describe('工作台活动标签与账号菜单', () => {
       { type: 'refreshQuota', accountId: 'b', tabId: 'tab-b' },
     ]);
     expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('2');
+
+    runtime.failActions = ['refreshQuota'];
+    click(root, '[data-action="refresh-all-quotas"]');
+    await settle();
+    expect(runtime.actions).toHaveLength(4);
+    expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('2 个未能发出');
   });
 
   it('从账号菜单探测：侧栏只展示持久资料和额度，诊断仍在独立反馈区', async () => {

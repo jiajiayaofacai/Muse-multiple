@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountProbeMessage, displayAccountIdentifier, navigationUrl, acceptSnapshot, workspaceCounts, accountNewWindowDiagnostic } from './workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountProbeMessage, displayAccountIdentifier, navigationUrl, acceptSnapshot, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
 
 const snapshot = (revision: number): WorkspaceSnapshot => ({
   revision, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -208,5 +208,32 @@ describe('账号新窗口受限诊断', () => {
       expect(accountNewWindowDiagnostic(accepted, 'a')?.id).toBe(2);
     }
     expect(accountNewWindowDiagnostic(acceptSnapshot(current, snapshot(6)), 'a')).toBeNull();
+  });
+});
+
+describe('批量额度刷新目标', () => {
+  it('仅选择已就绪 Muse 主标签且当前未查询的账号', () => {
+    const state = snapshot(1);
+    state.accounts = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, name: id, note: '', lastUsedAt: 0 }));
+    state.tabs = [
+      { id: 'ready-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: '', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: 'ready-b', accountId: 'b', openerTabId: null, purpose: 'normal', title: '', displayUrl: 'https://muse.ai/thread/new', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: 'loading', accountId: 'c', openerTabId: null, purpose: 'normal', title: '', displayUrl: 'https://muse.ai/', loadState: 'loading', canGoBack: false, canGoForward: false },
+      { id: 'external', accountId: 'd', openerTabId: null, purpose: 'normal', title: '', displayUrl: 'https://example.test/', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: 'checking', accountId: 'e', openerTabId: null, purpose: 'normal', title: '', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
+    ];
+    state.runtimes = [
+      { accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'ready-a', protectionReasons: [] },
+      { accountId: 'b', lifecycle: 'background', sessionStatus: 'unknown', activeTabId: 'ready-b', protectionReasons: [] },
+      { accountId: 'c', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'loading', protectionReasons: [] },
+      { accountId: 'd', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'external', protectionReasons: [] },
+      { accountId: 'e', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'checking', protectionReasons: [], quota: { state: 'checking', remainingPercent: null, checkedAt: null, safeMessage: null } },
+      { accountId: 'f', lifecycle: 'sleeping', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] },
+    ];
+    expect(quotaRefreshTargets(null)).toEqual([]);
+    expect(quotaRefreshTargets(state)).toEqual([
+      { accountId: 'a', tabId: 'ready-a' },
+      { accountId: 'b', tabId: 'ready-b' },
+    ]);
   });
 });
