@@ -1,26 +1,26 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
-# git.hash 绑定最近产品提交；其后可有仅文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-17"
+# git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
+updated_at: "2026-12-18"
 active_flow: fix_bug
 active_bug_id: BUG-2026-12-17T223712
 bug_cycle:
-  current_step: 4
-  completed_steps: [1, 2, 3]
+  current_step: 5
+  completed_steps: [1, 2, 3, 4]
 active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: 60bb69c6d51ba25b782745bb393e39badaddd5ca
+  hash: f835940d302c0d5f3d7753910078a6f56c1a09c1
   hash_basis: last_product_commit
-  remote_product_head: edd1316bc1b7a0596b938aa036cc96a4f747480b
-  remote_verified_at: "2026-12-17"
-  remote_evidence: origin/feat-local-completion-edd1316-includes-reverted-quota-flags-and-partial-sidebar-fix
+  remote_product_head: pending-current-branch-push
+  remote_verified_at: pending
+  remote_evidence: v0.2.0-quota-fallback-fix-awaiting-pr
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
-  merge_or_publish: not-performed-on-feature-branch
-  pr_ci_current_state: not-rechecked
+  merge_or_publish: pending-pr-target-main
+  pr_ci_current_state: pending
 current:
-  status: sidebar-fixed-quota-timeout-unresolved-awaiting-user-evidence
+  status: quota-fallback-fixed-synthetic-verified-live-muse-unverified-v0.2.0-built
   background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
   background_probe_real: f436a3c-session-confirmed-6-of-6; profile-available-5-of-6; quota-available-5-of-6; ok-5-of-6; name-and-avatar-not-individually-verified
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
@@ -98,16 +98,25 @@ current:
       edge: 11
       scratch_webview2: 23
       real_Muse_probe: not-verified
+    quota_refresh_v020:
+      red_commit: 0ef8b87
+      implementation_commit: 3c3e09f
+      final_priority_window_commit: f835940
+      browser_assertion_commit: f322c21
+      product_version: 0.2.0
+      passing: {vitest: 339, site_tests: 74, connectors: 4, edge: 12, rust: 125, clippy: true, fmt: true, tauri_production_build: true}
+      coverage_percent: {statements: 88.47, branches: 82.84}
+      live_Muse_refresh: not-tested
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: 60bb69c-production-visible-responsive-16-samples-over-32s; screenshot-confirms-single-line-account-id; no-1420-or-9224
+    last_open_observation: 0.2.0-production-scratch-profile-responsive; no-1420-or-9224; process-closed
     account_or_login_verified: false
-    existing_release_version: "0.1.0"
-    existing_release_source_commit: 60bb69c6d51ba25b782745bb393e39badaddd5ca
-    existing_release_sha256: 9594AE978F999543013C1240150AF40A6FF0737B8BAF5FC1E35AAE94B815C924
-    existing_release_bytes: 13360128
-    existing_release_path: app/src-tauri/target/release/60bb69c-production/muse-multiple.exe
-    current_process: 60bb69c-production-left-open-for-user; verify-PID-before-interacting
+    existing_release_version: "0.2.0"
+    existing_release_source_commit: f835940d302c0d5f3d7753910078a6f56c1a09c1
+    existing_release_sha256: 2ACA51E8D64D7F5A2DC267CC390D41B495BDF94D0493FC77A1BF58564B9A1A7A
+    existing_release_bytes: 13364224
+    existing_release_path: app/src-tauri/target/release/0.2.0-production/muse-multiple.exe
+    current_process: 0.2.0 scratch process verified responsive and closed; no real profile used
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
@@ -117,15 +126,16 @@ current:
     - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
     - real-delivery-original-task-recovery-quota-and-proxy-exit
     - physical-two-device-workdata-and-authentication-acceptance
-    - real-Muse-quota-timeout-cause-needs-user-refresh-result-on-root-and-app-route
+    - live-Muse-quota-refresh-on-home-and-app-route-manual-acceptance
     - rollback-safe-MSI-install-upgrade
   report: specs/verifications/e16-local-completion.md
+  quota_report: specs/verifications/quota-refresh-v020.md
 handoff:
-  last_step_completed: sidebar-fixed-and-60bb69c-production-verified-quota-args-reverted
-  current_task: diagnose-real-Muse-quota-refresh-timeout
-  next_action: await-user-refresh-result-on-root-and-app-route-then-decide-fix
-  next_skill: investigate-bug
-  open_decisions: [quota-timeout-cause-unconfirmed-hidden-throttling-excluded]
+  last_step_completed: quota-fallback-regression-and-v0.2.0-production-build-verified
+  current_task: push-open-pr-and-integrate-v0.2.0-to-main
+  next_action: verify-merge-tree-push-branch-open-pr-check-ci-and-acceptance-before-merge
+  next_skill: release-branch
+  open_decisions: [live-Muse-account-refresh-remains-unverified, no-0.2.0-MSI-built]
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行
     session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
@@ -139,6 +149,7 @@ handoff:
     - specs/bugs/BUG-2026-12-17T220543-release-shell.md
     - specs/verifications/background-probe-2026-12-16.md
     - specs/bugs/BUG-2026-12-17T223712-sidebar-quota.md
+    - specs/verifications/quota-refresh-v020.md
 
 # 历史 M0–M6 与后续轮次：不要用这些旧分支、数量和缺口覆盖 current。
 

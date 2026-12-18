@@ -15,7 +15,7 @@ scope: sidebar-quota
 2. 收起侧栏后，每个账号旁仍显示三点操作按钮，搜索框也仍显示为文字块。
 3. 从首页或仪表盘点击“刷新额度”后，六个账号都显示“未知额度查询超时”。
 
-安全影响：低。只调整本地壳样式；未读取或导出凭据、聊天，未改变账号 UUID 和浏览资料。
+变更范围：侧栏样式、账号行布局及既有额度读取的时序。未新增凭据或聊天读取、导出，也未更改账号 UUID 或浏览资料目录。
 
 ## 已修复：第 1、2 项
 
@@ -27,38 +27,29 @@ scope: sidebar-quota
 证据：
 
 - 生产构建 Edge 用例“account rows stay on one line and compact navigation keeps only icons”通过：计算样式为 `nowrap/hidden/ellipsis`，标识高度不超过一行且内容被截断，第二行名称在额度左侧，收起后菜单按钮与搜索框不可见、头像可见，展开后恢复。
-- Vitest 339 项通过，语句 88.47%、分支 82.84%；站点 73、连接器 4、Edge 8 通过。
+- 侧栏修复时的验证：Vitest 339 项通过，语句 88.47%、分支 82.84%；站点 73、连接器 4、Edge 8 通过。下方单独记录 0.2.0 最终回归。
 - 正式包窗口截图显示邮箱单行省略。真实窗口的收起态未自动点击验证。
 
-## 未解决：第 3 项额度刷新超时
+## 额度超时：已修复后备读取启动过晚，真实刷新待验收
 
-截图文案与超时回执一致（页面内 20 秒期限、原生 25 秒兜底），但没有记录耗时和页面状态。
+旧读取器等设置面板探测结束后才启动 RSC Action 后备读取。找不到 Usage 面板时，设置流程可耗掉大部分 20 秒页面截止时间，后备读取只剩约 3 秒。合成页面能复现这一问题；历史后台记录缺少失败码，无法据此确认真实超时的根因。
 
-### 已排除：隐藏标签的定时器限制
+现在先给面板最多 2.5 秒的优先窗口，保留正常设置快捷键路径；没有读到额度时立即启动现有 RSC Action 后备读取。面板和后备读取随后并行收敛，以首个已知额度结束，整体页面 20 秒及原生 25 秒截止时间不变。两路都未知时仍返回未知，且不据此判定账号退出。
 
-曾假设仪表盘隐藏账号网页后，页面定时器被限制，使面板轮询超过 20 秒；并为此给普通账号网页加上防节流参数（`dcfee0d`、`f0297d7`）。对照测量否定了这个假设，参数已撤回（`12246ae`、`60bb69c`），`logic.rs` 与 `views.rs` 与修复前逐字节相同。
+RED `0ef8b87` 的应用路由合成回归在旧代码上返回 `unknown/timeout`；GREEN `3c3e09f` 使延迟的合成后备读取在设置面板等待耗尽前返回。后续 `f835940` 将优先窗口设为 2.5 秒，保留无设置入口时的键盘快捷键路径。相关脚本 32/32 通过；完整前端门禁和生产 Edge 回归见[0.2.0 验证记录](../verifications/quota-refresh-v020.md)。
 
-对照测量（全新 scratch 资料、合成 Muse 页面、专用 Debug/CDP，未触碰真实账号）：
+### 已排除的错误假设
 
-| 版本 | 阶段 | 账号网页原生窗口 | `document.hidden` | 250ms 定时器 | 额度结果 |
-| --- | --- | --- | --- | --- | --- |
-| 修复前 `a16270b` | 从未显示 / 仪表盘 / 最小化 | 不可见 | false | 254–262ms | available 37，444–452ms |
-| 加参数后 `f0297d7` | 从未显示 / 仪表盘 / 最小化 | 不可见 | false | 256–260ms | available 37，449–454ms |
+曾假设隐藏账号 WebView 的定时器限制造成超时，并为普通账号视图增加防节流参数（`dcfee0d`、`f0297d7`）。在新 scratch 资料和合成 Muse 页面上的 A/B 测量显示，修复前与加参数后 `document.hidden` 均为 false，250ms 定时器约 254–266ms 触发，额度约 444–455ms 返回 37%。无效改动已撤回（`12246ae`、`60bb69c`）。
 
-两版在账号可见时也都正常返回 37%。结论：隐藏不触发定时器限制，防节流参数无效。
+### 真实账号边界
 
-### 仍待确认的原因
+本轮未打开或探测任何真实 Muse 账号。历史后台结果是会话 6/6、资料 `available` 5/6、额度 5/6；`available` 不代表名称和头像均完整。历史 `/thread/new` 额度读取为 0/6，但没有失败码。
 
-源码事实：额度脚本先在当前页面打开“设置 → 通用 → 使用情况”，最长约 17 秒（等待外壳 2 秒、找入口 10 秒、读进度条 5 秒）；找不到才改用备用读取。脚本总期限 20 秒，备用读取只剩约 3 秒。真实页面若不出现“使用情况”标题，备用读取很容易超时。
+请在 0.2.0 Release 中，用同一账号分别在首页和 `https://muse.ai/thread/new` 手动刷新额度。每次只反馈界面状态文案，无需账号标识、截图、凭据或开发者工具日志。
 
-此前后台探测记录：根路径额度 5/6，`/thread/new` 路由 0/6。这与“应用路由页面读不到面板”一致，但当时没有记录失败码，不能据此确定超时原因。
+## 0.2.0 本地候选 EXE
 
-### 需要用户提供的证据
+通过 Tauri CLI 生产构建，产物位于 `app/src-tauri/target/release/0.2.0-production/muse-multiple.exe`；产品版本 `0.2.0`，13,364,224 字节，SHA-256 `2ACA51E8D64D7F5A2DC267CC390D41B495BDF94D0493FC77A1BF58564B9A1A7A`，内嵌 `index-YE_OAnTe.js`。全新 scratch 资料启动时工作台窗口响应，1420/9224 未监听。包为未签名、未捆绑安装器的 EXE；未执行 MSI 安装升级，也未上传 GitHub Release。
 
-请在已打开的新包中，打开某个账号的 Muse 标签后分别停在首页（`https://muse.ai/`）和应用路由（`https://muse.ai/thread/new`），各点一次仪表盘“刷新额度”，只报告状态文案。不要发送账号邮箱、验证码、Cookie 或开发者工具日志。
-
-## 正式包
-
-`app/src-tauri/target/release/60bb69c-production/muse-multiple.exe`，源码 `60bb69c6d51ba25b782745bb393e39badaddd5ca`，SHA-256 `9594AE978F999543013C1240150AF40A6FF0737B8BAF5FC1E35AAE94B815C924`，13,360,128 字节，内嵌 `index-D4Vapdta.js`。未启动 Vite 或 9224；窗口可见、响应正常连续 32.2 秒 16 次采样。
-
-verify: 在 `app/` 运行 `npm.cmd run tauri -- build --no-bundle --ci -- --locked`；再运行 `node --test tests/e2e/ui-routes.test.cjs`；在 `app/src-tauri` 运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`。
+verify: 在 `app/` 运行 `npm.cmd run tauri -- build --no-bundle --ci -- --locked`；运行前端 typecheck/lint/coverage/sites/connectors、生产 Edge 用例，以及在 `app/src-tauri` 运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked -j 1`。

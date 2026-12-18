@@ -16,14 +16,18 @@ bugs:
     title: 账号长标识换行、收起侧栏仍显示操作按钮、额度刷新超时
     status: partially-fixed
     report: BUG-2026-12-17T223712-sidebar-quota.md
-    approach: 单行省略和账号两行布局；收起时隐藏菜单与文字搜索；旧名称回退到第一行。额度超时的防节流参数经对照测量无效，已撤回。
+    approach: 账号标识单行省略，第二行名称在额度前，收起时只留图标。额度面板优先 2.5 秒，再启动既有 RSC 后备读取，总截止时间不变。防节流参数无效已撤回，真实刷新待验收。
     risk_level: medium
     files_changed:
       - app/src/shell/workspace.css
       - app/src/shell/workspace.ts
       - app/src/shell/workspace.test.ts
       - app/tests/e2e/ui-routes.test.cjs
+      - app/src-tauri/src/browser/account-probe.js
+      - app/tests/sites/account-probe.test.cjs
+      - app/tests/e2e/settings-menu.test.cjs
       - specs/bugs/BUG-2026-12-17T223712-sidebar-quota.md
       - specs/bugs/registry.yaml
       - specs/state.yaml
-    commit_message: 'fix(sidebar): keep accounts on two lines and hide actions when compact'
+      - specs/verifications/quota-refresh-v020.md
+    commit_message: 'fix(quota): keep fallback within probe deadline'

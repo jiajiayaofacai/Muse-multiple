@@ -12,6 +12,10 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 2026-12-12 已打开现有 Release，确认窗口响应、“添加 Muse 账号”控件可见、9224 未监听。未查看账号列表或验证码，未确认用户已登录。该缓存程序的 `0.1.0` 版本号尚未绑定到产品提交，不能当成 `702c4da` 的构建或登录验收。
 
+## 0.2.0 验证候选
+
+2026-12-18 使用 Tauri CLI 构建了未签名、未捆绑 MSI 的 `0.2.0` EXE。使用全新测试资料独立启动时窗口响应正常，1420/9224 未监听。见 [SHA-256 与额度回归证据](../specs/verifications/quota-refresh-v020.md)。未访问真实 Muse 账号，未进行 MSI 安装升级或 GitHub Release 上传。
+
 ## 开发启动（仅隔离测试）
 
 需要 Rust MSVC 工具链、VS Build Tools、Windows SDK、WebView2 Runtime 和 Node/npm。
