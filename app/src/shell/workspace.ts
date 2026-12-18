@@ -582,7 +582,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       const scheme = field('proxyScheme').value as SettingsDto['proxy']['scheme'];
       const host = field('proxyHost').value.trim();
       const port = (form.elements.namedItem('proxyPort') as HTMLInputElement).value.trim();
-      const parsedProxy = host || port ? parseProxyEndpoint(scheme, host, port) : null;
+      const parsedProxy = proxyEnabled || host || port ? parseProxyEndpoint(scheme, host, port) : null;
       if (parsedProxy && !parsedProxy.ok) {
         find('.settings-save-status').textContent = parsedProxy.message;
         return;
