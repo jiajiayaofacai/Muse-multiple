@@ -51,7 +51,7 @@ const ownControl = (name = '织星', url = face) => `<button data-testid="accoun
 
 // A synthetic Muse shell whose settings panel opens like the reference projects describe it:
 // dock entry -> "设置" menu item -> dialog -> "通用" -> "使用情况" section with one progress bar.
-function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = false, withClose = true, entry = 'dock' } = {}) {
+function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = false, withClose = true, entry = 'dock', generalReadyAfter = 1 } = {}) {
   const dom = new Window();
   t.after(() => dom.happyDOM.close());
   const doc = dom.document;
@@ -67,10 +67,11 @@ function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = f
   const dialog = doc.querySelector('[role="dialog"]');
   const section = doc.querySelector('[data-section="usage"]');
   const opener = doc.querySelector('[data-testid="hatch-dock-more"], [aria-label="Settings"], [aria-label="更多"]');
+  const interactions = { menu: 0, general: 0 };
   const panel = { opens: 0, closes: 0 };
   if (opener) opener.addEventListener('click', () => { menu.hidden = false; });
-  doc.querySelector('[role="menuitem"]').addEventListener('click', () => { menu.hidden = true; dialog.hidden = false; panel.opens += 1; });
-  doc.querySelector('[data-nav="general"]').addEventListener('click', () => { section.hidden = false; });
+  doc.querySelector('[role="menuitem"]').addEventListener('click', () => { interactions.menu += 1; menu.hidden = true; dialog.hidden = false; panel.opens += 1; });
+  doc.querySelector('[data-nav="general"]').addEventListener('click', () => { interactions.general += 1; if (interactions.general >= generalReadyAfter) section.hidden = false; });
   const close = doc.querySelector('[aria-label="关闭"]');
   if (close) close.addEventListener('click', () => { dialog.hidden = true; panel.closes += 1; });
   doc.addEventListener('keydown', event => {
@@ -82,7 +83,7 @@ function settingsPage(t, { used = '63', label = '已使用 63%', alreadyOpen = f
     el.getClientRects = () => el.closest('[hidden]') ? [] : [{ width: 20, height: 20 }];
     el.checkVisibility = () => !el.closest('[hidden]');
   }
-  return { doc, dom, menu, dialog, section, panel };
+  return { doc, dom, menu, dialog, section, panel, interactions };
 }
 
 async function probe({ mode = 'session', session = defaultSession, sessionError = false, sessionHang = false, auth = { ok: true },
@@ -462,6 +463,23 @@ test('quota fallback starts before a slow settings-panel search exhausts the dea
   assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
   assert.equal(rscReads(result.requests), 1);
   assert.deepEqual(route.panel, { opens: 0, closes: 0 });
+});
+
+test('quota fallback still runs when settings-panel interaction throws', async t => {
+  const route = settingsPage(t, { entry: 'none' });
+  route.doc.dispatchEvent = () => { throw new Error('synthetic panel failure'); };
+  const result = await probe({ mode: 'quota', doc: route.doc });
+  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
+  assert.equal(rscReads(result.requests), 1);
+});
+
+test('quota fallback stops interacting with a slow panel after its result is sent', async t => {
+  const route = settingsPage(t, { generalReadyAfter: 100 });
+  const result = await probe({ mode: 'quota', doc: route.doc });
+  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
+  const completedClicks = route.interactions.general;
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(route.interactions.general, completedClicks);
 });
 
 test('a current-agent control inside the hydrated shell supplies identity without the old boot surface', async t => {
