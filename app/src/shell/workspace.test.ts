@@ -235,6 +235,12 @@ describe('工作台操作与输入校验', () => {
     submit(form);
     await settle();
     expect(root.querySelector('.settings-save-status')?.textContent).toContain('不能包含用户名');
+    (form.elements.namedItem('proxyHost') as HTMLInputElement).value = '';
+    (form.elements.namedItem('proxyPort') as HTMLInputElement).value = '';
+    submit(form);
+    await settle();
+    expect(root.querySelector('.settings-save-status')?.textContent).toContain('有效');
+    expect(runtime.actions).toEqual([]);
     (form.elements.namedItem('proxyHost') as HTMLInputElement).value = 'proxy.example';
     (form.elements.namedItem('proxyPort') as HTMLInputElement).value = '8443';
     (form.elements.namedItem('downloadDirectory') as HTMLSelectElement).value = 'choose';
