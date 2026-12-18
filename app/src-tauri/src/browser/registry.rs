@@ -217,7 +217,8 @@ impl Registry {
         }
         self.pending_session_probes.remove(&result.nonce);
         if result.session_status == "reauthRequired" {
-            self.pending_quota_probes.retain(|_, owner| owner.0 != account);
+            self.pending_quota_probes
+                .retain(|_, owner| owner.0 != account);
         }
         if let Ok(runtime) = self.runtime_mut(account) {
             runtime.session_status = result.session_status;
