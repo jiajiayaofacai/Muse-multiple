@@ -1,4 +1,4 @@
-# Muse-multiple
+# Muse-multiple Muse多账号管理工作台
 
 使用 **Rust + Tauri + TypeScript** 开发的 Windows 优先 Muse 多账号工作台。项目为独立第三方工作台，不代表 Muse 或 Meta 官方产品。
 
@@ -18,6 +18,18 @@
 | 用户暂缓 | 外部供应商、多供应商/A2A/外部 Agent，不计当前交付阻塞 |
 
 详细操作和证据见[能力与验证记录](specs/verifications/e16-local-completion.md)。新设备仍须在 Muse 原页手动登录；不得用 Cookie 存在、复制 Profile 或工作数据导入成功证明登录恢复。
+
+## 程序界面
+
+以下截图来自工作台前端，使用演示账号和状态数据。账号工作区展示未打开网页的状态；四张图均不含真实 Muse 页面或登录信息。
+
+| 首页 | 仪表盘 |
+| --- | --- |
+| ![工作台首页](docs/screenshots/home.png) | ![账号仪表盘](docs/screenshots/dashboard.png) |
+
+| 账号工作区 | 设置 |
+| --- | --- |
+| ![账号工作区未打开标签页的状态](docs/screenshots/account-workspace.png) | ![工作台设置](docs/screenshots/settings.png) |
 
 ## 日常打开与登录
 
