@@ -1,7 +1,7 @@
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance } from '../features/workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaRefreshTargets } from '../features/workspace-state';
 import { accountAvatar, dashboardPage, homePage, settingsPage } from '../features/pages';
 import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
@@ -46,6 +46,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let checkingUpdates = false;
   let creativeExpanded = false;
   let localToolsExpanded = false;
+  let dashboardQuotaRefresh: { completed: number; total: number; failed: number; done: boolean } | null = null;
 
   root.innerHTML = `<div class="workspace-shell">
     <header class="topbar"><button class="brand" data-action="home" aria-label="Muse-multiple 首页"><span class="brand-mark">M</span><span>Muse<span class="brand-light">-multiple</span></span></button>
@@ -297,7 +298,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       } else if (route === 'local-queue') {
         if (page.firstElementChild !== localQueuePage.element) void localQueuePage.show().catch(showError);
       } else if (route === 'home') page.innerHTML = homePage(snapshot, ready);
-      else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready);
+      else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready, dashboardQuotaRefresh);
       else if (route === 'settings') {
         page.innerHTML = settingsPage(snapshot, updateStatus);
         page.querySelector('.update-status')?.setAttribute('id', 'update-status');
@@ -448,6 +449,22 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       return;
     }
     if (action === 'switch-highest-quota') { await perform({ type: 'switchHighestQuotaAccount' }); return; }
+    if (action === 'refresh-all-quotas') {
+      if (!ready || (dashboardQuotaRefresh && !dashboardQuotaRefresh.done)) return;
+      const targets = quotaRefreshTargets(snapshot);
+      if (!targets.length) return;
+      dashboardQuotaRefresh = { completed: 0, total: targets.length, failed: 0, done: false };
+      render();
+      for (const target of targets) {
+        const sent = await perform({ type: 'refreshQuota', ...target });
+        dashboardQuotaRefresh.completed++;
+        if (!sent) dashboardQuotaRefresh.failed++;
+        if (!disposed) render();
+      }
+      dashboardQuotaRefresh.done = true;
+      if (!disposed) render();
+      return;
+    }
     if (action === 'select-account') return selectAccount(button.dataset.id ?? '');
     if (action === 'retry-profile-cleanup') {
       if (!window.confirm('重试清理已从账号列表移除的暂存浏览资料？仍登记的账号资料不会被清理。')) return;

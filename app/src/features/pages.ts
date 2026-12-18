@@ -1,6 +1,6 @@
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import { escapeHtml as esc, icon } from '../ui/markup';
-import { accountAvatarDataUrl, accountLabel, displayAccountIdentifier, isBoundedPngDataUrl, isReadyMuseTab, lifecycleLabels, quotaBalance, sessionLabels, workspaceCounts } from './workspace-state';
+import { accountAvatarDataUrl, accountLabel, displayAccountIdentifier, isBoundedPngDataUrl, isReadyMuseTab, lifecycleLabels, quotaBalance, quotaRefreshTargets, sessionLabels, workspaceCounts } from './workspace-state';
 
 const heading = (eyebrow: string, title: string, note: string) => `<header class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1></div><span class="quiet-pill">${icon('shield')}${note}</span></header>`;
 
@@ -26,7 +26,11 @@ export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): st
     <p class="home-foot">${icon('shield')}首次登录和安全验证由你完成。密码、验证码与会话凭据不进入工作台日志。</p></div>`;
 }
 
-export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true): string {
+export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true, quotaRefresh: { completed: number; total: number; failed: number; done: boolean } | null = null): string {
+  const refreshTargets = quotaRefreshTargets(snapshot);
+  const refreshStatus = quotaRefresh && (quotaRefresh.done
+    ? `已发出 ${quotaRefresh.total - quotaRefresh.failed} 个额度刷新请求${quotaRefresh.failed ? `，${quotaRefresh.failed} 个未能发出` : ''}；实际额度以账号状态为准。`
+    : `正在发起额度刷新请求：${quotaRefresh.completed}/${quotaRefresh.total} 个账号已处理。`);
   const counts = workspaceCounts(snapshot);
   const metrics = [
     ['账号档案', counts?.accounts, '原生快照中的本地账号'],
@@ -37,7 +41,9 @@ export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true):
   return `<div class="page">${heading('WORKSPACE OVERVIEW', '仪表盘', '真实状态 · 不推断登录')}
     <p class="page-intro">${snapshot ? `来自原生完整快照 · revision ${esc(snapshot.revision)}。` : '未连接原生快照，计数未知。'} 不虚构在线状态、额度或内存测量。Muse 电话/邮箱、验证码与可选两步验证仍在原标签完成，不以弹窗能力为前置条件。第三方应用外部授权仅在实际发生时使用来源账号内的新标签；授权后标签可能自动关闭，但页面就绪或标签关闭都不代表连接成功，结果以 Muse 原页为准。普通外链也在来源账号内打开标签，不自动转到系统浏览器。额度只读取账号当前 Muse 标签可见的数据；未知或过期额度不参与切号，且不会自动切号或重发生成任务。真实登录、授权和重启恢复仍需单独验收。</p>
     <div class="metric-grid">${metrics.map(([label, value, detail]) => `<article class="metric-card"><span>${label}</span><strong>${value ?? '—'}</strong><small>${detail}</small></article>`).join('')}</div>
-    <div class="section-heading"><h2>账号运行状态</h2><span>会话与额度分别呈现</span><button type="button" class="secondary" data-action="switch-highest-quota" ${ready ? '' : 'disabled'}>按已知余量切换</button></div>
+    <div class="section-heading"><h2>账号运行状态</h2><span>会话与额度分别呈现</span><div class="dashboard-quota-actions"><button type="button" class="secondary" data-action="refresh-all-quotas" aria-label="刷新全部额度" title="只刷新已打开且就绪、未在查询中的 Muse 主站标签" ${ready && refreshTargets.length && (!quotaRefresh || quotaRefresh.done) ? '' : 'disabled'}>${quotaRefresh && !quotaRefresh.done ? `发起中 ${quotaRefresh.completed}/${quotaRefresh.total}` : '刷新全部额度'}</button><button type="button" class="secondary" data-action="switch-highest-quota" ${ready ? '' : 'disabled'}>按已知余量切换</button></div></div>
+    <p class="dashboard-quota-hint">仅刷新已打开且就绪的 Muse 主站标签；未打开或休眠账号不会自动打开或唤醒。</p>
+    <p class="dashboard-quota-status" data-dashboard-quota-status role="status" aria-live="polite">${esc(refreshStatus ?? '')}</p>
     <div class="overview-table"><table><thead><tr><th>账号档案</th><th>生命周期</th><th>会话状态</th><th>额度</th><th>标签</th><th>操作</th></tr></thead><tbody>${snapshot?.accounts.length ? snapshot.accounts.map(account => {
       const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
       const quota = runtime?.quota;
