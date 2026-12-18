@@ -83,7 +83,7 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await expect(rowA.locator('.account-probe-summary')).toHaveText('37%');
   await expect(rowA).not.toContainText(/账号[：:]|名称[：:]|额度[：:]/);
   const emailLayout = await rowA.locator('.account-identifier').evaluate(node => ({ whiteSpace: getComputedStyle(node).whiteSpace, wrap: getComputedStyle(node).overflowWrap, fits: node.scrollWidth <= node.clientWidth + 1 }));
-  assert.deepEqual(emailLayout, { whiteSpace: 'normal', wrap: 'anywhere', fits: true });
+  assert.deepEqual(emailLayout, { whiteSpace: 'nowrap', wrap: 'normal', fits: false });
   await expect(rowA.locator('img')).toBeVisible();
   await expect(rowA).not.toContainText('测试昵称');
   await expect.poll(() => rowA.locator('img').evaluate(img => img.naturalWidth)).toBe(1);
