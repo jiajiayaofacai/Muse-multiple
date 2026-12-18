@@ -216,6 +216,9 @@ impl Registry {
             return false;
         }
         self.pending_session_probes.remove(&result.nonce);
+        if result.session_status == "reauthRequired" {
+            self.pending_quota_probes.retain(|_, owner| owner.0 != account);
+        }
         if let Ok(runtime) = self.runtime_mut(account) {
             runtime.session_status = result.session_status;
             runtime.session_source = Some("Muse /api/session（参考项目接口，非官方文档）");
