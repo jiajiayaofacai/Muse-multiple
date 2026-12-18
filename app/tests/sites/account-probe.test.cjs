@@ -466,13 +466,12 @@ test('quota fallback starts before a slow settings-panel search exhausts the dea
 });
 
 test('quota fallback still runs when settings-panel interaction throws', async t => {
-  const route = settingsPage(t, { entry: 'none' });
-  route.doc.dispatchEvent = () => { throw new Error('synthetic panel failure'); };
+  const route = settingsPage(t, { entry: 'dock' });
+  Object.defineProperty(route.doc.querySelector('[role="menuitem"]'), 'click', { value: () => { throw new Error('synthetic panel failure'); } });
   const result = await probe({ mode: 'quota', doc: route.doc });
   assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
   assert.equal(rscReads(result.requests), 1);
 });
-
 test('quota fallback stops interacting with a slow panel after its result is sent', async t => {
   const route = settingsPage(t, { generalReadyAfter: 100 });
   const result = await probe({ mode: 'quota', doc: route.doc });

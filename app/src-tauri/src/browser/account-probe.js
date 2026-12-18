@@ -526,11 +526,13 @@ function pressSettingsShortcut() {
 // The account control often only renders once a panel is open; this opens one without waiting for a section.
 async function openPanel() {
   await waitForShell();
+  if (sent) return false;
   const entry = settingsEntry();
   if (entry) entry.click();
   else if (!pressSettingsShortcut()) return false;
   for (let i = 0; i < 8 && !sent && !panelDialogs().length; i++) {
     await sleep(250);
+    if (sent) return false;
     const item = settingsMenuItem();
     if (item) item.click();
   }
@@ -539,29 +541,32 @@ async function openPanel() {
 
 async function openSettings() {
   await waitForShell();
+  if (sent) return false;
   const entry = settingsEntry();
   if (entry) entry.click();
   else if (!pressSettingsShortcut()) return false;
-    for (let i = 0; i < 40 && !sent && !usageTitle(); i++) {
-      await sleep(250);
-      const item = settingsMenuItem();
-      if (item) item.click();
-      const dialog = panelDialogs().at(-1);
-      const general = dialog && Array.from(dialog.querySelectorAll('button, a, li, [role="menuitem"], [role="tab"]'))
-        .find(el => visible(el) && GENERAL_LABELS.includes(norm(el.textContent)));
-      if (general) general.click();
-    }
-    return !!usageTitle();
-  }
-  function closeSettings() {
+  for (let i = 0; i < 40 && !sent && !usageTitle(); i++) {
+    await sleep(250);
+    if (sent) return false;
+    const item = settingsMenuItem();
+    if (item) item.click();
     const dialog = panelDialogs().at(-1);
-    const close = dialog && Array.from(dialog.querySelectorAll('button'))
-      .find(el => /close|关闭/i.test(`${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`));
-    if (close) close.click();
-    if (panelDialogs().length || Array.from(document.querySelectorAll('[role="menu"]')).some(visible)) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-    }
+    const general = dialog && Array.from(dialog.querySelectorAll('button, a, li, [role="menuitem"], [role="tab"]'))
+      .find(el => visible(el) && GENERAL_LABELS.includes(norm(el.textContent)));
+    if (general) general.click();
   }
+  return !!usageTitle();
+}
+
+function closeSettings() {
+  const dialog = panelDialogs().at(-1);
+  const close = dialog && Array.from(dialog.querySelectorAll('button'))
+    .find(el => /close|关闭/i.test(`${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`));
+  if (close) close.click();
+  if (panelDialogs().length || Array.from(document.querySelectorAll('[role="menu"]')).some(visible)) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+  }
+}
   async function readUsagePanel() {
     const wasOpen = !!usageTitle();
     try {
@@ -646,7 +651,7 @@ async function openSettings() {
     } catch (_) { return unknownQuota('network'); }
   }
   async function readQuota() {
-    const panel = readUsagePanel();
+    const panel = Promise.resolve().then(() => readUsagePanel()).catch(() => null);
     const primary = await Promise.race([panel, sleep(2500).then(() => null)]);
     if (primary?.state !== 'unknown' && primary) {
       send('muse-quota', primary);
