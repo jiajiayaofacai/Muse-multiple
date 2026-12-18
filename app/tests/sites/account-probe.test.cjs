@@ -455,6 +455,15 @@ test('the settings shortcut opens the usage panel when no entry button exists', 
   assert.equal(rscReads(requests), 0);
 });
 
+test('quota fallback starts before a slow settings-panel search exhausts the deadline', async t => {
+  const route = settingsPage(t, { entry: 'none' });
+  route.doc.dispatchEvent = () => true;
+  const result = await probe({ mode: 'quota', doc: route.doc, slowMs: 12000, scale: 0.01 });
+  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
+  assert.equal(rscReads(result.requests), 1);
+  assert.deepEqual(route.panel, { opens: 0, closes: 0 });
+});
+
 test('a current-agent control inside the hydrated shell supplies identity without the old boot surface', async t => {
   const doc = page(t, ownControl(), '', 'data-hatch-shell-hydration-state="hydrated"');
   const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc });
