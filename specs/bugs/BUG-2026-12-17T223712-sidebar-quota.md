@@ -27,16 +27,17 @@ scope: sidebar-quota
 证据：
 
 - 生产构建 Edge 用例“account rows stay on one line and compact navigation keeps only icons”通过：计算样式为 `nowrap/hidden/ellipsis`，标识高度不超过一行且内容被截断，第二行名称在额度左侧，收起后菜单按钮与搜索框不可见、头像可见，展开后恢复。
-- 侧栏修复时的验证：Vitest 339 项通过，语句 88.47%、分支 82.84%；站点 73、连接器 4、Edge 8 通过。下方单独记录 0.2.0 最终回归。
+- 侧栏修复及最终回归：Vitest 344 项通过，语句 88.61%、分支 83.51%；站点 74、连接器 4、设置 Edge 1、studio Edge 1 通过。下方单独记录 0.2.0 最终回归。
 - 正式包窗口截图显示邮箱单行省略。真实窗口的收起态未自动点击验证。
 
-## 额度超时：已修复后备读取启动过晚，真实刷新待验收
+## 额度超时：后备读取及时启动并隔离迟到回执，真实刷新待验收
 
 旧读取器等设置面板探测结束后才启动 RSC Action 后备读取。找不到 Usage 面板时，设置流程可耗掉大部分 20 秒页面截止时间，后备读取只剩约 3 秒。合成页面能复现这一问题；历史后台记录缺少失败码，无法据此确认真实超时的根因。
 
 现在先给面板最多 2.5 秒的优先窗口，保留正常设置快捷键路径；没有读到额度时立即启动现有 RSC Action 后备读取。面板和后备读取随后并行收敛，以首个已知额度结束，整体页面 20 秒及原生 25 秒截止时间不变。两路都未知时仍返回未知，且不据此判定账号退出。
 
 RED `0ef8b87` 的应用路由合成回归在旧代码上返回 `unknown/timeout`；GREEN `3c3e09f` 使延迟的合成后备读取在设置面板等待耗尽前返回。后续 `f835940` 将优先窗口设为 2.5 秒，保留无设置入口时的键盘快捷键路径。相关脚本 32/32 通过；完整前端门禁和生产 Edge 回归见[0.2.0 验证记录](../verifications/quota-refresh-v020.md)。
+另外，确认 `reauthRequired` 时会移除该账号正在进行的额度 nonce；迟到额度回执被忽略，不会把失效会话恢复成已知额度。RED `0ad0279` 复现该交错顺序，GREEN `2f12f8f` 修复，Rust 回归通过。
 
 ### 已排除的错误假设
 
@@ -50,6 +51,6 @@ RED `0ef8b87` 的应用路由合成回归在旧代码上返回 `unknown/timeout`
 
 ## 0.2.0 本地候选 EXE
 
-通过 Tauri CLI 生产构建，产物位于 `app/src-tauri/target/release/0.2.0-production/muse-multiple.exe`；产品版本 `0.2.0`，13,364,224 字节，SHA-256 `2ACA51E8D64D7F5A2DC267CC390D41B495BDF94D0493FC77A1BF58564B9A1A7A`，内嵌 `index-YE_OAnTe.js`。全新 scratch 资料启动时工作台窗口响应，1420/9224 未监听。包为未签名、未捆绑安装器的 EXE；未执行 MSI 安装升级，也未上传 GitHub Release。
+通过 Tauri CLI 生产构建，新的候选产物位于 `app/src-tauri/target/release/0.2.0-reauth-fix/muse-multiple.exe`；产品版本 `0.2.0`，13,358,080 字节，SHA-256 `506D4F032E1D909A0DB7BA807E11E453D0C03595C05DBA3C102C5851B2691CEB`，内嵌 `index-sq_5mSZW.js`。全新 scratch 资料启动时进程保持 13 秒，1420/9224 未监听；桌面驱动不可用，未声称窗口级 AX 检查。旧 `0.2.0-production` 包未覆盖。包为未签名、未捆绑安装器的 EXE；未执行 MSI 安装升级，也未上传 GitHub Release。
 
 verify: 在 `app/` 运行 `npm.cmd run tauri -- build --no-bundle --ci -- --locked`；运行前端 typecheck/lint/coverage/sites/connectors、生产 Edge 用例，以及在 `app/src-tauri` 运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked -j 1`。

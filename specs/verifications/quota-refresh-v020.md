@@ -5,11 +5,11 @@ context: BUG-2026-12-17T223712 quota refresh fix and Muse-multiple 0.2.0 product
 
 # Quota refresh fallback and 0.2.0 verification
 
-- Date: 2026-12-18
-- Branch: `feat/local-completion`
-- Quota implementation: `f835940`
-- Version metadata: `9b440f5`
-- Production artifact: `0.2.0-production/muse-multiple.exe`
+Date: 2026-12-18
+Branch: `feat/local-completion`
+Quota implementation: `f835940`; reauthentication hardening: `2f12f8f`; settings validation: `8618f55`
+Version metadata: `9b440f5`
+Production artifact: `0.2.0-reauth-fix/muse-multiple.exe`
 
 ## Diagnosis and change
 
@@ -24,21 +24,23 @@ The page and native deadlines remain 20 and 25 seconds. This change adds no endp
 - RED commit `0ef8b87`: an application-route fixture with no Usage panel and a delayed successful fallback returned `unknown/timeout` on the old code.
 - GREEN commit `3c3e09f`: the fallback started before the panel search exhausted the deadline; the fixture returned its expected 37% result.
 - Follow-up commit `f835940` uses a 2.5-second panel priority window; both the existing no-entry keyboard-shortcut fixture and the new delayed-fallback regression pass.
-- `node --test tests/sites/account-probe.test.cjs`: 32 passed, 0 failed.
-- Final frontend gates: typecheck, lint, 339 Vitest tests across 22 files; statement coverage 88.47%, branch coverage 82.84%; 74 site tests; 4 connector tests.
-- Production Edge gates: 8 route/UI tests, 1 settings-menu test, 1 studio-composer test and 2 theme tests passed. The updated settings-menu assertion checks the requested single-line, ellipsis-ready identifier presentation.
-- Rust gates: `cargo fmt --check`; `cargo clippy --locked --all-targets -- -D warnings`; `cargo test --locked -j 1` (125 passed).
-- Tauri CLI production command `npm.cmd run tauri -- build --no-bundle --ci -- --locked` passed. It built the Vite production entry and the optimized Tauri application.
+- B1 RED `0ad0279` reproduced a late quota receipt restoring a reading after `reauthRequired`; GREEN `2f12f8f` removes that account's pending quota nonce. The registry regression passes.
+- Settings RED `902f69d` covered an enabled proxy with no endpoint; GREEN `8618f55` rejects the save. The public proxy fixture hostname was replaced with `example.test` in `ae48965`; the final assertion syntax was restored in `7fe080c`.
+- `node --test tests/sites/account-probe.test.cjs`: 32 passed, 0 failed; frontend typecheck, lint and coverage: 23 files, 344 tests, 88.61% statements and 83.51% branches.
+- Site tests: 74 passed; connector tests: 4 passed. Final production Edge settings-menu and studio-composer reruns passed (1/1 each); the earlier 12-scenario production Edge gate also passed.
+- Rust: `cargo fmt --check`; `cargo clippy --locked --all-targets -- -D warnings`; `cargo test --locked -j 1` (125 passed), using an isolated scratch target after the shared Windows target was locked.
+- Tauri CLI `npm.cmd run tauri -- build --no-bundle --ci -- --locked` passed with a clean single-job scratch target. The first two shared/parallel-cache attempts failed before application compilation and were not used as artifacts.
 
 ## Production artifact
 
-- Path: `app/src-tauri/target/release/0.2.0-production/muse-multiple.exe`
+- Path: `app/src-tauri/target/release/0.2.0-reauth-fix/muse-multiple.exe`
 - Product/File version: `0.2.0`
-- Source code: product changes through `f835940`; the later `f322c21` change updates only a browser-test assertion.
-- Size: 13,364,224 bytes
-- SHA-256: `2ACA51E8D64D7F5A2DC267CC390D41B495BDF94D0493FC77A1BF58564B9A1A7A`
-- Embedded frontend entry: `index-YE_OAnTe.js`
-- The EXE started independently with a fresh scratch data directory. The `Muse-multiple` window responded, and neither 1420 nor 9224 was listening. The scratch process was then closed. This was a shell check, not a live-account test.
+- Source code: product changes through `81a2f44` (format-only after `8618f55`); final test assertion commit `7fe080c` does not change the EXE.
+- Size: 13,358,080 bytes
+- SHA-256: `506D4F032E1D909A0DB7BA807E11E453D0C03595C05DBA3C102C5851B2691CEB`
+- Embedded frontend entry: `index-sq_5mSZW.js`
+- The previous `0.2.0-production` artifact remains unchanged with its earlier SHA. The new candidate is unsigned and unpackaged; scratch launch verification follows.
+- With a fresh scratch data directory, the new EXE remained alive for 13 seconds and neither port 1420 nor 9224 was listening; it was then stopped. The desktop UI driver was unavailable, so no window-level AX assertion is claimed.
 
 ## Evidence boundary
 
