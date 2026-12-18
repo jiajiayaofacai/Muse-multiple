@@ -136,6 +136,6 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await save.click();
   await expect(page.locator('.settings-save-status')).toContainText('已保存');
   const saved = (await page.evaluate(() => window.testActions)).find(action => action.type === 'updateSettings');
-    { enabled: true, scheme: 'https', host: 'proxy-fixture.example.test', port: 7161 });
+  assert.deepEqual(saved.settings.proxy, { enabled: true, scheme: 'https', host: 'proxy-fixture.example.test', port: 7161 });
   assert.deepEqual(errors, []);
 });
