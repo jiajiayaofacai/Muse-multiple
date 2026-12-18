@@ -10,17 +10,17 @@ active_epic_id: e16
 active_story_id: e16s01
 git:
   branch: feat/local-completion
-  hash: 81a2f44a22a613d384199aed45b7bbd22eced275
+  hash: a58ac88269f777d6217d4e73389d8f76c30fae21
   hash_basis: last_product_commit
   remote_product_head: pending-current-branch-push
   remote_verified_at: pending
-  remote_evidence: v0.2.0-reauth-fix-awaiting-push-and-pr
+  remote_evidence: v0.2.0-panel-fix-awaiting-push-and-ci
   worktree: app/src-tauri/target/worktrees/local-completion
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: pending-pr-target-main
   pr_ci_current_state: pending
 current:
-  status: quota-fallback-and-reauth-race-fixed-synthetic-verified-live-muse-unverified-v0.2.0-candidate-built
+  status: quota-fallback-panel-exception-and-reauth-races-fixed-synthetic-verified-live-muse-unverified-v0.2.0-candidate-built
   background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
   background_probe_real: f436a3c-session-confirmed-6-of-6; profile-available-5-of-6; quota-available-5-of-6; ok-5-of-6; name-and-avatar-not-individually-verified
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
@@ -109,14 +109,26 @@ current:
       proxy_empty_fix_commit: 8618f55
       fixture_sanitization_commit: ae48965
       settings_assertion_fix_commit: 7fe080c
-      product_commit: 81a2f44
+      panel_exception_test_commit: 33ef9e9
+      panel_exception_fix_commit: d233bdb
+      late_panel_cleanup_commit: a58ac88
+      product_commit: a58ac88
       product_version: 0.2.0
-      passing: {vitest: 344, site_tests: 74, connectors: 4, edge: 12, rust: 125, clippy: true, fmt: true, tauri_production_build: true}
+      passing:
+        vitest: 344
+        site_tests: 76
+        connectors: 4
+        edge_full_gate_earlier_round: 12
+        edge_final_reruns: "settings-menu 1/1; studio-composer 1/1"
+        rust: 125
+        clippy: true
+        fmt: true
+        tauri_production_build: true
       coverage_percent: {statements: 88.61, branches: 83.51}
       live_Muse_refresh: not-tested
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: 0.2.0-reauth-fix-scratch-process-alive-13s; no-1420-or-9224; process-stopped; desktop-driver-unavailable
+    last_open_observation: 0.2.0-panel-fix-scratch-process-alive-13s; no-1420-or-9224; process-stopped; desktop-driver-unavailable
     account_or_login_verified: false
     existing_release_version: "0.2.0"
     existing_release_source_commit: f835940d302c0d5f3d7753910078a6f56c1a09c1
@@ -124,11 +136,11 @@ current:
     existing_release_bytes: 13364224
     existing_release_path: app/src-tauri/target/release/0.2.0-production/muse-multiple.exe
     candidate_release_version: "0.2.0"
-    candidate_release_source_commit: 81a2f44a22a613d384199aed45b7bbd22eced275
-    candidate_release_sha256: 506D4F032E1D909A0DB7BA807E11E453D0C03595C05DBA3C102C5851B2691CEB
+    candidate_release_source_commit: a58ac88269f777d6217d4e73389d8f76c30fae21
+    candidate_release_sha256: 5164D9A26F5E9569D123C7A0F7C22DC94D060595EB5DE97BEC9A0534DFDD26F2
     candidate_release_bytes: 13358080
-    candidate_release_path: app/src-tauri/target/release/0.2.0-reauth-fix/muse-multiple.exe
-    current_process: 0.2.0-reauth-fix scratch process verified alive and closed; no real profile used
+    candidate_release_path: app/src-tauri/target/release/0.2.0-panel-fix/muse-multiple.exe
+    current_process: 0.2.0-panel-fix scratch process verified alive and closed; no real profile used
     latest_source_release_msi: not-built
     historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
     historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
@@ -146,7 +158,7 @@ current:
 handoff:
   last_step_completed: reauth-race-hardening-v0.2.0-build-and-all-gates-verified
   current_task: push-open-pr-and-integrate-v0.2.0-to-main
-  next_action: verify-merge-tree-push-branch-open-pr-check-ci-and-acceptance-before-merge
+  next_action: push-current-branch-update-existing-pr-7-check-new-head-ci-then-merge-only-after-gates
   next_skill: release-branch
   open_decisions: [live-Muse-account-refresh-remains-unverified, no-0.2.0-MSI-built, desktop-driver-unavailable]
   latest_user_choices:

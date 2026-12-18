@@ -14,7 +14,7 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 ## 0.2.0 验证候选
 
-2026-12-18 使用 Tauri CLI 构建了未签名、未捆绑 MSI 的 `0.2.0` EXE。使用全新测试资料独立启动时窗口响应正常，1420/9224 未监听。见 [SHA-256 与额度回归证据](../specs/verifications/quota-refresh-v020.md)。未访问真实 Muse 账号，未进行 MSI 安装升级或 GitHub Release 上传。
+2026-12-18 使用 Tauri CLI 构建了未签名、未捆绑 MSI 的 `0.2.0` EXE。全新 scratch 资料下进程保持 13 秒，1420/9224 未监听；桌面驱动不可用，未声称窗口级 AX 检查。见 [产物 SHA-256 与额度回归证据](../specs/verifications/quota-refresh-v020.md)。未访问真实 Muse 账号，未进行 MSI 安装升级或 GitHub Release 上传。旧候选包未覆盖。
 
 ## 开发启动（仅隔离测试）
 
@@ -126,7 +126,7 @@ Pop-Location
 
 ## 合成站点与统一验证
 
-最新产品基线 `702c4da`：lint、build（含 typecheck）、267 Vitest，语句 87.26%、分支 80.58%；站点 46、连接器 4；Edge 9 个具体场景（含父测试计 10/10）通过。原阈值各 80% 未变。本次文档同步不重跑产品门禁。
+最新产品基线 `a58ac88`（`0.2.0`）：typecheck、lint、344 Vitest（语句 88.61%、分支 83.51%）、76 站点和 4 连接器通过。完整 12 项生产 Edge 门禁为较早轮次结果；最终设置菜单与 studio 回归各重跑 1 项通过。Rust fmt、Clippy、125 项测试和 Tauri CLI 生产构建通过；本次文档同步不重跑产品门禁。
 
 下面命令在仓库根目录执行。先构建再运行生产路由 Edge 测试；Windows Debug、原生探针、真实 Muse 和安装升级须分别记录，不能因命令列在这里就称其本轮通过。
 ```powershell
@@ -156,5 +156,5 @@ Pop-Location
 
 - Windows 是首发验证平台；macOS/Linux 尚未验证。
 - 窗口托盘、关闭策略、休眠、删除恢复及固定外链的实际桌面行为需在统一验收中验证。
-- 已有 `111ffef` 的 Release/MSI 构建记录；尚无对应 `702c4da` 的新包。安装启动、升级回滚、真实 Muse 双账号隔离、重启恢复、注销/删除影响及第三方授权均须分别验收。
+- 已构建 `a58ac88` 的未签名、未捆绑 0.2.0 独立 EXE，产物路径、SHA-256 和进程启动边界见额度验证记录；MSI 安装包尚未构建。本地历史 `111ffef` MSI 未签名，包类型标记警告影响未验收，也未安装升级。
 - 四个 Windows 同窗连接器依赖的固定版本本地 Cargo 补丁、许可证、来源哈希和回滚方式见 [vendor 维护说明](src-tauri/vendor/README.md)。

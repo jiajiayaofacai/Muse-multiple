@@ -6,46 +6,73 @@ context: BUG-2026-12-17T223712 quota refresh fix and Muse-multiple 0.2.0 product
 # Quota refresh fallback and 0.2.0 verification
 
 Date: 2026-12-18
+
 Branch: `feat/local-completion`
-Quota implementation: `f835940`; reauthentication hardening: `2f12f8f`; settings validation: `8618f55`
+
+Quota implementation: `f835940`; reauthentication hardening: `2f12f8f`
+
+Settings validation: `8618f55`; final panel fixes: `d233bdb`, `a58ac88`
+
 Version metadata: `9b440f5`
-Production artifact: `0.2.0-reauth-fix/muse-multiple.exe`
 
-## Diagnosis and change
+Product source commit: `a58ac88269f777d6217d4e73389d8f76c30fae21`
 
-`account-probe.js` waited for the settings panel before starting the existing same-origin RSC Action fallback. If no Usage panel was available, the search could leave only a few seconds of the 20-second page budget for the fallback.
+## Diagnosis and behavior
 
-The panel now has a 2.5-second head start. If it returns no known result, the fallback starts without waiting for the full panel search. The first known reading wins. If neither source succeeds, the reply stays unknown.
+`account-probe.js` previously waited for the settings-panel search before starting the existing same-origin RSC Action fallback. If no Usage panel was available,
+this could leave only a few seconds of the 20-second page budget for the fallback. Synthetic fixtures reproduced that time-budget problem. Historical live
+failures did not record failure codes, so their actual cause is not established.
 
-The page and native deadlines remain 20 and 25 seconds. This change adds no endpoint, credential access or account storage. The synthetic regression confirms the time-budget problem, not the cause of the historical live failures.
+The panel now has a 2.5-second priority window. If it does not return a known quota, the existing fallback starts without waiting for the full panel search.
+The first known reading wins; if neither source succeeds, the result remains unknown. Page and native deadlines remain 20 and 25 seconds. No endpoint,
+credential access, or account storage was added.
+
+Panel read exceptions resolve as no result so they do not prevent the fallback. Once a reply has been sent, late waits and cleanup do not click or close the
+settings panel. If the fallback wins after the panel opened, that panel can remain open; no broader panel ownership/cancellation protocol was added.
+
+When the native registry confirms `reauthRequired`, it removes that account's pending quota nonce. A late receipt for that nonce is ignored; other accounts'
+pending probes are unaffected.
+
+The related proxy-settings regression rejects saving when proxy use is enabled but the host/port endpoint is empty. Test proxy domains use the reserved
+`.example.test` suffix and do not connect to a provider.
 
 ## Regression and verification
 
-- RED commit `0ef8b87`: an application-route fixture with no Usage panel and a delayed successful fallback returned `unknown/timeout` on the old code.
-- GREEN commit `3c3e09f`: the fallback started before the panel search exhausted the deadline; the fixture returned its expected 37% result.
-- Follow-up commit `f835940` uses a 2.5-second panel priority window; both the existing no-entry keyboard-shortcut fixture and the new delayed-fallback regression pass.
-- B1 RED `0ad0279` reproduced a late quota receipt restoring a reading after `reauthRequired`; GREEN `2f12f8f` removes that account's pending quota nonce. The registry regression passes.
-- Settings RED `902f69d` covered an enabled proxy with no endpoint; GREEN `8618f55` rejects the save. The public proxy fixture hostname was replaced with `example.test` in `ae48965`; the final assertion syntax was restored in `7fe080c`.
-- `node --test tests/sites/account-probe.test.cjs`: 32 passed, 0 failed; frontend typecheck, lint and coverage: 23 files, 344 tests, 88.61% statements and 83.51% branches.
-- Site tests: 74 passed; connector tests: 4 passed. Final production Edge settings-menu and studio-composer reruns passed (1/1 each); the earlier 12-scenario production Edge gate also passed.
-- Rust: `cargo fmt --check`; `cargo clippy --locked --all-targets -- -D warnings`; `cargo test --locked -j 1` (125 passed), using an isolated scratch target after the shared Windows target was locked.
-- Tauri CLI `npm.cmd run tauri -- build --no-bundle --ci -- --locked` passed with a clean single-job scratch target. The first two shared/parallel-cache attempts failed before application compilation and were not used as artifacts.
+- RED `0ef8b87`: an application-route fixture without a Usage panel and with a delayed successful fallback returned `unknown/timeout` on the old code.
+  GREEN `3c3e09f` made the fallback start before the panel search exhausted the deadline. Follow-up `f835940` sets a 2.5-second priority window and keeps
+  the no-entry keyboard-shortcut path.
+- Reauthentication RED `0ad0279` reproduced a late quota receipt restoring a reading after `reauthRequired`; GREEN `2f12f8f` removes that account's
+  pending quota nonce.
+- Proxy RED `902f69d` covers an enabled proxy with no endpoint; GREEN `8618f55` rejects saving. The fixture hostname changed to
+  `proxy-fixture.example.test` in `ae48965`; its assertion was restored in `7fe080c`.
+- Panel RED `33ef9e9` covers a panel exception and late interaction. GREEN `d233bdb` normalizes panel errors and guards post-wait interactions;
+  `a58ac88` prevents post-reply panel closing.
+- Frontend typecheck, lint and coverage passed: 23 files, 344 tests, 88.61% statements and 83.51% branches.
+- Site tests: 76 passed; connector tests: 4 passed. The full 12-scenario production Edge gate passed in an earlier round. After the final panel changes,
+  settings-menu and studio-composer Edge tests were each rerun and passed (1/1 each).
+- Rust checks passed with an isolated scratch target: `cargo fmt --check`,
+  `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked -j 1` (125 passed).
+- The Tauri CLI production build passed with a single-job scratch target using
+  `npm.cmd run tauri -- build --no-bundle --ci -- --locked`. Incomplete shared/parallel-cache attempts were not used as artifacts.
 
 ## Production artifact
 
-- Path: `app/src-tauri/target/release/0.2.0-reauth-fix/muse-multiple.exe`
+- Path: `app/src-tauri/target/release/0.2.0-panel-fix/muse-multiple.exe`
 - Product/File version: `0.2.0`
-- Source code: product changes through `81a2f44` (format-only after `8618f55`); final test assertion commit `7fe080c` does not change the EXE.
+- Source code: product changes through `a58ac88269f777d6217d4e73389d8f76c30fae21`.
 - Size: 13,358,080 bytes
-- SHA-256: `506D4F032E1D909A0DB7BA807E11E453D0C03595C05DBA3C102C5851B2691CEB`
+- SHA-256: `5164D9A26F5E9569D123C7A0F7C22DC94D060595EB5DE97BEC9A0534DFDD26F2`
 - Embedded frontend entry: `index-sq_5mSZW.js`
-- The previous `0.2.0-production` artifact remains unchanged with its earlier SHA. The new candidate is unsigned and unpackaged; scratch launch verification follows.
-- With a fresh scratch data directory, the new EXE remained alive for 13 seconds and neither port 1420 nor 9224 was listening; it was then stopped. The desktop UI driver was unavailable, so no window-level AX assertion is claimed.
+- Previous `0.2.0-production` and `0.2.0-reauth-fix` candidates remain unchanged. This candidate is unsigned and unpackaged.
+- With a fresh scratch data directory, the EXE process remained alive for 13 seconds; ports 1420 and 9224 had no listeners. The process was then stopped.
+  The desktop UI driver was unavailable, so no window-level AX assertion is claimed.
 
 ## Evidence boundary
 
-No real Muse account was opened or probed for this fix. The historical background run recorded session 6/6, profile `available` 5/6 and quota available 5/6. Profile availability alone does not confirm both a name and an avatar.
+No real Muse account was opened or probed for this fix. A historical background run recorded session confirmation 6/6, profile `available` 5/6,
+and quota available 5/6; `available` does not confirm both a name and avatar. A historical `/thread/new` run recorded 0/6 quota reads without failure codes.
 
-The historical `/thread/new` run recorded 0/6 quota reads and no failure codes. In the 0.2.0 Release UI, manually refresh the same account on the home page and `https://muse.ai/thread/new`. Report only the status text for each page.
+Manual acceptance remains: in the 0.2.0 Release, refresh the same account on the home page and `https://muse.ai/thread/new`. Report only each UI status
+text; no account identifiers, screenshots, credentials, or developer-tool logs are needed.
 
-The executable is an unsigned, unpackaged `--no-bundle` build. No MSI installation/upgrade test or public GitHub Release upload is claimed here.
+This is an unsigned, unpackaged `--no-bundle` EXE. No MSI installation/upgrade test or public GitHub Release upload is claimed.
