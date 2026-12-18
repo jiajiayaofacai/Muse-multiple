@@ -1,6 +1,6 @@
 [package]
 name = "muse-multiple"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Muse-multiple Windows desktop M0 verification"
 
@@ -16,6 +16,13 @@ tauri = { version = "=2.11.5", features = ["unstable", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
+base64 = "0.22.1"
+ring = "=0.17.14"
+zeroize = "=1.8.2"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "=0.16.0", default-features = false }
+winsafe = { version = "=0.0.29", features = ["kernel"] }
 
 [lints.rust]
 unsafe_code = "forbid"

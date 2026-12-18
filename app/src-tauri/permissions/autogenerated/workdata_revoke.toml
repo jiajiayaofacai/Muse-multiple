@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workdata-revoke"
+description = "Enables the workdata_revoke command without any pre-configured scope."
+commands.allow = ["workdata_revoke"]
+
+[[permission]]
+identifier = "deny-workdata-revoke"
+description = "Denies the workdata_revoke command without any pre-configured scope."
+commands.deny = ["workdata_revoke"]

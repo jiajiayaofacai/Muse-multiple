@@ -2,15 +2,16 @@
 type: spike-report
 context: Isolated Tauri connector-tab adaptation; pinned dependency copies only; not applied to production
 status: two-native-rounds-passed-failure-paths-and-production-integration-pending
+as_of: '2026-11-23'
 ---
 
 # 隔离 Tauri 连接器授权标签实验
 
 日期：2026-11-23。实验从 `dcb6b42` 的 app git archive 建立，全部代码、四层依赖副本、构建与合成资料位于本会话scratch的 `tauri-connector-spike`；未写入生产工程或修改共享Cargo源码缓存。
 
-## 结论
+## 当轮结论（隔离副本，正式接入前）
 
-**两轮全新合成资料的Tauri原生矩阵均8/8通过。** 已不只是Wry单独宿主实验：在Tauri同一个shell内建立精确child、保持真实opener与环境、接收回调、原生自关闭并清理tab及Tauri manager。真实Muse登录和第三方服务连接仍未测，生产仍Deny，不据此解除M0闸门。
+**两轮全新合成资料的 Tauri 原生矩阵均 8/8 通过。** 在同一 shell 中创建精确 child、保持 opener 与来源环境，回调后原生自关闭并清理 tab 和 Tauri manager。当时正式工程仍 Deny；其后经[异常恢复续测](../../verifications/CONNECTOR-FAULT-RESULTS.md)获准[正式接入](../../verifications/CONNECTOR-PRODUCTION-RESULTS.md)。这两轮测试没有验证真实 Muse 登录或第三方服务连接。
 
 原生实验代理运行区间20:16:38—20:50:22，结束后已清理自有进程和9234端口。主代理另行读取REPORT、最终探测、清理与哈希记录；没有重新运行此隔离矩阵，不能把代理执行说成父级重跑。
 
@@ -65,8 +66,8 @@ status: two-native-rounds-passed-failure-paths-and-production-integration-pendin
 - 最终probe-4.log：`73cc0d895ef3c94bd487f7744d8d5a25f593b0cffa7e47653eade35a87112067`
 - validation-final.exit：`85d1421573903ecbf0c946a900e6a9a9a894b8842a16c2bdfbc711e31db0efc1`
 
-## 下一步边界
+## 当时的下一步（不是当前待批事项）
 
 正式接入仍需单独确定固定补丁维护/许可与更新方式、审查原生所有权变化及生命周期/ACL，再由用户自行做真实连接器授权。一次性异常模型与恢复续测已补充，不能等同所有故障恢复。不可整体搬入生产或默认解除Deny。
 
-verify: [生产本轮结果](../../verifications/CONNECTOR-FLOW-RESULTS.md)仍须明确生产与隔离能力不同；不能将本报告写成真实连接器通过。
+历史对照：[接入前生产结果](../../verifications/CONNECTOR-FLOW-RESULTS.md)。各阶段的生产、隔离及真实服务证据不能合并计数；最新范围见[当前验证矩阵](../../verifications/e16-local-completion.md)。

@@ -70,8 +70,29 @@ fn valid_accounts(accounts: &[Account]) -> bool {
             logic::canonical_id(&a.id)
                 && ids.insert(a.id.as_str())
                 && logic::account_name(&a.name).as_ref() == Ok(&a.name)
+                && (!a.name.is_empty() || a.account_identifier.is_some())
                 && logic::account_note(&a.note).as_ref() == Ok(&a.note)
+                && a.account_identifier
+                    .as_ref()
+                    .is_none_or(|identifier| logic::valid_account_identifier(identifier))
+                && a.avatar_data_url
+                    .as_ref()
+                    .is_none_or(|avatar| logic::valid_avatar(avatar))
                 && a.last_used_at <= 9_007_199_254_740_991
+                && a.tags.len() <= 20
+                && a.tags.iter().all(|tag| {
+                    !tag.is_empty()
+                        && tag.trim() == tag
+                        && tag.chars().count() <= 32
+                        && !tag.chars().any(char::is_control)
+                })
+                && a.tags.iter().collect::<HashSet<_>>().len() == a.tags.len()
+                && a.group_name.as_ref().is_none_or(|group| {
+                    group.trim() == group
+                        && group.chars().count() <= 64
+                        && !group.chars().any(char::is_control)
+                })
+                && (0..=100_000).contains(&a.sort_order)
         })
 }
 
@@ -335,7 +356,49 @@ pub(super) fn save(root: &Path, accounts: &[Account]) -> Result<(), AppError> {
     save_atomic(root, "accounts.json", &bytes)
 }
 
-fn save_atomic(root: &Path, name: &str, bytes: &[u8]) -> Result<(), AppError> {
+pub(crate) fn save_feature_data(root: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    if bytes.len() > MAX_SETTINGS_BYTES {
+        return Err(AppError::new(
+            "feature_store_limit",
+            "本机功能数据超过大小限制",
+        ));
+    }
+    save_atomic(root, "feature-store.json", bytes)
+}
+
+pub(crate) fn load_product_history(root: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    const MAX_PRODUCT_HISTORY_BYTES: usize = 2 * 1024 * 1024;
+    let path = root.join("product-history.json");
+    reject_reparse(&path)?;
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(AppError::storage()),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_PRODUCT_HISTORY_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AppError::storage())?;
+    if bytes.len() > MAX_PRODUCT_HISTORY_BYTES {
+        return Err(AppError::new(
+            "product_history_limit",
+            "本机历史记录超过大小限制；未覆盖",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
+pub(crate) fn save_product_history(root: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(AppError::new(
+            "product_history_limit",
+            "本机历史记录超过大小限制",
+        ));
+    }
+    save_atomic(root, "product-history.json", bytes)
+}
+
+pub(super) fn save_atomic(root: &Path, name: &str, bytes: &[u8]) -> Result<(), AppError> {
     ensure_directory(root)?;
     let target = root.join(name);
     reject_reparse(&target)?;
@@ -506,7 +569,13 @@ mod tests {
             id: Uuid::new_v4().to_string(),
             name: "测试".into(),
             note: String::new(),
+            account_identifier: None,
+            avatar_data_url: None,
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         };
         save(&root, std::slice::from_ref(&account)).unwrap();
         let profile_path = profile(&root, &account.id).unwrap();
@@ -536,7 +605,13 @@ mod tests {
             id: Uuid::new_v4().to_string(),
             name: "测试".into(),
             note: String::new(),
+            account_identifier: None,
+            avatar_data_url: None,
             last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
         };
         let staged = root.join(staged_name(&account.id, &Uuid::new_v4().to_string()));
         fs::create_dir_all(&staged).unwrap();
@@ -559,6 +634,96 @@ mod tests {
         fs::write(root.join("settings.json"), original).unwrap();
         assert!(save_settings(&root, &Settings::default()).is_err());
         assert_eq!(fs::read(root.join("settings.json")).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn legacy_accounts_load_with_default_identity_fields_and_new_fields_round_trip() {
+        let root = std::env::temp_dir().join(format!("muse-account-identity-{}", Uuid::new_v4()));
+        ensure_directory(&root).unwrap();
+        let legacy = serde_json::json!({
+            "version": 1,
+            "accounts": [{
+                "id": "6ee7080e-e0ba-4a70-bd01-df306c2d351f",
+                "name": "person@example.test",
+                "note": "kept note",
+                "lastUsedAt": 0,
+                "tags": [],
+                "groupName": null,
+                "pinned": false,
+                "sortOrder": 0
+            }]
+        });
+        fs::write(
+            root.join("accounts.json"),
+            serde_json::to_vec(&legacy).unwrap(),
+        )
+        .unwrap();
+        let mut account = load(&root).unwrap().remove(0);
+        assert_eq!(account.name, "person@example.test");
+        assert!(account.account_identifier.is_none());
+        assert!(account.avatar_data_url.is_none());
+
+        account.account_identifier = Some("person@example.test".into());
+        account.avatar_data_url = Some("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=".into());
+        save(&root, std::slice::from_ref(&account)).unwrap();
+        let reloaded = load(&root).unwrap();
+        assert_eq!(reloaded[0].id, account.id);
+        assert_eq!(reloaded[0].name, "person@example.test");
+        assert_eq!(reloaded[0].note, "kept note");
+        assert_eq!(
+            reloaded[0].account_identifier.as_deref(),
+            Some("person@example.test")
+        );
+        assert_eq!(reloaded[0].avatar_data_url, account.avatar_data_url);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn identifier_only_account_round_trip_preserves_empty_name_and_uuid() {
+        let root = std::env::temp_dir().join(format!("muse-required-{}", Uuid::new_v4()));
+        let account = Account {
+            id: Uuid::new_v4().to_string(),
+            name: String::new(),
+            note: String::new(),
+            account_identifier: Some("owner@example.test".into()),
+            avatar_data_url: None,
+            last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
+        };
+        save(&root, std::slice::from_ref(&account)).unwrap();
+        let loaded = load(&root).unwrap();
+        assert_eq!(loaded[0].id, account.id);
+        assert_eq!(loaded[0].name, "");
+        assert_eq!(loaded[0].account_identifier, account.account_identifier);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_identity_metadata_and_storage_failure_are_rejected_without_overwrite() {
+        let account = Account {
+            id: Uuid::new_v4().to_string(),
+            name: "Local alias".into(),
+            note: "unchanged".into(),
+            account_identifier: Some(" person@example.test ".into()),
+            avatar_data_url: Some("https://example.test/avatar.png".into()),
+            last_used_at: 0,
+            tags: Vec::new(),
+            group_name: None,
+            pinned: false,
+            sort_order: 0,
+        };
+        assert!(!valid_accounts(std::slice::from_ref(&account)));
+
+        let root =
+            std::env::temp_dir().join(format!("muse-account-save-failure-{}", Uuid::new_v4()));
+        ensure_directory(&root).unwrap();
+        let original = b"corrupt metadata stays intact";
+        fs::write(root.join("accounts.json"), original).unwrap();
+        assert!(save(&root, std::slice::from_ref(&account)).is_err());
+        assert_eq!(fs::read(root.join("accounts.json")).unwrap(), original);
         fs::remove_dir_all(root).unwrap();
     }
 }

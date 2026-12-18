@@ -2,6 +2,7 @@
 type: verification-report
 context: Isolated connector failure-injection and recovery; production dependencies and application code unchanged
 status: bounded-fault-matrix-passed-production-application-awaits-approval
+as_of: '2026-11-23'
 ---
 
 # 连接器授权：隔离异常恢复验证
@@ -13,7 +14,7 @@ status: bounded-fault-matrix-passed-production-application-awaits-approval
 - 父代理实际执行：8类异常各1轮“异常处理＋同进程正常重试”均退出0；最后回归原8项成功路径也退出0。各轮独立新资料，最终原生视图清单恢复到shell+A+B、单窗口。
 - 新增延后任务模块3个独立测试通过；副本app的fmt检查、Clippy all-targets -D warnings、cargo test均退出0。副本app仍是旧基线9个测试，不是生产前一轮15个测试；依赖新增模块测试另行执行，不混计。
 - 独立测试代理对未修改的上一候选做3轮冷启动，3轮合计24项PASS、18次接管成功日志，未复现历史0x80070057。原18项源/证据哈希、报告及exe前后相同；未复现不代表已修复。
-- 真实Muse登录、两步验证、真实第三方连接结果均未测试。生产仍拒绝window.open，不能将本报告标为正式连接器功能完成。
+- 真实 Muse 登录、两步验证与第三方连接结果均未测试。`305c823` 当时仍拒绝 `window.open`；8 类故障仅在副本注入，不是后来正式程序或真实服务的复测。
 
 ## 可重复的缺口与修正
 
@@ -69,6 +70,6 @@ Wry原dispatcher把闭包转为裸指针后，PostMessage失败未回收闭包�
 
 这些是受控的一次性错误模型，不是真实OS队列耗尽或真实COM永久不可用。尤其Complete用例已实际释放，不能证明真正Complete持续失败时仍可释放；线程/事件循环无法继续运行时也不承诺任务恢复。组合故障、长期压力、平台关闭边界、真实HTTPS/COOP和服务端结果尚未验收。早期拒绝目前只固定日志，尚未扩为完整来源账号业务错误通知协议。
 
-下一步涉及正式固定依赖补丁的维护/许可、原生代码审查与生产接线；此前只评估不应用的边界仍有效，须用户确认后再进入正式工程。真实认证由用户自行输入敏感信息。
+当时只获准评估，未应用补丁。此后用户批准了固定依赖维护、原生审查和生产接线，见[正式接入结果](CONNECTOR-PRODUCTION-RESULTS.md)；这不改变本轮对永久 COM 故障和真实认证的限制。
 
-verify: `git diff 305c823 -- app` 本轮应为空；另查[生产与隔离能力边界](CONNECTOR-FLOW-RESULTS.md)，不得把这些合成结果标为正式授权完成。
+历史核对：仅对本轮快照，`git diff 305c823 -- app` 应为空。另见[接入前生产流程](CONNECTOR-FLOW-RESULTS.md)和[当前验证矩阵](e16-local-completion.md)。

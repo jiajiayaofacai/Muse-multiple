@@ -1,7 +1,12 @@
 #![forbid(unsafe_code)]
 
 use tauri::Manager;
+
 mod browser;
+mod creative;
+mod feature_store;
+#[cfg(windows)]
+mod single_instance;
 
 fn trusted_shell(label: &str, url: &tauri::Url) -> bool {
     if label != "shell" {
@@ -45,10 +50,16 @@ async fn workspace_snapshot(
 async fn workspace_action(
     app: tauri::AppHandle,
     webview: tauri::Webview,
-    action: browser::Action,
+    mut action: browser::Action,
 ) -> Result<browser::Snapshot, browser::AppError> {
     authorize(&webview)?;
-    browser::dispatch(&app, action)
+    browser::prepare_download_picker(&app, &mut action).await?;
+    // Dispatch may create WebViews and perform bounded proxy probes; keep blocking work off the async executor.
+    tauri::async_runtime::spawn_blocking(move || browser::dispatch(&app, action))
+        .await
+        .map_err(|_| {
+            browser::AppError::new("workspace_worker_unavailable", "无法执行工作区操作。")
+        })?
 }
 
 #[tauri::command]
@@ -71,7 +82,7 @@ async fn workspace_layout_begin(
 }
 
 fn restore_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("shell") {
+    if let Some(window) = app.get_window("shell") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -116,34 +127,121 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    let background = browser::background::requested(std::env::args());
+    #[cfg(not(windows))]
+    if background {
+        eprintln!("后台探测仅支持 Windows。");
+        std::process::exit(2);
+    }
+    #[cfg(windows)]
+    let (_instance_owner, wake) = match if background {
+        single_instance::claim_quiet(&context.config().identifier)
+    } else {
+        single_instance::claim(&context.config().identifier)
+    } {
+        Ok(Some(events)) => events,
+        Ok(None) => {
+            if background {
+                // Never wake or disturb the workspace the user already has open.
+                eprintln!("已有工作台在运行；后台探测已退出。");
+                std::process::exit(2);
+            }
+            return;
+        }
+        Err(error) => {
+            eprintln!("无法检查已有工作台：{error}");
+            std::process::exit(1);
+        }
+    };
     let result = tauri::Builder::default()
-        .setup(|app| {
+        .manage(creative::StudioState::default())
+        .manage(browser::workdata_transfer::WorkdataState::default())
+        .manage(browser::collaboration::DeliveryState::default())
+        .register_uri_scheme_protocol("studio-media", creative::preview)
+        .setup(move |app| {
+            if background {
+                // No frontend, no tray, no wake listener and never shown: only a hidden container for the probe views.
+                tauri::window::WindowBuilder::new(app, "shell")
+                    .visible(false)
+                    .build()?;
+                if browser::install(app).is_err() {
+                    eprintln!("后台探测初始化失败；未创建任何账号视图。");
+                    std::process::exit(2);
+                }
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let report = browser::background::run(&handle);
+                    let _ = browser::background::write(&handle, &report);
+                    eprintln!("{}", browser::background::summary(&report));
+                    // Every probe view is already closed; end the process with the real outcome.
+                    browser::background::finish(&report);
+                });
+                return Ok(());
+            }
             let config = &app.config().app.windows[0];
             let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
             if cfg!(debug_assertions)
                 && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1")
             {
                 window = window.additional_browser_args("--remote-debugging-port=9224");
+                if let Some(root) = std::env::var_os("MUSE_MULTIPLE_M0_DATA_DIR") {
+                    window =
+                        window.data_directory(std::path::PathBuf::from(root).join("shell-webview"));
+                }
             }
             if let Some(icon) = app.default_window_icon() {
                 window = window.icon(icon.clone())?;
             }
-            let shell = window.build()?;
-            shell.show()?;
-            shell.unminimize()?;
+            // Do not expose an interactive HWND while WebView2 and the close handler are starting.
+            let shell = window.visible(false).build()?;
             browser::install(app)?;
             if install_tray(app.handle()).is_err() {
                 browser::tray_unavailable(app.handle());
             }
+            #[cfg(windows)]
+            single_instance::listen(wake, app.handle().clone())?;
+            shell.show()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             workspace_snapshot,
             workspace_action,
             workspace_layout,
-            workspace_layout_begin
+            workspace_layout_begin,
+            creative::creative_generate_image,
+            creative::creative_generate_video,
+            creative::creative_generate_image_for_account,
+            creative::creative_generate_video_for_account,
+            creative::creative_get_task,
+            creative::creative_recover_task,
+            creative::creative_save_result,
+            creative::creative_save_local_result,
+            feature_store::proxy_pool_snapshot,
+            feature_store::proxy_pool_save,
+            feature_store::proxy_pool_delete,
+            feature_store::proxy_pool_bind,
+            feature_store::proxy_pool_unbind,
+            feature_store::proxy_pool_test,
+            feature_store::proxy_pool_refresh_route,
+            feature_store::groups_snapshot,
+            feature_store::group_save,
+            feature_store::group_delete,
+            feature_store::group_prepare_messages,
+            browser::collaboration::group_delivery_prepare,
+            browser::collaboration::group_delivery_send,
+            browser::product_store::account_organization_snapshot,
+            browser::product_store::task_history_snapshot,
+            browser::product_store::open_download_location,
+            browser::workdata_transfer::workdata_device_summary,
+            browser::workdata_transfer::workdata_pair,
+            browser::workdata_transfer::workdata_revoke,
+            browser::workdata_transfer::workdata_export,
+            browser::workdata_transfer::workdata_preview,
+            browser::workdata_transfer::workdata_import_confirm,
+            browser::workdata_transfer::workdata_import_commit,
         ])
-        .run(tauri::generate_context!());
+        .run(context);
     if let Err(error) = result {
         eprintln!("无法启动 Muse-multiple：{error}");
     }

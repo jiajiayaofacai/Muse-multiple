@@ -70,12 +70,15 @@ describe('账号操作菜单 DOM 交互', () => {
     key(trigger, 'ArrowDown');
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     expect(document.activeElement).toBe(items[0]);
-    key(items[0], 'ArrowDown');
-    expect(document.activeElement).toBe(items[1]);
-    key(items[1], 'ArrowDown');
-    expect(document.activeElement).toBe(items.at(-1));
-    key(items.at(-1)!, 'ArrowDown');
-    expect(document.activeElement).toBe(items[0]);
+    for (let index = 0; index < items.length; index += 1) {
+      key(items[index], 'ArrowDown');
+      expect(document.activeElement).toBe(items[(index + 1) % items.length]);
+    }
+    for (let index = 0; index < items.length; index += 1) {
+      const current = (items.length - index) % items.length;
+      key(items[current], 'ArrowUp');
+      expect(document.activeElement).toBe(items[(current + items.length - 1) % items.length]);
+    }
     key(items[0], 'End');
     expect(document.activeElement).toBe(items.at(-1));
     key(items.at(-1)!, 'Home');

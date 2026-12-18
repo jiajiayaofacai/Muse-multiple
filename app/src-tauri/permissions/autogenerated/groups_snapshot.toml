@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-groups-snapshot"
+description = "Enables the groups_snapshot command without any pre-configured scope."
+commands.allow = ["groups_snapshot"]
+
+[[permission]]
+identifier = "deny-groups-snapshot"
+description = "Denies the groups_snapshot command without any pre-configured scope."
+commands.deny = ["groups_snapshot"]

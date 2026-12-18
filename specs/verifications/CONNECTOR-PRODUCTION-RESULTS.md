@@ -2,6 +2,8 @@
 
 日期：2026-11-23。平台：Windows，WebView2 144.0.3719.104。集成基线为 `bf857001f86fd552771903df691caacdaa96fbd3`（正式应用代码基线 `305c823`），不是旧实验应用的整份覆盖。
 
+阅读顺序：2026-11-23 的接入自检为 26 项 Rust、15 项原生；次日增加布局/空白标签回归，下表记录 27 项 Rust、16 项原生。后面的启动、服务和端口状态均为各次观察，不是现在的运行状态。[当前验证矩阵](e16-local-completion.md)另列 e16 原生记录、后续前端回归和真实验收边界。
+
 ## 授权与实现
 
 用户在隔离故障报告后明确选择“批准接入正式工程”。本轮使用三个互不重叠的实现代理同时处理 vendor、browser 后端及 features/shell 前端；主代理维护 Cargo 配置/锁文件、接口收敛、原生探测、文档与 Git。没有自动发布、合并、真实凭据代操作或资料迁移/删除。
@@ -14,7 +16,7 @@
 - 创建失败使用固定脱敏诊断；前端支持历史 `new_window_blocked` 与 `new_window_failed`，按账号选择最近事件并转义，不代表当前连接结果。未放宽远程 capabilities 或管理来源 guard。
 - 没有新增自有 Rust unsafe，依赖中已有 unsafe 函数内的COM/裸指针所有权有改动：PostMessage失败时回收未投递闭包并尝试释放deferral。全部故障注入模块、环境开关和实验命令均已移除。退出后无法运行事件循环时不保证通知交付。
 
-## 本轮实际检查
+## 接入及次日布局回归的检查
 
 | 检查 | 观察结果 |
 | --- | --- |
@@ -87,8 +89,8 @@ M0真实认证闸门没有解除，M1—M6、安装包和自动发布未在本�
 ## 2026-11-24 用户追加文案、图标与启动反馈
 
 - 用户可见界面、窗口/HTML标题和app README标题中不再显示“M0原生验证”阶段标识。登录有效性仍以“未验证/需人工验收”等事实说明表达，不显示替代阶段口号。
-- 指定截图原图保存在`app/src-tauri/icons/source.jpeg`，与`X:\Users\17854\Downloads\屏幕截图_24-11-2026_195449_www.ithome.com.jpeg` SHA256一致。生成1024×1024 PNG和含16/24/32/48/64/128/256尺寸的ICO；完整图像等比居中于浅色方形画布，无裁切。`bundle.icon`引用PNG/ICO；`setup`用Tauri安全`default_window_icon()`显式设置shell窗口图标。
-- 本轮未运行Cargo、Tauri CLI或原生启动。因而图标仅验证源文件哈希、输出尺寸、配置JSON和源码API接线；PE资源、release产物及窗口图标外观没有本轮运行证据。`bundle.active=false`仍维持，debug build曾编译通过不等于图标已运行实测。
-- 前端typecheck、lint、54项TS测试、Vite build通过；Rust fmt、Clippy、`cargo test --lib --locked -j 1` 27项与`cargo build --locked -j 1`通过，target为`X:/BuildCache/Cargo`。全量cargo test运行完库测试后，执行main零测试harness被Windows以“拒绝访问”(OS error 5)拒绝，故全量命令不算通过。此前Release构建遇`E0463 windows_core`，未验证Release。
+- 图标来源：用户指定的截图原图保存在 `app/src-tauri/icons/source.jpeg`，当时已与提供的原图核对 SHA-256。生成 1024×1024 PNG 与含 16/24/32/48/64/128/256 尺寸的 ICO；等比居中于浅色方形画布，无裁切。`bundle.icon` 引用 PNG/ICO；`setup` 用 `default_window_icon()` 设置 shell 图标。
+- **图标静态检查阶段**未运行 Cargo、Tauri CLI 或原生启动，只核对源文件哈希、尺寸、配置 JSON 和源码接线。当时 `bundle.active=false`；不能据此判定 PE 资源、Release 或窗口图标外观已验收。
+- **后续构建复测**：前端 typecheck、lint、54 项 TS 测试、Vite build 通过；Rust fmt、Clippy、`cargo test --lib --locked -j 1`（27 项）和 `cargo build --locked -j 1` 通过，target 为 `X:/BuildCache/Cargo`。全量 `cargo test` 在 main 的零测试 harness 被 Windows 拒绝访问（OS error 5），该命令不算通过；该阶段的 Release 构建遇 `E0463 windows_core`，未验证 Release。
 - 启动故障根因仍未确认：本轮读取不到匹配的Windows Application crash event，之前控制台输出为空。debug二进制入口为Console subsystem，命令行启动会关联控制台；Release源码设置GUI subsystem，但Release构建失败。本轮未用改动启动程序。Cargo target为`X:/BuildCache/Cargo`，不要把同名旧位置`app/src-tauri/target`二进制当作最新构建。
 - 本轮最后检查没有Muse-multiple进程或1420/4317/4318/9224监听端口；启动的Vite和合成站点已停止。未读取账号浏览资料，未打开真实Muse、未输入凭据。

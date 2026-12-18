@@ -1,0 +1,35 @@
+bugs:
+  - id: BUG-2026-12-17T220543
+    title: 独立 EXE 仍访问开发地址导致工作台拒绝连接
+    status: fixed
+    report: BUG-2026-12-17T220543-release-shell.md
+    approach: 使用 Tauri CLI 内嵌前端，以旧包反例和无 Vite 的真实工作台控件验证交付。
+    risk_level: low
+    files_changed:
+      - app/README.md
+      - specs/bugs/BUG-2026-12-17T220543-release-shell.md
+      - specs/bugs/registry.yaml
+      - specs/state.yaml
+      - specs/verifications/background-probe-2026-12-16.md
+    commit_message: 'fix(release): require bundled UI for standalone Windows delivery'
+  - id: BUG-2026-12-17T223712
+    title: 账号长标识换行、收起侧栏仍显示操作按钮、额度刷新超时
+    status: partially-fixed
+    report: BUG-2026-12-17T223712-sidebar-quota.md
+    approach: 账号标识单行省略、名称与额度顺序正确、收起只留图标。额度面板优先 2.5 秒；面板异常和迟到交互不阻止既有 RSC 回退；确认重新认证时撤销该账号 pending quota nonce。启用代理但端点为空时拒绝保存。真实 Muse 额度刷新仍待验收。
+    risk_level: medium
+    files_changed:
+      - app/src/shell/workspace.css
+      - app/src/shell/workspace.ts
+      - app/src/shell/workspace.test.ts
+      - app/tests/e2e/ui-routes.test.cjs
+      - app/src-tauri/src/browser/account-probe.js
+      - app/tests/sites/account-probe.test.cjs
+      - app/tests/e2e/settings-menu.test.cjs
+      - app/src-tauri/src/browser/registry.rs
+      - specs/bugs/BUG-2026-12-17T223712-sidebar-quota.md
+      - specs/bugs/registry.yaml
+      - specs/state.yaml
+      - specs/verifications/quota-refresh-v020.md
+    commit_message: 'fix(quota): keep fallback within probe deadline'
+    follow_up_commits: ['0ad0279', '2f12f8f', '902f69d', '8618f55', 'ae48965', '33ef9e9', 'd233bdb', 'a58ac88']

@@ -1,15 +1,195 @@
+# current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
+# git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
+updated_at: "2026-12-18"
+active_flow: fix_bug
+active_bug_id: BUG-2026-12-17T223712
+bug_cycle:
+  current_step: 5
+  completed_steps: [1, 2, 3, 4]
+active_epic_id: e16
+active_story_id: e16s01
+git:
+  branch: feat/local-completion
+  hash: a58ac88269f777d6217d4e73389d8f76c30fae21
+  hash_basis: last_product_commit
+  remote_product_head: pending-current-branch-push
+  remote_verified_at: pending
+  remote_evidence: v0.2.0-panel-fix-awaiting-push-and-ci
+  worktree: app/src-tauri/target/worktrees/local-completion
+  main_worktree: existing-dirty-changes-preserved
+  merge_or_publish: pending-pr-target-main
+  pr_ci_current_state: pending
+current:
+  status: quota-fallback-panel-exception-and-reauth-races-fixed-synthetic-verified-live-muse-unverified-v0.2.0-candidate-built
+  background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
+  background_probe_real: f436a3c-session-confirmed-6-of-6; profile-available-5-of-6; quota-available-5-of-6; ok-5-of-6; name-and-avatar-not-individually-verified
+  user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
+  feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
+  background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
+  login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
+  singleton_reuse: restored-live-window-only; second-launch-signals-still-running-owner; no-credential-capture-or-replay
+  workdata_scope: selected-account-organization-and-optional-favorites-groups-no-login-storage
+  queue_timer_grace_ms: 60000
+  queue_late_result: missed-approval-cleared-manual-confirmation-required
+  queue_busy_retry: same-account-authorization-retained-only-for-confirmed-pre-submit-busy
+  unknown_tasks: never-auto-resend
+  verification_codes: user-manual-no-OAuth-or-security-challenge-autoapproval
+  external_providers: deferred-by-user
+  verification_by_commit:
+    lifecycle:
+      commit: 72bab50
+      vitest: 323
+      focused: 144
+      coverage_percent: {statements: 88.13, branches: 82.30}
+      passing: {sites: 46, connectors: 4, edge: 11, rust: 98, scratch_webview2: 23, same_machine_workdata: 5}
+    account_profile:
+      commit: 70d9b31
+      vitest: 330
+      coverage_percent: {statements: 88.28, branches: 82.65}
+      coverage_threshold_each: 80
+      passing: {sites: 55, account_probe_sites: 13, connectors: 4, edge: 11, rust: 106, scratch_webview2: 23}
+      builds: typecheck-lint-frontend-build-fmt-clippy-debug-passed
+    manual_rename:
+      commit: 9842af1
+      red_commit: 21e70fa
+      passing: {rust: 107, account_probe_sites: 13, focused_ui: 76}
+      builds: fmt-clippy-debug-passed
+      not_rerun: full-frontend-coverage-and-scratch-webview2
+    owner_controls_and_identifier:
+      commit: 8cdaf8d
+      red_commits: [f023117, e42fa1f, fdbae32]
+      vitest: 333
+      coverage_percent: {statements: 88.39, branches: 82.77}
+      passing: {sites: 61, account_probe_sites: 19, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23}
+      same_machine_workdata: five-passed-at-c5c13fb-not-rerun-at-8cdaf8d
+    a1ad66e_sidebar_values:
+      commit: a1ad66e
+      vitest: 335
+      coverage_percent: {statements: 88.44, branches: 82.86}
+      passing: {sites: 61, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23, synthetic_profile_restart: passed}
+    tray_restore:
+      commit: b78df9a
+      regression: fixed-with-child-webview; temporary-process-red-green
+      builds: fmt-clippy-test-113-debug-release-passed
+      separate_exe_directory_same_synthetic_profile: passed
+      user_session: not-verified
+    prewarm_measurement: historical-111ffef-only-not-rerun
+    singleton_wake:
+      commit: 25e3f54
+      red_commit: 976569f
+      rust: 115
+      windows_powershell_51: 3-rounds-passed-original-pid-hwnd-and-zero-duplicate-exit
+      multi_webview_handles: 2-preserved
+      scratch_webview2: 23
+      vitest: 335
+      coverage_percent: {statements: 88.44, branches: 82.86}
+      sites: 61
+      connectors: 4-two-solo-reruns-after-first-popup-close
+      edge: 11
+      real_Muse_full_exit_restart: not-verified
+    probe_split:
+      commits: [0d79376, e75e5c2, aa61601]
+      red_commit: b63a895
+      rust: 118
+      vitest_files: 22
+      coverage_percent: {statements: 88.47, branches: 82.84}
+      account_probe_sites: 22
+      connectors: 4
+      edge: 11
+      scratch_webview2: 23
+      real_Muse_probe: not-verified
+    quota_refresh_v020:
+      red_commit: 0ef8b87
+      implementation_commit: 3c3e09f
+      final_priority_window_commit: f835940
+      browser_assertion_commit: f322c21
+      reauth_race_test_commit: 0ad0279
+      reauth_race_fix_commit: 2f12f8f
+      proxy_empty_test_commit: 902f69d
+      proxy_empty_fix_commit: 8618f55
+      fixture_sanitization_commit: ae48965
+      settings_assertion_fix_commit: 7fe080c
+      panel_exception_test_commit: 33ef9e9
+      panel_exception_fix_commit: d233bdb
+      late_panel_cleanup_commit: a58ac88
+      product_commit: a58ac88
+      product_version: 0.2.0
+      passing:
+        vitest: 344
+        site_tests: 76
+        connectors: 4
+        edge_full_gate_earlier_round: 12
+        edge_final_reruns: "settings-menu 1/1; studio-composer 1/1"
+        rust: 125
+        clippy: true
+        fmt: true
+        tauri_production_build: true
+      coverage_percent: {statements: 88.61, branches: 83.51}
+      live_Muse_refresh: not-tested
+  release_usage:
+    user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
+    last_open_observation: 0.2.0-panel-fix-scratch-process-alive-13s; no-1420-or-9224; process-stopped; desktop-driver-unavailable
+    account_or_login_verified: false
+    existing_release_version: "0.2.0"
+    existing_release_source_commit: f835940d302c0d5f3d7753910078a6f56c1a09c1
+    existing_release_sha256: 2ACA51E8D64D7F5A2DC267CC390D41B495BDF94D0493FC77A1BF58564B9A1A7A
+    existing_release_bytes: 13364224
+    existing_release_path: app/src-tauri/target/release/0.2.0-production/muse-multiple.exe
+    candidate_release_version: "0.2.0"
+    candidate_release_source_commit: a58ac88269f777d6217d4e73389d8f76c30fae21
+    candidate_release_sha256: 5164D9A26F5E9569D123C7A0F7C22DC94D060595EB5DE97BEC9A0534DFDD26F2
+    candidate_release_bytes: 13358080
+    candidate_release_path: app/src-tauri/target/release/0.2.0-panel-fix/muse-multiple.exe
+    current_process: 0.2.0-panel-fix scratch process verified alive and closed; no real profile used
+    latest_source_release_msi: not-built
+    historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
+  remaining:
+    - verify-account-one-and-check-name-avatar-and-quota-separately
+    - real-Muse-session-cookie-reuse-switch-and-restart-verification
+    - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
+    - real-delivery-original-task-recovery-quota-and-proxy-exit
+    - physical-two-device-workdata-and-authentication-acceptance
+    - live-Muse-quota-refresh-on-home-and-app-route-manual-acceptance
+    - rollback-safe-MSI-install-upgrade
+  report: specs/verifications/e16-local-completion.md
+  quota_report: specs/verifications/quota-refresh-v020.md
+  security_review: specs/security/REVIEW.md
+handoff:
+  last_step_completed: reauth-race-hardening-v0.2.0-build-and-all-gates-verified
+  current_task: push-open-pr-and-integrate-v0.2.0-to-main
+  next_action: push-current-branch-update-existing-pr-7-check-new-head-ci-then-merge-only-after-gates
+  next_skill: release-branch
+  open_decisions: [live-Muse-account-refresh-remains-unverified, no-0.2.0-MSI-built, desktop-driver-unavailable]
+  latest_user_choices:
+    process_exit_scheduling: 保留仅运行时执行
+    session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
+    singleton_scope: only-live-process-window-reuse; not-exited-process-credential-recovery-or-background-task-scheduling
+  required_reading:
+    - README.md
+    - app/README.md
+    - specs/EXECUTION_PLAN.md
+    - specs/epics/e16-local-completion/e16s01.md
+    - specs/verifications/e16-local-completion.md
+    - specs/bugs/BUG-2026-12-17T220543-release-shell.md
+    - specs/verifications/background-probe-2026-12-16.md
+    - specs/bugs/BUG-2026-12-17T223712-sidebar-quota.md
+    - specs/verifications/quota-refresh-v020.md
+
+# 历史 M0–M6 与后续轮次：不要用这些旧分支、数量和缺口覆盖 current。
+
 project: Muse-multiple
-phase: feature-source-and-unified-checks-complete-release-packages-built
-active_milestone: M1-M6
+historical_m0_phase: feature-source-and-unified-checks-complete-release-packages-built
+historical_m0_milestone: M1-M6
 plan_approval: approved-by-user
-branch: feat/m0-desktop
+historical_m0_branch: feat/m0-desktop
 native_gate: pending-real-inline-login-isolation-and-recovery
 real_muse_authentication: user-reported-single-account-only; A-B-isolation-and-recovery-not-tested
 parallel_lanes:
   browser_runtime: formal-source-owned-child-and-native-close-integrated
   typescript_shell: account-tabs-notices-and-flow-descriptions-verified
   synthetic_sites: callback-versus-close-probes-verified
-verification:
+historical_m0_verification:
   typescript_tests: 55-passed-current-cycle
   synthetic_http_tests: 8-passed-current-cycle
   synthetic_edge_connector_tests: 4-passed-current-cycle
@@ -53,7 +233,7 @@ login_baseline:
   user_reported: inline-code-then-optional-inline-two-step-code-then-chat
   full_flow_agent_verified: false
   next_action: verify-original-account-page-login-and-session-recovery-with-user-entered-credentials
-  next_action: complete M1-M6 feature source; then perform unified verification and record real-account criteria as pending
+  superseded_next_action: complete M1-M6 feature source; then perform unified verification and record real-account criteria as pending
 connector_flow:
   user_reported: connect-app-opens-authorization-tab-then-auto-closes-and-muse-reports-result
   production_new_windows: source-owned-native-children-windows
@@ -103,3 +283,138 @@ connector_flow:
   tests_and_builds: frontend-55-http-8-edge-4-rust-test-31-clippy-fmt-debug-release-and-msi-bundle-passed
   real_authentication: user-reported-single-account-only; A-B-isolation-and-recovery-unverified
   remaining: installer-install-start; real-user-authentication-and-connector-acceptance
+# scope_update 保留历史需求；最新范围决定见 cumulative_round.scope_decision。
+scope_update:
+  recorded_at: "2026-12-02"
+  user_direction: "include-first-second-third-and-previously-not-recommended-feature-groups"
+  exclusions: "membership-points-recharge-payment-commercial-admin-and-standalone-backend-server"
+  implementation_status: "four-additional-features-authorized; development-starting; tests-deferred-until-all-four-integrated"
+  backend_policy: "no-project-owned-server-or-server-side-account-pool; local-app-features-only-by-default"
+  task_execution: "runs-while-desktop-app-is-open; no-windows-resident-service-by-default"
+  retained_invariants: "stable-independent-profiles; original-page-login; random-local-account-pool; no-automatic-failover-or-resubmission"
+  sensitive_features: "cookie-cdp-session-transfer-automation-require-explicit-policy-security-review-and-user-authorization"
+  confirmed_features:
+    - "本地任务状态与文件反馈"
+    - "随机分配前的账号可用性判断"
+    - "群聊、@ 路由和多供应商协作"
+    - "Cookie/CDP、会话同步、自动审批和验证码处理"
+    - "定时任务与队列采用本地模式"
+  additional_authorized_features:
+    - "配额驱动切号"
+    - "代理池自动切换"
+    - "共享知识与角色"
+    - "API Video 风格的视频创作画布"
+  development_policy: "parallel-after-contract-freeze; do-not-run-tests-build-lint-format-or-native-probes-until-all-four-complete"
+  preserved_worktree_changes: "session-status-probe-and-https-proxy-uncommitted-changes-retained"
+  working_branch_at_start: "feat/m0-desktop@2be76effc74b89fe75c254183e62ab96f4861a72"
+  canvas_dependency: "local-creative-generation-only-present-on-open-unmerged-PR-5; integration-required"
+  quota_source: "undocumented-muse-page-endpoint; unknown-on-failure"
+  proxy_api: "tauri-2.11.5-webviewbuilder-proxy_url-http-or-socks5-per-webview-at-creation"
+  implementation_phase: "contract-freeze-then-parallel-feature-branches-then-serial-integration"
+  newly_observed_baseline:
+    quota_model: "none-in-current-workspace"
+    per_account_proxy_pool: "none-in-current-workspace; only global startup proxy exists"
+    group_knowledge_roles: "none-in-current-workspace"
+    video_canvas: "none-in-current-workspace"
+    local_creative_generator: "open-unmerged-PR-5-only"
+  current_integration_dependency: "PR-5 local creative generator must be ported/integrated before canvas generation callbacks"
+  verification_rule: "requested-delay-until-four-features-integrated; gate-fulfilled-before-unified-checks-ran"
+  last_web_guidance: "canvas uses standard DOM/pointer interaction; experimental scroll-axis-lock and canvas-html are not enabled"
+
+historical_four_feature_round:
+  status: "implementation-integrated; unified-80-percent-coverage-and-synthetic-gates-passed; real-user-acceptance-pending"
+  worktree: "scratch/four-feature-expansion"
+  branch: "feat/quota-proxy-collab-canvas"
+  implementation:
+    quota: "browser/quota.rs + registry state + dashboard refresh and user-triggered switch; undocumented same-profile Muse page action"
+    proxy_pool: "feature_store.rs + proxy-pool-page.ts; per-account route, HTTP CONNECT/SOCKS5 tunnel probes, blocking-worker auto-rotation before new-view creation only when no other account views/jobs exist; Tauri proxy_url at creation"
+    collaboration: "feature_store.rs + group-collaboration.ts; local groups, saved context/roles, @ target resolution and per-recipient preview/copy; final send remains manual in Muse"
+    canvas: "video-canvas.ts + IndexedDB; local text/image/video nodes and links, image reference generation, local result caching/save and manual unknown-task query"
+  touched_contracts: "app/contracts/workspace.ts; app/contracts/feature-expansion.ts"
+  native_registration: "src-tauri/lib.rs; build.rs; permissions/workspace.toml; capabilities/shell.json; tauri.conf.json"
+  parallel_agents: "attempted-three-ui-lanes; write-scope-rejected; no subagent changes merged; main agent implemented serially"
+  verification: "npm typecheck/lint passed; Vitest 201 passed; coverage 90.58% statements and 83.42% branches (original CI 80% thresholds passed); HTTP sites 8 passed; connector fixture 4 passed; Vite production build passed; cargo fmt check, clippy -D warnings, 54 Rust tests and Windows debug build passed; dedicated scratch WebView2 native lifecycle probe 19 passed; all synthetic/current-tree only"
+  earlier_coverage_gap: "initial restored-coverage run before regression-test expansion failed at 57.32% statements and 55.06% branches; fixed by restoring original 80% CI gate and adding regression coverage; final coverage gate now passes"
+  remaining: "real Muse A/B isolation and session recovery; live undocumented quota source; real proxy exit; real generation/media and Windows installer/manual checks remain user-owned; feature branch not merged into main or released"
+  source_lock_status: "Cargo.lock uses offline workspace-only update for base64 and Windows rfd; npm lock pins happy-dom 21.0.4 and fake-indexeddb 6.2.7 for DOM/persistence tests; restores original Vitest 5.1.1 v8 coverage provider and 80% CI script"
+  docs_status: "execution plan, state, AGENTS, app README and impact assessment updated with final test/coverage evidence; M0 fields at top are historical"
+  repository_status: "remote branch feat/quota-proxy-collab-canvas is pushed; draft PR #6 targets feat/m0-desktop; not merged/released; external CI checks pending; pre-existing main-worktree app edits preserved and not modified by feature implementation"
+cumulative_round:
+  recorded_at: "2026-12-02"
+  status: "existing-local-features-retained; external-integrations-deferred-by-user; real-environment-acceptance-pending"
+  worktree: "scratch/four-feature-expansion"
+  branch: "feat/quota-proxy-collab-canvas"
+  implementation:
+    task_history: "web-download-and-creative-status-persisted-locally; restarted-inflight-records-become-unknown; saved-location-command-accepts-record-id-only-and-checks-current-download-root"
+    account_organization: "stable-account-uuid-tags-groups-pinned-sort; sidebar-search-and-sort; strict-v1-256KiB-whitelist-backup-import-preview-and-confirm-merge-known-ids-only"
+    creative_library: "manual-local-prompt-and-user-selected-png-jpeg-webp-mp4-collection; signature-size-count-and-total-cap; edit-copy-search-preview-delete; explicit-form-fill-only-no-auto-submit"
+    local_queue: "indexeddb-one-shot-max20-future30days; transactional-capacity-and-claim; desktop-process-only; startup-inflight-unknown; missed-confirm-or-cancel; confirmed-local-record-removal; no-unknown-resubmit"
+    random_pool_filter: "explicit-user-probe-source-exact-match+reauthRequired+fresh<=5min; busy-creative-owner-and-proxy-unavailable-skipped; unknown-missing-source-future-or-expired-not-permanently-disabled"
+    sleep_protection: "active-creative-lease-skips-automatic-sleep-and-blocks-manual-sleep"
+  parallel_agents:
+    read_only_exploration: "four-explorers-completed"
+    independent_review: "one-reviewer-completed"
+    implementation_delivery: "four-fixers-attempted; workspace-write-scope-rejected; zero-product-files-from-fixers; main-agent-integrated-serially"
+  verification:
+    frontend_typecheck_lint_build: "passed"
+    frontend_vitest: "231-passed"
+    frontend_coverage: "88.64-statements-81.44-branches; original-80-percent-gates-passed"
+    synthetic_http_sites: "8-passed"
+    synthetic_connector_fixture: "4-passed"
+    rust_fmt_clippy: "passed"
+    rust_tests: "62-passed-including-trusted-session-source-sleep-protection-history-retention-and-deletion-cleanup"
+    windows_debug_build: "passed-current-tree"
+    edge_e2e: "studio-composer-1-and-settings-menu-1-passed-current-tree"
+    installer_msi_install_start: "not-run-user-acceptance-pending"
+  scope_decision:
+    user_statement: "外部供应商暂不做，保持当前本机功能。"
+    current_scope: "keep-existing-local-features"
+    external_integrations: "deferred-by-user; resume-only-on-explicit-request"
+    supplier_details_required_now: false
+    changes: "documentation-only; no-code-or-permission-change; no-new-test-or-real-account-evidence"
+  unimplemented_or_unverified:
+    external_integrations: "multi-provider-A2A-external-agents-deferred-by-user; not-current-delivery-blocker"
+    sensitive_specification_needed: "cookie-CDP-session-sync-key-device-revocation-policy; concrete-auto-approval-and-lawful-verification-code-sources"
+    measurement_needed: "2-5-10-account-WebView-resource-hot-pool-capacity-and-safe-eviction"
+    user_acceptance_needed: "real-Muse-A-B-login-switch-restart-recovery; live-quota-source; real-proxy-exit-and-DNS; real-generation-download-restore; MSI-install-start"
+  repository:
+    remote: "cumulative-feature-commit-d0a5ab0-pushed-to-draft-PR6; not-merged"
+    main_worktree: "preserved-untouched"
+    release: "not-merged-not-published"
+account_probe_round:
+  red_regression_commit: "8dc1071"
+  behavior: "confirmed account menu probe combines session, remaining subscription quota and optional current Muse name/avatar; dashboard quota-only refresh preserved"
+  account_boundary: "account UUID + source tab + one-time request; cancel stale replies; no persistent profile fields, alias changes or new IPC permissions"
+  verification:
+    frontend: "typecheck, lint, production build; 232 Vitest, 88.67% statements and 81.40% branches; original 80% thresholds"
+    fixtures: "12 site/script tests, 4 connector tests, 2 Edge E2Es passed"
+    native: "fmt, clippy, 65 Rust tests, debug build; 21 fresh-profile WebView2 checks passed, including menu-to-thumbnail result and 401 clearing"
+  not_verified: "actual Muse subscription and identity field availability; real A/B sessions and restart recovery; installer testing"
+historical_local_completion_111ffef:
+  branch: feat/local-completion
+  base: c6e0e34
+  red_snapshot: 2b1915f
+  status: local-subset-implemented-and-synthetic-verified; full-objective-incomplete
+  scope: activity-close-guard-keep-awake; single-recipient-confirmed-delivery; persisted-readonly-recovery; per-task-preapproval; measured-blank-prewarm; encrypted-workdata-transfer
+  login_migration: not-implemented; old-cookie-only-draft-and-permissions-removed; UI-explicitly-unavailable
+  verification_codes: manual-only; no-OAuth-or-security-challenge-autoapproval
+  background_queue: not-implemented; runtime-only; no-service-installed; no-cold-start-resubmit
+  external_providers: deferred-by-user
+  verification_at_111ffef:
+    frontend: typecheck-lint-build-passed; 266-vitest; 87.27-statements-80.50-branches; original-80-percent-thresholds
+    fixtures: 46-sites; 4-connectors; 2-Edge
+    native: fmt-clippy-98-tests-debug-build-passed; 23-new-scratch-native-checks
+    workdata: 5-native-checks-two-empty-profiles-on-one-machine; not-physical-two-device-acceptance
+    pool: 0-2-5-10-accounts-measured; two-protected-blank-slots; unrelated-pages-retained
+  unverified: real-Muse-AB-isolation-restart-recovery; live-proxy-exit; physical-two-devices; MSI-install-upgrade
+  report: specs/verifications/e16-local-completion.md
+  repository_then: product-commit-111ffef; push-failed-at-that-time; resolved-by-7295472-and-702c4da-normal-push
+  review: one-readonly-pass; two-P2-reproduced-red-then-fixed-and-retested; native-busy-deferred-only-before-submission; encoded-payload-budget-checked
+  isolated_release_msi:
+    source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    release_build: passed-clean-commit-scratch-build
+    bundling: first-light-failed-transient-exe-lock; exclusive-read-confirmed; bundle-retry-passed
+    warning: bundle-type-marker-retry-warning-impact-unverified
+    readonly_check: ProductVersion-0.1.0; Template-x64-0; main-exe-13210624-bytes; embedded-app-cab; NotSigned
+    msi_sha256: B508F346E5E017B74DEB4CC358F6164A478401939090EDA2D1C6CC99E0241657
+    install_upgrade: not-run; no-WindowsSandbox-found; no-existing-install-replaced

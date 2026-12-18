@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-organization-snapshot"
+description = "Enables the account_organization_snapshot command without any pre-configured scope."
+commands.allow = ["account_organization_snapshot"]
+
+[[permission]]
+identifier = "deny-account-organization-snapshot"
+description = "Denies the account_organization_snapshot command without any pre-configured scope."
+commands.deny = ["account_organization_snapshot"]

@@ -57,6 +57,34 @@ describe('阶段标记文案', () => {
     expect(dashboard).toContain('不代表真实 Muse 认证与免重复登录已验证');
   });
 });
+
+describe('最近账号卡片与仪表盘资料', () => {
+  it('用持久化账号名、标识和有界头像渲染，并拒绝 runtime 外链头像', () => {
+    const avatar = 'data:image/png;base64,AA==';
+    const account = Object.assign(
+      { id: 'a', name: '智能体甲', note: '', lastUsedAt: 5 },
+      { accountIdentifier: 'agent-A', avatarDataUrl: avatar },
+    );
+    const state: WorkspaceSnapshot = {
+      ...snapshot,
+      accounts: [account],
+      runtimes: [{
+        accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [],
+        museProfile: { displayName: '用户昵称', avatarDataUrl: 'https://avatar.example.test/user.png' },
+      }],
+    };
+    const home = homePage(state, true);
+    const dashboard = dashboardPage(state);
+    expect(home).toContain('aria-label="打开账号 智能体甲（agent-A）"');
+    expect(home).toContain('<strong>智能体甲</strong>');
+    expect(home).toContain(`src="${avatar}"`);
+    expect(dashboard).toContain('智能体甲');
+    expect(dashboard).toContain('账号：agent-A');
+    expect(dashboard).toContain('页面昵称：用户昵称');
+    expect(dashboard).toContain(`src="${avatar}"`);
+    expect(home + dashboard).not.toContain('avatar.example.test');
+  });
+});
 const accountStatusSnapshot: WorkspaceSnapshot = {
   ...snapshot,
   accounts: [{ id: 'a', name: 'A', note: '', lastUsedAt: 0 }],
@@ -70,10 +98,37 @@ describe('账号状态显示位置', () => {
 
     expect(home).not.toContain('登录状态未验证');
     expect(dashboard).toContain('会话状态');
-    expect(dashboard).toContain('登录状态未验证');
+    expect(dashboard).toContain('登录状态未检查');
     expect(home + dashboard).not.toMatch(/参考接口|非官方/);
   });
 });
+
+describe('仪表盘额度状态', () => {
+  it('显示额度未知和安全摘要，不把查询错误当作登录失效', () => {
+    const quotaSnapshot: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'unknown', remainingPercent: null, checkedAt: Date.now(), safeMessage: '网络错误不代表账号已退出' } }],
+    };
+    const html = dashboardPage(quotaSnapshot);
+    expect(html).toContain('未知');
+    expect(html).toContain('网络错误不代表账号已退出');
+    expect(html).toContain('登录状态未检查');
+  });
+
+  it('明确区分已知余量与过期额度', () => {
+    const fresh: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: Date.now(), safeMessage: null } }],
+    };
+    const stale: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: 1, safeMessage: null } }],
+    };
+    expect(dashboardPage(fresh)).toContain('余量 42%');
+    expect(dashboardPage(stale)).toContain('已过期');
+  });
+});
+
 describe('设置页', () => {
   it('无原生快照时使用默认设置并禁用远程更新操作', () => {
     const html = settingsPage(null, '离线');
@@ -91,8 +146,8 @@ describe('设置页', () => {
       settings: { ...snapshot.settings, closeBehavior: 'tray' as const, theme: 'dark' as const, uiZoomPercent: 125, webZoomPercent: 150, autoSleepMinutes: 5, proxy: { enabled: true, scheme: 'https' as const, host: 'proxy.example', port: 443 } },
       diagnostics: [{ id: 2, timestamp: 0, level: 'warn' as const, accountId: null, code: 'profile_cleanup_pending', safeMessage: 'pending' }],
     };
-    expect(settingsPage(withPending)).toContain('重试资料清理');
     const pendingHtml = settingsPage(withPending);
+    expect(pendingHtml).toContain('重试资料清理');
     expect(pendingHtml).toContain('value="proxy.example"');
     expect(pendingHtml).toContain('value="443"');
     expect(pendingHtml).toContain('option value="https" selected');

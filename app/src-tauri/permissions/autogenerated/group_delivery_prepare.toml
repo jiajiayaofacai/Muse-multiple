@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-group-delivery-prepare"
+description = "Enables the group_delivery_prepare command without any pre-configured scope."
+commands.allow = ["group_delivery_prepare"]
+
+[[permission]]
+identifier = "deny-group-delivery-prepare"
+description = "Denies the group_delivery_prepare command without any pre-configured scope."
+commands.deny = ["group_delivery_prepare"]

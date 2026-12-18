@@ -1,25 +1,45 @@
 use super::{
+    activity,
     model::*,
+    probe, quota,
     registry::{self, BrowserState},
     storage, views,
 };
+use std::{collections::HashSet, time::Instant};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
+pub(super) const PREWARM_PURPOSE: &str = "prewarm";
+// 2/5/10-account WebView2 measurements showed near-linear private-memory growth.
+const MAX_IDLE_PREWARMS: usize = 2;
 
 pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
     match action {
-        Action::CreateAccount { name, note } => create_account(app, name, note),
+        Action::CreateAccount {
+            name,
+            note,
+            account_identifier,
+        } => create_account(app, name, note, account_identifier).map(|_| ()),
         Action::UpdateAccount {
             account_id,
             name,
             note,
-        } => update_account(app, &account_id, name, note),
-        Action::UpdateSettings { settings } => update_settings(app, settings),
+            account_identifier,
+        } => update_account(app, &account_id, name, note, account_identifier),
+        Action::UpdateAccountOrganization { entries } => update_account_organization(app, entries),
+        Action::UpdateSettings { settings, .. } => update_settings(app, settings),
         Action::DeleteAccount { account_id } => delete_account(app, &account_id),
         Action::ActivateAccount { account_id } => activate_account(app, &account_id),
+        Action::PrewarmAccount { account_id } => prewarm_account(app, &account_id),
         Action::CreateTab { account_id, url } => create_tab(app, &account_id, &url),
         Action::RetryProfileCleanup => retry_profile_cleanup(app),
         Action::ActivateTab { account_id, tab_id } => {
+            let is_prewarm = {
+                let r = registry::lock(app)?;
+                r.snapshot.tabs[r.tab(&account_id, &tab_id)?].purpose == PREWARM_PURPOSE
+            };
+            if is_prewarm {
+                return activate_account(app, &account_id);
+            }
             views::get(app, &account_id, &tab_id)?;
             registry::lock(app)?.select(&account_id, Some(tab_id));
             Ok(())
@@ -28,6 +48,10 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             account_id,
             automatic,
         } => sleep_account(app, &account_id, automatic),
+        Action::SetKeepAwake {
+            account_id,
+            enabled,
+        } => registry::lock(app)?.set_keep_awake(&account_id, enabled),
         Action::CloseAllTabs { account_id } => close_all_tabs(app, &account_id),
         Action::CloseTab { account_id, tab_id } => views::close(app, &account_id, &tab_id),
         Action::Navigate {
@@ -61,32 +85,50 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
         Action::Forward { account_id, tab_id } => views::get(app, &account_id, &tab_id)?
             .eval("history.forward();")
             .map_err(AppError::native),
+        Action::CheckAccountSession { account_id, tab_id } => {
+            probe::probe(app, &account_id, &tab_id, probe::Probe::Session)
+        }
+        Action::DetectAccountProfile { account_id, tab_id } => {
+            probe::probe(app, &account_id, &tab_id, probe::Probe::Profile)
+        }
+        Action::RefreshQuota { account_id, tab_id } => {
+            probe::probe(app, &account_id, &tab_id, probe::Probe::Quota)
+        }
+        Action::SwitchHighestQuotaAccount => quota::switch_highest(app),
         Action::OpenProjectLink { kind } => open_project_link(kind),
     }
 }
-fn sleep_account(app: &AppHandle, account: &str, automatic: bool) -> Result<(), AppError> {
-    let allowed = {
-        let registry = registry::lock(app)?;
-        if automatic {
-            registry.can_auto_sleep(account, registry::now())
-        } else {
-            registry.snapshot.active_account_id.as_deref() != Some(account)
-                && registry.snapshot.runtimes.iter().any(|runtime| {
-                    runtime.account_id == account && runtime.lifecycle == "background"
-                })
-        }
-    };
-    if !allowed {
-        return if automatic {
-            Ok(())
-        } else {
-            Err(AppError::new(
-                "sleep_unavailable",
-                "只有后台账号可休眠；请先切换到其他账号",
-            ))
-        };
+
+fn sleep_result<T>(
+    checked: Result<T, activity::Blocked>,
+    automatic: bool,
+) -> Result<Option<T>, AppError> {
+    match checked {
+        Ok(tabs) => Ok(Some(tabs)),
+        Err(_) if automatic => Ok(None),
+        Err(reason) => Err(reason.error()),
     }
-    close_all_tabs(app, account)?;
+}
+
+fn sleep_account(app: &AppHandle, account: &str, automatic: bool) -> Result<(), AppError> {
+    let deadline = Instant::now() + activity::BUDGET;
+    {
+        let r = registry::lock(app)?;
+        r.account(account)?;
+        if automatic && !r.can_auto_sleep(account, registry::now()) {
+            return Ok(());
+        }
+    }
+    let checked = activity::check(app, account, deadline, |r, tabs| {
+        if automatic && !r.can_auto_sleep(account, registry::now()) {
+            return Err(activity::Blocked::Unknown);
+        }
+        views::ReservedTabs::new(r, account, tabs)
+    });
+    let Some(tabs) = sleep_result(checked, automatic)? else {
+        return Ok(());
+    };
+    tabs.close(app, deadline)?;
     if !registry::lock(app)?.mark_sleeping(account) {
         return Err(AppError::new(
             "sleep_cancelled",
@@ -120,6 +162,7 @@ fn delete_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
     for tab in tabs {
         views::close(app, account, &tab)?;
     }
+    crate::creative::before_delete_account(app, account)?;
     let staged = storage::stage_profile_for_deletion(&root, account)?;
     if let Err(error) = storage::save(&root, &accounts) {
         if let Some(path) = &staged {
@@ -128,6 +171,19 @@ fn delete_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
         return Err(error);
     }
     registry::lock(app)?.forget_account(account)?;
+    let feature_cleanup_failed =
+        crate::feature_store::remove_account_references(app, account).is_err();
+    let history_cleanup_failed =
+        crate::browser::product_store::remove_account(app, account).is_err();
+    if feature_cleanup_failed || history_cleanup_failed {
+        let mut registry = registry::lock(app)?;
+        registry.diagnostic(
+            None,
+            "feature_cleanup_pending",
+            "账号已删除，但部分非浏览资料清理未完成；其他账号数据未受影响",
+        );
+        registry.changed();
+    }
     if let Some(path) = staged
         && storage::finish_staged_profile_deletion(&path).is_err()
     {
@@ -168,7 +224,26 @@ fn close_all_tabs(app: &AppHandle, account: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn update_settings(app: &AppHandle, settings: Settings) -> Result<(), AppError> {
+fn update_settings(app: &AppHandle, mut settings: Settings) -> Result<(), AppError> {
+    if settings.download_directory == DownloadDirectory::Custom {
+        if settings.custom_download_folder.is_none() {
+            settings.custom_download_folder = registry::lock(app)?
+                .snapshot
+                .settings
+                .custom_download_folder
+                .clone();
+        }
+    } else {
+        settings.custom_download_folder = None;
+    }
+    if settings.download_directory == DownloadDirectory::Custom
+        && settings.custom_download_folder.is_none()
+    {
+        return Err(AppError::new(
+            "download_folder_missing",
+            "请先选择自定义下载文件夹",
+        ));
+    }
     if !super::logic::valid_settings(&settings) {
         return Err(AppError::new("invalid_settings", "设置值无效，未保存"));
     }
@@ -209,33 +284,55 @@ fn open_project_link(_kind: ProjectLink) -> Result<(), AppError> {
     ))
 }
 
-fn create_account(app: &AppHandle, name: String, note: String) -> Result<(), AppError> {
+pub(super) fn create_account(
+    app: &AppHandle,
+    name: String,
+    note: String,
+    requested_identifier: String,
+) -> Result<String, AppError> {
     let name = super::logic::account_name(&name)
         .map_err(|message| AppError::new("invalid_name", message))?;
     let note = super::logic::account_note(&note)
         .map_err(|message| AppError::new("invalid_note", message))?;
+    let identifier = super::logic::required_account_identifier(&requested_identifier)
+        .map_err(|message| AppError::new("invalid_account_identifier", message))?;
     let state = app.state::<BrowserState>();
     let mut accounts = registry::lock(app)?.snapshot.accounts.clone();
     if accounts.len() >= 1000 {
         return Err(AppError::new("account_limit", "M0 账号数量上限为 1000"));
     }
     let id = Uuid::new_v4().to_string();
-    let duplicate = accounts.iter().any(|a| a.name == name);
+    let duplicate = !name.is_empty() && accounts.iter().any(|a| a.name == name);
     accounts.push(Account {
         id: id.clone(),
+        account_identifier: Some(identifier),
+        avatar_data_url: None,
         name,
         note,
         last_used_at: 0,
+        tags: Vec::new(),
+        group_name: None,
+        pinned: false,
+        sort_order: 0,
     });
     storage::save(&state.root, &accounts)?;
     let mut r = registry::lock(app)?;
     r.snapshot.accounts = accounts;
     r.snapshot.runtimes.push(Runtime {
-        account_id: id,
+        account_id: id.clone(),
         lifecycle: "unopened",
         session_status: "unknown",
-        active_tab_id: None,
+        session_source: None,
+        probe_message: None,
+        session_checked_at: None,
+        workspace_status: "unknown",
+        vm_state: "unknown",
         protection_reasons: Vec::new(),
+        active_tab_id: None,
+        quota: None,
+        muse_profile: None,
+        profile_status: "unknown",
+        profile_message: None,
     });
     if duplicate {
         r.diagnostic(
@@ -245,13 +342,14 @@ fn create_account(app: &AppHandle, name: String, note: String) -> Result<(), App
         );
     }
     // Creation saves metadata only. The user explicitly activates the account to load Muse.
-    Ok(())
+    Ok(id)
 }
 fn update_account(
     app: &AppHandle,
     account: &str,
     name: String,
     note: String,
+    requested_identifier: Option<String>,
 ) -> Result<(), AppError> {
     let name = super::logic::account_name(&name)
         .map_err(|message| AppError::new("invalid_name", message))?;
@@ -261,12 +359,20 @@ fn update_account(
     let (accounts, duplicate) = {
         let r = registry::lock(app)?;
         let index = r.account(account)?;
+        let account_identifier = super::logic::updated_account_identifier(
+            &r.snapshot.accounts[index].name,
+            r.snapshot.accounts[index].account_identifier.as_deref(),
+            requested_identifier.as_deref(),
+        )
+        .map_err(|message| AppError::new("invalid_account_identifier", message))?;
         let mut accounts = r.snapshot.accounts.clone();
-        let duplicate = accounts
-            .iter()
-            .any(|entry| entry.id != account && entry.name == name);
+        let duplicate = !name.is_empty()
+            && accounts
+                .iter()
+                .any(|entry| entry.id != account && entry.name == name);
         accounts[index].name = name;
         accounts[index].note = note;
+        accounts[index].account_identifier = Some(account_identifier);
         (accounts, duplicate)
     };
     storage::save(&state.root, &accounts)?;
@@ -282,6 +388,76 @@ fn update_account(
     Ok(())
 }
 
+fn update_account_organization(
+    app: &AppHandle,
+    entries: Vec<AccountOrganizationUpdate>,
+) -> Result<(), AppError> {
+    let state = app.state::<BrowserState>();
+    let (mut accounts, root) = {
+        let registry = registry::lock(app)?;
+        (registry.snapshot.accounts.clone(), state.root.clone())
+    };
+    if entries.len() != accounts.len() || entries.len() > 1000 {
+        return Err(AppError::new(
+            "invalid_account_organization",
+            "账号组织清单不完整或超出限制",
+        ));
+    }
+    let mut seen: HashSet<String> = HashSet::with_capacity(entries.len());
+    for entry in entries {
+        let Some(index) = accounts
+            .iter()
+            .position(|account| account.id == entry.account_id)
+        else {
+            return Err(AppError::new(
+                "invalid_account_organization",
+                "账号组织清单含未知账号",
+            ));
+        };
+        if !seen.insert(entry.account_id.clone())
+            || entry.tags.len() > 20
+            || entry.tags.iter().any(|tag| {
+                tag.trim() != tag
+                    || tag.is_empty()
+                    || tag.chars().count() > 32
+                    || tag.chars().any(char::is_control)
+            })
+            || entry.tags.iter().collect::<HashSet<_>>().len() != entry.tags.len()
+            || entry.sort_order < 0
+            || entry.sort_order > 100_000
+        {
+            return Err(AppError::new(
+                "invalid_account_organization",
+                "标签、排序或账号组织数据无效",
+            ));
+        }
+        let group_name = entry
+            .group_name
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if group_name
+            .as_ref()
+            .is_some_and(|value| value.chars().count() > 64 || value.chars().any(char::is_control))
+        {
+            return Err(AppError::new(
+                "invalid_account_organization",
+                "分组名称最多 64 个字符",
+            ));
+        }
+        accounts[index].tags = entry.tags;
+        accounts[index].group_name = group_name;
+        accounts[index].pinned = entry.pinned;
+        accounts[index].sort_order = entry.sort_order;
+    }
+    storage::save(&root, &accounts)?;
+    registry::lock(app)?.snapshot.accounts = accounts;
+    Ok(())
+}
+
+pub(super) fn activate_for_quota(app: &AppHandle, account: &str) -> Result<(), AppError> {
+    activate_account(app, account)
+}
+
 fn activate_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
     let (needs_initial_tab, selected, mut accounts) = {
         let r = registry::lock(app)?;
@@ -293,7 +469,11 @@ fn activate_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
             .find(|runtime| runtime.account_id == account);
         let selected = runtime.and_then(|runtime| runtime.active_tab_id.clone());
         let needs_initial_tab = !r.opened.contains(account)
-            || runtime.is_some_and(|runtime| runtime.lifecycle == "sleeping");
+            || runtime.is_some_and(|runtime| runtime.lifecycle == "sleeping")
+            || r.snapshot
+                .tabs
+                .iter()
+                .any(|tab| tab.account_id == account && tab.purpose == PREWARM_PURPOSE);
         (needs_initial_tab, selected, r.snapshot.accounts.clone())
     };
     if let Some(a) = accounts.iter_mut().find(|a| a.id == account) {
@@ -311,6 +491,102 @@ fn activate_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
 
 fn create_tab(app: &AppHandle, account: &str, input: &str) -> Result<(), AppError> {
     let url = views::url(input)?;
+    let warm = {
+        let r = registry::lock(app)?;
+        r.snapshot
+            .tabs
+            .iter()
+            .find(|tab| tab.account_id == account && tab.purpose == PREWARM_PURPOSE)
+            .map(|tab| tab.id.clone())
+    };
+    if let Some(id) = warm {
+        let view = views::get(app, account, &id)?;
+        {
+            let mut r = registry::lock(app)?;
+            let index = r.tab(account, &id)?;
+            r.snapshot.tabs[index].purpose = "normal";
+            r.snapshot.tabs[index].load_state = LoadState::Loading;
+            r.opened.insert(account.into());
+            r.select(account, Some(id.clone()));
+        }
+        if let Err(error) = view.navigate(url) {
+            loading(app, account, &id, LoadState::Error)?;
+            return Err(AppError::native(error));
+        }
+        return Ok(());
+    }
+    open_tab(app, account, url, "normal")
+}
+
+fn prewarm_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
+    let candidates = {
+        let r = registry::lock(app)?;
+        r.account(account)?;
+        if r.snapshot.active_account_id.as_deref() == Some(account) {
+            return Err(AppError::new(
+                "prewarm_unavailable",
+                "只为尚未打开的其他账号预热。",
+            ));
+        }
+        if let Some(existing) = r.snapshot.tabs.iter().find(|tab| tab.account_id == account) {
+            return if existing.purpose == PREWARM_PURPOSE {
+                Ok(())
+            } else {
+                Err(AppError::new(
+                    "prewarm_unavailable",
+                    "此账号已经有打开的网页。",
+                ))
+            };
+        }
+        let is_spare = |tab: &&Tab| tab.purpose == PREWARM_PURPOSE;
+        (r.snapshot.tabs.iter().filter(is_spare).count() >= MAX_IDLE_PREWARMS).then(|| {
+            // Insertion order is oldest first. Only unclaimed blank tabs can be reclaimed.
+            r.snapshot
+                .tabs
+                .iter()
+                .filter(is_spare)
+                .filter(|tab| {
+                    tab.display_url == "about:blank"
+                        && tab.opener_tab_id.is_none()
+                        && r.tab(&tab.account_id, &tab.id).is_ok()
+                        && r.snapshot.active_account_id.as_deref() != Some(&tab.account_id)
+                        && r.snapshot.runtimes.iter().any(|rt| {
+                            rt.account_id == tab.account_id && rt.protection_reasons.is_empty()
+                        })
+                })
+                .map(|tab| (tab.account_id.clone(), tab.id.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    if let Some(candidates) = candidates {
+        let deadline = Instant::now() + activity::BUDGET;
+        let mut reclaim = None;
+        for (owner, tab) in candidates {
+            if !crate::creative::account_busy(app, &owner)?
+                && views::get(app, &owner, &tab)
+                    .is_ok_and(|view| activity::confirms_blank(&view, deadline))
+            {
+                reclaim = Some((owner, tab));
+                break;
+            }
+        }
+        let (owner, tab) = reclaim.ok_or_else(|| {
+            AppError::new(
+                "prewarm_capacity_protected",
+                "两个预热槽都无法安全回收。可关闭一个空白预热标签后再试；不会关闭工作页。",
+            )
+        })?;
+        views::close(app, &owner, &tab)?;
+    }
+    open_tab(app, account, views::url("about:blank")?, PREWARM_PURPOSE)
+}
+
+fn open_tab(
+    app: &AppHandle,
+    account: &str,
+    url: tauri::Url,
+    purpose: &'static str,
+) -> Result<(), AppError> {
     let id = Uuid::new_v4().to_string();
     {
         let mut r = registry::lock(app)?;
@@ -322,7 +598,7 @@ fn create_tab(app: &AppHandle, account: &str, input: &str) -> Result<(), AppErro
             id: id.clone(),
             account_id: account.into(),
             opener_tab_id: None,
-            purpose: "normal",
+            purpose,
             title: String::new(),
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,
@@ -337,8 +613,10 @@ fn create_tab(app: &AppHandle, account: &str, input: &str) -> Result<(), AppErro
     }
     let mut r = registry::lock(app)?;
     r.tab(account, &id)?;
-    r.opened.insert(account.into());
-    r.select(account, Some(id));
+    if purpose != PREWARM_PURPOSE {
+        r.opened.insert(account.into());
+        r.select(account, Some(id));
+    }
     Ok(())
 }
 
@@ -351,6 +629,15 @@ fn loading(app: &AppHandle, account: &str, tab: &str, state: LoadState) -> Resul
 
 fn navigate(app: &AppHandle, account: &str, tab: &str, input: &str) -> Result<(), AppError> {
     let url = views::url(input)?;
+    {
+        let r = registry::lock(app)?;
+        if r.snapshot.tabs[r.tab(account, tab)?].purpose == PREWARM_PURPOSE {
+            return Err(AppError::new(
+                "prewarm_not_active",
+                "请先打开账号，再导航预热视图。",
+            ));
+        }
+    }
     let view = views::get(app, account, tab)?;
     loading(app, account, tab, LoadState::Loading)?;
     if let Err(error) = view.navigate(url) {
@@ -358,4 +645,29 @@ fn navigate(app: &AppHandle, account: &str, tab: &str, input: &str) -> Result<()
         return Err(AppError::native(error));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod sleep_tests {
+    use super::*;
+
+    #[test]
+    fn automatic_sleep_skips_and_manual_sleep_reports_each_protection() {
+        use activity::Blocked::*;
+        for (reason, code) in [
+            (Manual, "account_protected"),
+            (Studio, "sleep_creative_task_active"),
+            (NotBackground, "sleep_unavailable"),
+            (PageActive, "sleep_page_active"),
+            (Unknown, "sleep_activity_unknown"),
+        ] {
+            assert_eq!(sleep_result::<()>(Err(reason), true).unwrap(), None);
+            assert_eq!(
+                sleep_result::<()>(Err(reason), false).unwrap_err().code,
+                code
+            );
+        }
+        assert_eq!(sleep_result(Ok(7), false).unwrap(), Some(7));
+        assert_eq!(sleep_result(Ok(7), true).unwrap(), Some(7));
+    }
 }

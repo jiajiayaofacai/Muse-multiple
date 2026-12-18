@@ -1,13 +1,41 @@
 use super::{
-    logic,
+    activity, logic,
     model::{AppError, LoadState},
     registry::{self, BrowserState},
 };
+use std::time::Instant;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewBuilder,
     WebviewUrl,
     webview::{NewWindowResponse, PageLoadEvent},
 };
+
+// A completed probe publishes its result; an attributable agent profile is then persisted off the WebView thread.
+fn finish_probe(app: &AppHandle, account: &str, completed: bool, save_nonce: Option<String>) {
+    if !completed {
+        return;
+    }
+    let Some(nonce) = save_nonce else {
+        let _ = emit(app);
+        return;
+    };
+    let app = app.clone();
+    let account = account.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BrowserState>();
+        if state.save_agent_profile(&account, &nonce).is_err()
+            && let Ok(mut r) = registry::lock(&app)
+        {
+            r.diagnostic(
+                Some(&account),
+                "agent_profile_save_failed",
+                "智能体资料未能保存；原账号档案未更改，请重新检查。",
+            );
+            r.changed();
+        }
+        let _ = emit(&app);
+    });
+}
 
 pub(super) fn label(tab: &str) -> String {
     format!("remote-{tab}")
@@ -53,7 +81,7 @@ fn update(
     account: &str,
     tab: &str,
     change: impl FnOnce(&mut super::registry::Registry, usize),
-) {
+) -> bool {
     let result = (|| {
         let mut r = registry::lock(app)?;
         let Ok(index) = r.tab(account, tab) else {
@@ -65,6 +93,9 @@ fn update(
     })();
     if matches!(result, Ok(true)) {
         let _ = emit(app);
+        true
+    } else {
+        false
     }
 }
 
@@ -74,6 +105,50 @@ pub(super) fn close(app: &AppHandle, account: &str, tab: &str) -> Result<(), App
 
 pub(super) fn discard(app: &AppHandle, account: &str, tab: &str) {
     let _ = close_inner(app, account, tab, true);
+}
+
+/// Keep the exact sampled handles attached to their owning account through teardown.
+pub(super) struct ReservedTabs<'a> {
+    account: &'a str,
+    tabs: Vec<activity::CheckedTab>,
+}
+
+impl<'a> ReservedTabs<'a> {
+    pub(super) fn new(
+        r: &mut registry::Registry,
+        account: &'a str,
+        tabs: Vec<activity::CheckedTab>,
+    ) -> Result<Self, activity::Blocked> {
+        let ids: Vec<_> = tabs.iter().map(|tab| tab.id.as_str()).collect();
+        activity::reserve(r, account, &ids)?;
+        Ok(Self { account, tabs })
+    }
+
+    pub(super) fn close(self, app: &AppHandle, deadline: Instant) -> Result<(), AppError> {
+        let mut closed = 0;
+        let result = self.tabs.iter().try_for_each(|tab| {
+            tab.verify_route(deadline)
+                .map_err(activity::Blocked::error)?;
+            tab.view.close().map_err(AppError::native)?;
+            closed += 1;
+            Ok(())
+        });
+        let mut r = registry::lock(app)?;
+        for tab in &self.tabs[closed..] {
+            r.cancel_close(self.account, &tab.id);
+        }
+        for tab in &self.tabs[..closed] {
+            r.forget_tab(self.account, &tab.id);
+        }
+        if closed != 0 {
+            r.changed();
+        }
+        drop(r);
+        if closed != 0 && result.is_err() {
+            let _ = emit(app);
+        }
+        result
+    }
 }
 
 fn close_inner(app: &AppHandle, account: &str, tab: &str, discard: bool) -> Result<(), AppError> {
@@ -140,7 +215,7 @@ fn connector_child(
         blocked_popup(app, account, opener);
         return NewWindowResponse::Deny;
     }
-    let child = match build_with_features(app, account, &id, blank, Some(features)) {
+    let child = match build_with_features(app, account, &id, blank, Some(features), false) {
         Ok(child) => child,
         Err(_) => {
             // Roll back this UUID only; never restore a stale selection or opener.
@@ -183,7 +258,30 @@ pub(super) fn build(
     tab: &str,
     target: Url,
 ) -> Result<Webview, AppError> {
-    build_with_features(app, account, tab, target, None)
+    build_with_features(app, account, tab, target, None, false)
+}
+
+/// A background probe view: same profile and probe handlers, hidden, with a real offscreen viewport.
+pub(super) fn build_background(
+    app: &AppHandle,
+    account: &str,
+    tab: &str,
+    target: Url,
+) -> Result<Webview, AppError> {
+    let view = build_with_features(app, account, tab, target, None, true)?;
+    // The view keeps a real viewport and stays visible inside the hidden window so the app hydrates and renders;
+    // the parent window is never shown, so nothing appears on screen.
+    let bounds = Rect {
+        position: LogicalPosition::new(0., 0.).into(),
+        size: LogicalSize::new(1280., 800.).into(),
+    };
+    for result in [view.set_bounds(bounds), view.show()] {
+        if let Err(error) = result {
+            let _ = close_inner(app, account, tab, true);
+            return Err(AppError::native(error));
+        }
+    }
+    Ok(view)
 }
 
 fn build_with_features(
@@ -192,6 +290,7 @@ fn build_with_features(
     tab: &str,
     target: Url,
     features: Option<tauri::webview::NewWindowFeatures>,
+    background: bool,
 ) -> Result<Webview, AppError> {
     registry::lock(app)?.tab(account, tab)?;
     let state = app.state::<BrowserState>();
@@ -209,21 +308,89 @@ fn build_with_features(
     let builder = WebviewBuilder::new(label(tab), WebviewUrl::External(target))
         .data_directory(directory)
         .focused(false)
-        .disable_drag_drop_handler()
-        .on_download(|_, _| false)
+        .disable_drag_drop_handler();
+    // A background probe view records the account identity from the page's own API answers from the start.
+    let builder = if background {
+        builder.initialization_script(include_str!("account-identity.js"))
+    } else {
+        builder
+    };
+    let account_proxy = crate::feature_store::proxy_url_for_account(app, account, Some(tab))?;
+    let has_account_proxy = account_proxy.is_some();
+    let builder = match account_proxy {
+        Some(proxy) => builder.proxy_url(proxy),
+        None => builder,
+    };
+    #[cfg(windows)]
+    let builder = builder.on_download(super::downloads::handler(
+        account.to_owned(),
+        tab.to_owned(),
+    ));
+    #[cfg(not(windows))]
+    let builder = builder.on_download(|_, _| false);
+    let builder = builder
         .on_navigation(move |target| {
-            let allowed = url(target.as_str()).is_ok();
-            let exists = registry::lock(&navigation_app)
-                .is_ok_and(|r| r.tab(&navigation_account, &navigation_tab).is_ok());
-            if !exists {
+            if target.scheme() == "muse-status" {
+                let completed =
+                    logic::parse_session_probe_url(target.as_str()).is_some_and(|result| {
+                        registry::lock(&navigation_app).is_ok_and(|mut r| {
+                            r.complete_session_probe(&navigation_account, &navigation_tab, result)
+                        })
+                    });
+                finish_probe(&navigation_app, &navigation_account, completed, None);
                 return false;
             }
+            if target.scheme() == "muse-profile" {
+                let mut save_nonce = None;
+                let completed =
+                    logic::parse_profile_probe_url(target.as_str()).is_some_and(|result| {
+                        save_nonce = result.agent_profile.then(|| result.nonce.clone());
+                        registry::lock(&navigation_app).is_ok_and(|mut r| {
+                            r.complete_profile_probe(&navigation_account, &navigation_tab, result)
+                        })
+                    });
+                finish_probe(&navigation_app, &navigation_account, completed, save_nonce);
+                return false;
+            }
+            if target.scheme() == "muse-quota" {
+                let completed = registry::lock(&navigation_app).is_ok_and(|mut state| {
+                    super::quota::complete(
+                        &mut state,
+                        &navigation_account,
+                        &navigation_tab,
+                        target.as_str(),
+                    )
+                });
+                if completed {
+                    let _ = emit(&navigation_app);
+                }
+                return false;
+            }
+            if target.scheme() == "muse-diag" {
+                if let Some(result) = logic::parse_diag_url(target.as_str())
+                    && let Ok(mut slot) =
+                        navigation_app.state::<BrowserState>().api_diagnostic.lock()
+                {
+                    slot.paths = result.paths;
+                    slot.keys = result.keys;
+                    slot.hook = result.hook;
+                }
+                return false;
+            }
+            let mut allowed = url(target.as_str()).is_ok();
             update(
                 &navigation_app,
                 &navigation_account,
                 &navigation_tab,
                 |r, i| {
+                    if r.snapshot.tabs[i].purpose == super::actions::PREWARM_PURPOSE
+                        && target.as_str() != "about:blank"
+                    {
+                        allowed = false;
+                    }
                     if allowed {
+                        r.cancel_probes(&navigation_account, &navigation_tab);
+                        r.navigated(&navigation_tab);
                         r.snapshot.tabs[i].display_url = display_url(target);
                         r.snapshot.tabs[i].load_state = LoadState::Loading;
                     } else {
@@ -234,8 +401,7 @@ fn build_with_features(
                         );
                     }
                 },
-            );
-            allowed
+            ) && allowed
         })
         .on_new_window(move |target, features| {
             #[cfg(windows)]
@@ -261,6 +427,9 @@ fn build_with_features(
         })
         .on_page_load(move |view, payload| {
             update(view.app_handle(), &load_account, &load_tab, |r, i| {
+                if matches!(payload.event(), PageLoadEvent::Started) {
+                    r.navigated(&load_tab);
+                }
                 r.snapshot.tabs[i].display_url = display_url(payload.url());
                 r.snapshot.tabs[i].load_state = match payload.event() {
                     PageLoadEvent::Started => LoadState::Loading,
@@ -273,7 +442,12 @@ fn build_with_features(
     let builder = {
         let debug =
             cfg!(debug_assertions) && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1");
-        match logic::browser_args(&state.startup_proxy, debug) {
+        let base = if has_account_proxy {
+            None
+        } else {
+            logic::browser_args(&state.startup_proxy, debug)
+        };
+        match logic::with_background_probe(base, background) {
             Some(args) => builder.additional_browser_args(&args),
             None => builder,
         }
@@ -296,7 +470,7 @@ fn build_with_features(
         }
     };
     #[cfg(not(windows))]
-    let _ = features;
+    let _ = (features, background);
     let window = app
         .get_window("shell")
         .ok_or_else(|| AppError::new("shell_missing", "工作台窗口不存在"))?;
@@ -348,6 +522,8 @@ pub(super) fn apply_layout(app: &AppHandle) -> Result<(), AppError> {
             r.snapshot
                 .tabs
                 .iter()
+                // A background probe view keeps its own visibility; the workspace layout never touches it.
+                .filter(|t| t.purpose != super::background::PURPOSE)
                 .map(|t| t.id.clone())
                 .collect::<Vec<_>>(),
             active,

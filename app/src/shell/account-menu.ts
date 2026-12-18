@@ -1,6 +1,6 @@
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import { escapeHtml as esc } from '../ui/markup';
-
+import { accountLabel, isReadyMuseTab } from '../features/workspace-state';
 // Resolve the target from the latest snapshot, never from the selected sidebar row.
 export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string) {
   const account = snapshot?.accounts.find(item => item.id === id);
@@ -9,15 +9,23 @@ export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string)
   const tabs = snapshot.tabs.filter(tab => tab.accountId === id);
   const tab = tabs.find(item => item.id === runtime?.activeTabId);
   const wake = runtime?.lifecycle === 'sleeping';
+  const canProbe = isReadyMuseTab(tab);
+  const label = accountLabel(account);
+  const checking = runtime?.sessionStatus === 'checking' || runtime?.quota?.state === 'checking' || runtime?.profileStatus === 'checking';
+  const keptAwake = runtime?.protectionReasons.includes('manual') ?? false;
+  const prewarmed = tabs.some(item => item.purpose === 'prewarm');
   const items = [
     { action: 'open-account', label: wake ? '唤醒并打开账号' : '打开账号', short: wake ? '唤醒' : '打开', enabled: true },
-    { action: 'edit-account', label: '编辑名称和备注', short: '编辑', enabled: true },
+    { action: 'edit-account', label: '编辑账号、名称和备注', short: '编辑', enabled: true },
+    { action: 'check-account-session', label: !canProbe ? '探测账号：请先打开此账号的 Muse 页并等待就绪' : checking ? '探测账号：查询进行中' : '探测账号', short: '探测', enabled: canProbe && !checking },
     { action: 'refresh-account', label: '刷新此账号当前标签', short: '刷新', enabled: !!tab },
+    { action: 'keep-account-awake', label: keptAwake ? '解除保持活动' : '保持活动', short: keptAwake ? '解除' : '保护', enabled: true },
+    { action: 'prewarm-account', label: prewarmed ? '浏览器已预热' : '预热浏览器（不加载网页）', short: '预热', enabled: tabs.length === 0 && snapshot.activeAccountId !== id },
     { action: 'close-account-tabs', label: '关闭此账号全部标签', short: '关页', enabled: tabs.length > 0 },
-    { action: 'sleep-account', label: '休眠后台账号', short: '休眠', enabled: snapshot.activeAccountId !== id && runtime?.lifecycle === 'background' },
+    { action: 'sleep-account', label: '休眠后台账号', short: '休眠', enabled: !keptAwake && snapshot.activeAccountId !== id && runtime?.lifecycle === 'background' },
     { action: 'delete-account', label: '删除此账号', short: '删除', enabled: true },
   ];
-  return { account, tab, items };
+  return { account, label, tab, runtime, items };
 }
 
 type Model = ReturnType<typeof accountMenuModel>;
@@ -65,9 +73,12 @@ export function attachAccountMenu(sidebar: HTMLElement, getModel: (id: string) =
     if (!anchor || anchor.disabled || !model) return close();
     anchor.setAttribute('aria-expanded', 'true');
     anchor.setAttribute('aria-controls', menu.id);
-    menu.setAttribute('aria-label', `${model.account.name} 的账号操作`);
+    menu.setAttribute('aria-label', `${model.label} 的账号操作`);
     const focused = menu.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action : null;
-    const markup = model.items.map(item => `<button type="button" role="menuitem" tabindex="-1" data-action="${item.action}" data-id="${esc(model.account.id)}" title="${item.label}" aria-label="${item.label}" ${item.enabled ? '' : 'disabled'}><span>${item.label}</span><small aria-hidden="true">${item.short}</small></button>`).join('');
+    const markup = model.items.map(item => {
+      const description = `${model.label}：${item.label}`;
+      return `<button type="button" role="menuitem" tabindex="-1" data-action="${item.action}" data-id="${esc(model.account.id)}" title="${esc(description)}" aria-label="${esc(description)}" ${item.enabled ? '' : 'disabled'}><span>${esc(item.label)}</span><small aria-hidden="true">${item.short}</small></button>`;
+    }).join('');
     // Do not replace the focused menu item on unrelated native snapshot events.
     if (menuMarkup !== markup) {
       menu.innerHTML = markup;

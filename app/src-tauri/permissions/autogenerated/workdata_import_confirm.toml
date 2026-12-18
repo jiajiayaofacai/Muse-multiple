@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workdata-import-confirm"
+description = "Enables the workdata_import_confirm command without any pre-configured scope."
+commands.allow = ["workdata_import_confirm"]
+
+[[permission]]
+identifier = "deny-workdata-import-confirm"
+description = "Denies the workdata_import_confirm command without any pre-configured scope."
+commands.deny = ["workdata_import_confirm"]

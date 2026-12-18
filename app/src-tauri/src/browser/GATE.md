@@ -2,9 +2,11 @@
 
 ## 当前结论
 
-**普通登录留在 Muse 原页，连接器授权在来源账号内处理。** 正式原生同窗连接器已实现并完成合成验证；用户报告在原页完成单账号登录，但真实会话、A/B隔离、重启恢复和真实连接器授权仍待单独验收。本工作区正在推进用户批准的 M1–M6 功能；整合后的检查按用户要求延后到所有功能实现结束。
+**普通登录留在 Muse 原页，连接器新窗口归来源账号。** M1–M6 与 e16 本机子集已有合成验证；产品基线 `702c4da`，真实 A/B 隔离、重启恢复和第三方连接仍待验收。当前状态见[能力矩阵](../../../../specs/verifications/e16-local-completion.md)。
 
-账号切换使用稳定 UUID 对应的独立 WebView2 资料目录。关闭/休眠视图不等于删除资料；休眠不判定登录有效。自动休眠只回收无打开标签的后台账号；手动休眠由用户确认关闭后台账号全部标签。账号删除暂存单个资料目录，依据提交后的元数据恢复或清理；文件系统路径替换和恢复仍需统一 Windows 验证。
+账号绑定稳定 UUID 和独立 WebView2 资料。自动/手动休眠均做两秒预算的活动检查，未知、草稿/附件、活动、认证、创意 lease 或手动 pin 受保护；释放视图不删除资料、不推断已登录。账号删除仍只按指定 UUID 暂存、恢复或清理。
+
+日常登录使用 Release 默认资料；Debug/CDP 仅限新空 scratch 合成探针。最近缓存 Release 只验证窗口可用、9224 未监听，来源提交未核对；不是最新构建或真实登录验收。
 
 历史按钮提交固定 `history.back()` / `history.forward()` 页面请求；当前快照不提供可靠的引擎历史状态，按钮仅在有活动标签时启用，不承诺导航一定发生。页面加载就绪也不是网络成功或登录证明。
 
@@ -57,7 +59,7 @@ Select-String (Join-Path $registry 'tauri-2.11.5\src\app.rs') `
   -Pattern 'enum WebviewEvent' -Context 0,8
 ```
 
-上述是连接器接入前的历史技术闸门结论，不代表当前实施状态。正式同窗连接器已按隔离验证及用户批准接入；M1–M6功能开发正在进行，真实账号矩阵仍待验收。
+上述为接入前历史技术分析。正式同窗连接器已按用户批准接入，M1–M6 与 e16 本机子集已有合成检查；真实账号矩阵仍待验收，退出后调度及完整登录迁移仍未实现。
 
 已按实际锁版本复核的官方文档：
 - https://docs.rs/tauri/2.11.5/tauri/webview/enum.NewWindowResponse.html
@@ -68,9 +70,11 @@ Select-String (Join-Path $registry 'tauri-2.11.5\src\app.rs') `
 - https://docs.rs/tauri/2.11.5/tauri/webview/struct.WebviewWindowBuilder.html#method.window_features
 - https://docs.rs/tauri/2.11.5/tauri/webview/struct.Webview.html#method.reparent
 
-本轮回归补充（2026-11-24）：新建标签“＋”在当前账号内直接创建`about:blank`原生标签，不弹网址对话框；地址栏清空并聚焦。地址栏输入合成HTTP地址后，WebView DOM的page-status和正文可读，标题/loadState同步，CDP viewport与native-slot bounds一致。详细原生探测见[正式原生矩阵](../../../specs/verifications/CONNECTOR-PRODUCTION-RESULTS.md)。不代表真实Muse登录或授权已验收。
+历史补充（2026-11-24）：新标签“＋”直接创建 `about:blank`，地址栏清空聚焦；合成 HTTP 导航、标题/loadState 与布局已探测，见[正式原生矩阵](../../../../specs/verifications/CONNECTOR-PRODUCTION-RESULTS.md)。该结果不代表真实 Muse 登录或授权通过。
 
-## 公开 Rust API
+## 历史：M0 初始 Rust API 与未接线项
+
+下列 `sessionStatus 始终 unknown`、下载拒绝、history/link unsupported 是初始版本状态；后续已有显式账号探测、下载、固定历史请求和外链接口。现有公共契约以 `model.rs`、`actions.rs`、`lib.rs` 及最新能力矩阵为准。
 
 `browser::{Snapshot, Action, ContentBounds, AppError}` 为 camelCase serde DTO，匹配 `app/contracts/workspace.ts`。
 
@@ -87,7 +91,7 @@ Select-String (Join-Path $registry 'tauri-2.11.5\src\app.rs') `
 
 loadState 只在真实 PageLoadEvent 更新（Started/Finished）；Finished 不是 HTTP 成功或登录有效的证明。同步导航/刷新错误标记 error；没有可用的通用网络失败回调接入。canGoBack/canGoForward 保持 false；back/forward 返回 history_unsupported。stop 仅提交固定 window.stop，不伪造停止完成。openProjectLink 返回 project_link_unsupported，未添加依赖。
 
-## 主代理集成事项（本代理未改共享文件）
+## 历史：主代理集成清单（接入前）
 
 1. lib.rs 加 `mod browser`，setup 调 install，commands 转发上述三项 API。管理 command 同时检查调用 WebView 标签严格为 `shell` 及受信任本地来源；不能仅检查所属 window 标签。command 不允许远程内容调用。
 2. dispatch 涉及 add_child，使用 async command/worker thread 避免 Windows UI-thread 同步创建死锁；不要在 UI 线程通过同步 command 调用。异步壳包装若需移动阻塞任务，请用已有 Tauri runtime，不添加依赖。
@@ -97,7 +101,7 @@ loadState 只在真实 PageLoadEvent 更新（Started/Finished）；Finished 不
 6. createAccount 只创建档案；UI 如需创建后即打开，应使用成功 snapshot 中新 UUID 显式 activateAccount。
 7. 项目固定链接由主代理安全外链入口处理 unsupported，不应放开远程任意系统启动。
 
-## 检查记录
+## 历史：M0 检查记录
 
 - 先写 `logic.rs` 4 个测试及失败占位；`rustc --edition 2024 --test ...` 可编译，运行得到 0 passed / 4 failed（名称、URL、ID归属、布局）。
 - 实现逻辑后同命令得到 4 passed / 0 failed。产物仅写会话 scratch，不进入仓库。

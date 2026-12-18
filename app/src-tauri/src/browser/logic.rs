@@ -2,8 +2,8 @@
 
 pub(crate) fn account_name(input: &str) -> Result<String, &'static str> {
     let name = input.trim();
-    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
-        return Err("账号名称须为 1–80 个字符，且不能含控制字符");
+    if name.chars().count() > 80 || name.chars().any(char::is_control) {
+        return Err("账号名称最多 80 个字符，且不能含控制字符");
     }
     Ok(name.to_owned())
 }
@@ -18,6 +18,71 @@ pub(crate) fn account_note(input: &str) -> Result<String, &'static str> {
         return Err("账号备注最多 2000 个字符，且不能含控制字符");
     }
     Ok(note.to_owned())
+}
+
+pub(super) fn account_identifier(input: &str) -> Result<Option<String>, &'static str> {
+    let identifier = input.trim();
+    if identifier.is_empty() {
+        return Ok(None);
+    }
+    if identifier.chars().count() > 254 || identifier.chars().any(char::is_control) {
+        return Err("账号标识最多 254 个字符，且不能含控制字符");
+    }
+    Ok(Some(identifier.to_owned()))
+}
+
+pub(super) fn initial_account_identifier(name: &str) -> Option<String> {
+    let name = name.trim();
+    let (local, domain) = name.split_once('@')?;
+    if local.is_empty()
+        || local.len() > 64
+        || local.contains('@')
+        || !local
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'))
+    {
+        return None;
+    }
+    let labels = domain.split('.').collect::<Vec<_>>();
+    if labels.len() < 2
+        || labels.iter().any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || !label.as_bytes()[0].is_ascii_alphanumeric()
+                || !label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+        || name.len() > 254
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+// Only an omitted update field may fall back to stored data; null is not a string.
+pub(super) fn supplied_account_identifier<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+const MISSING_ACCOUNT_IDENTIFIER: &str = "请填写账号，不能只输入空格";
+
+pub(super) fn updated_account_identifier(
+    old_name: &str,
+    old_identifier: Option<&str>,
+    requested: Option<&str>,
+) -> Result<String, &'static str> {
+    if let Some(identifier) = requested.or(old_identifier) {
+        return required_account_identifier(identifier);
+    }
+    initial_account_identifier(old_name).ok_or(MISSING_ACCOUNT_IDENTIFIER)
+}
+
+pub(super) fn required_account_identifier(input: &str) -> Result<String, &'static str> {
+    account_identifier(input)?.ok_or(MISSING_ACCOUNT_IDENTIFIER)
 }
 
 pub(crate) fn canonical_id(input: &str) -> bool {
@@ -142,6 +207,16 @@ pub(crate) fn valid_settings(settings: &super::model::Settings) -> bool {
         && (50..=200).contains(&settings.web_zoom_percent)
         && settings.web_zoom_percent.is_multiple_of(5)
         && matches!(settings.auto_sleep_minutes, 0 | 5 | 15 | 30)
+        && match settings.download_directory {
+            super::model::DownloadDirectory::Downloads
+            | super::model::DownloadDirectory::Documents => {
+                settings.custom_download_folder.is_none()
+            }
+            super::model::DownloadDirectory::Custom => settings
+                .custom_download_folder
+                .as_ref()
+                .is_some_and(|path| path.is_absolute()),
+        }
         && ((!settings.proxy.enabled
             && settings.proxy.host.is_empty()
             && settings.proxy.port == 0
@@ -180,6 +255,223 @@ pub(crate) fn proxy_server(proxy: &super::model::ProxySettings) -> Option<String
     Some(format!("{}://{}:{}", proxy.scheme, host, proxy.port))
 }
 
+pub(super) struct SessionProbeResult {
+    pub nonce: String,
+    pub session_status: &'static str,
+    pub workspace_status: &'static str,
+    pub vm_state: &'static str,
+    pub probe_message: Option<&'static str>,
+}
+
+pub(super) struct ProfileProbeResult {
+    pub nonce: String,
+    pub profile: Option<super::model::MuseProfile>,
+    pub agent_profile: bool,
+    pub status: &'static str,
+    pub profile_message: Option<&'static str>,
+}
+
+pub(super) fn probe_fields(
+    input: &str,
+    scheme: &str,
+    count: usize,
+) -> Option<(String, std::collections::HashMap<String, String>)> {
+    if input.len() > 32_768 {
+        return None;
+    }
+    let url = tauri::Url::parse(input).ok()?;
+    if url.scheme() != scheme
+        || url.host_str() != Some("result")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let nonce = url.path().strip_prefix('/')?;
+    if !canonical_id(nonce) {
+        return None;
+    }
+    let mut values = std::collections::HashMap::new();
+    for (key, value) in url.query_pairs() {
+        if values.len() >= count
+            || values
+                .insert(key.into_owned(), value.into_owned())
+                .is_some()
+        {
+            return None;
+        }
+    }
+    (values.len() == count).then(|| (nonce.to_owned(), values))
+}
+
+pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
+    let (nonce, values) = probe_fields(input, "muse-status", 4)?;
+    let probe_message = match values.get("detail")?.as_str() {
+        "session-confirmed" => Some("Muse /api/session 报告会话有效并已分配工作区。"),
+        "session-unauthorized" => Some("会话接口要求重新认证（401）。"),
+        "session-forbidden" => Some("站点拒绝访问（403），请在原页查看访问或安全验证提示。"),
+        "session-rate-limited" => Some("站点限制查询频率（429），请稍后再试。"),
+        "session-unassigned" => Some("站点未报告已分配的工作区，请检查原页状态。"),
+        "session-unavailable" => Some("会话接口不可用或返回的数据无法解析。"),
+        "login-surface" => Some("当前页面正在登录或等待安全验证，请在原页完成后重试。"),
+        "session-network" => Some("会话请求未完成（网络错误或被重定向），请检查网络后重试。"),
+        "session-timeout" => Some("未在规定时间内收到会话响应。"),
+        _ => return None,
+    };
+    let session_status = match values.get("auth")?.as_str() {
+        "confirmed" => "confirmed",
+        "reauthRequired" => "reauthRequired",
+        "unavailable" => "unavailable",
+        "error" => "error",
+        _ => return None,
+    };
+    let workspace_status = match values.get("workspace")?.as_str() {
+        "assigned" => "assigned",
+        "notAssigned" => "notAssigned",
+        "unknown" => "unknown",
+        _ => return None,
+    };
+    let vm_state = match values.get("vm")?.as_str() {
+        "RUNNING" => "RUNNING",
+        "STOPPED" => "STOPPED",
+        "DISABLED" => "DISABLED",
+        "unknown" => "unknown",
+        _ => return None,
+    };
+    Some(SessionProbeResult {
+        nonce,
+        session_status,
+        workspace_status,
+        vm_state,
+        probe_message,
+    })
+}
+
+pub(super) fn parse_profile_probe_url(input: &str) -> Option<ProfileProbeResult> {
+    let (nonce, values) = probe_fields(input, "muse-profile", 5)?;
+    let detail = values.get("detail")?.as_str();
+    let profile_message = match detail {
+        "complete" => Some("已读取当前智能体的名称和头像。"),
+        "profile-partial" => Some("只读取到部分智能体资料；缺失字段保持原值。"),
+        "profile-missing" => Some("未识别到当前智能体的名称或头像，原资料未更改。"),
+        "site-only" => Some("只读到页面资料，未确认属于当前智能体，未写入账号。"),
+        "avatar-unreadable" => Some("已找到头像，但图片读取或缩略图转换失败；保留原头像。"),
+        "login-surface" => Some("当前页面正在登录或等待安全验证，请在原页完成后重试。"),
+        "profile-unauthorized" => Some("会话接口要求重新认证（401）；未读取资料。"),
+        "profile-network" => Some("资料请求未完成，请检查网络后重试；原资料未更改。"),
+        "profile-timeout" => Some("未在规定时间内读到智能体资料；原资料未更改。"),
+        _ => return None,
+    };
+    let failed = matches!(
+        detail,
+        "login-surface" | "profile-unauthorized" | "profile-network" | "profile-timeout"
+    );
+    // The receipt carries both identity pairs; the detail decides which one is authoritative and the other must be empty.
+    let agent_fields = detail != "site-only";
+    let (name_key, avatar_key, other_name_key, other_avatar_key) = if agent_fields {
+        ("agentName", "agentAvatar", "name", "avatar")
+    } else {
+        ("name", "avatar", "agentName", "agentAvatar")
+    };
+    let raw_name = values.get(name_key)?;
+    let raw_avatar = values.get(avatar_key)?;
+    if !values.get(other_name_key)?.trim().is_empty()
+        || !values.get(other_avatar_key)?.trim().is_empty()
+    {
+        return None;
+    }
+    if failed && (!raw_name.trim().is_empty() || !raw_avatar.trim().is_empty()) {
+        return None;
+    }
+    let display_name = account_name(raw_name)
+        .ok()
+        .filter(|name| !name.is_empty() && !name.contains('@'));
+    let avatar_data_url = validated_avatar(raw_avatar.trim());
+    let profile = (display_name.is_some() || avatar_data_url.is_some()).then_some(
+        super::model::MuseProfile {
+            display_name,
+            avatar_data_url,
+        },
+    );
+    let agent_profile = agent_fields && profile.is_some();
+    let status = if failed || !agent_fields {
+        "unavailable"
+    } else if profile.is_some() {
+        "available"
+    } else {
+        "missing"
+    };
+    Some(ProfileProbeResult {
+        nonce,
+        profile,
+        agent_profile,
+        status,
+        profile_message,
+    })
+}
+
+pub(super) struct DiagResult {
+    pub paths: Vec<String>,
+    pub keys: Vec<String>,
+    pub hook: bool,
+}
+
+/// Only API path names and JSON key names may travel through this receipt; nothing else is accepted.
+pub(super) fn parse_diag_url(input: &str) -> Option<DiagResult> {
+    let (_nonce, values) = probe_fields(input, "muse-diag", 3)?;
+    let split = |raw: &str| {
+        raw.split(',')
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let paths = split(values.get("paths")?);
+    let keys = split(values.get("keys")?);
+    let hook = matches!(values.get("hook")?.as_str(), "1");
+    if paths.len() > 40 || keys.len() > 40 {
+        return None;
+    }
+    let paths_ok = paths.iter().all(|path| {
+        path.len() <= 64
+            && path.starts_with("/api/")
+            && path
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/_.-".contains(c))
+    });
+    let keys_ok = keys
+        .iter()
+        .all(|key| key.len() <= 64 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    (paths_ok && keys_ok).then_some(DiagResult { paths, keys, hook })
+}
+
+pub(super) fn validated_avatar(input: &str) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    if input.len() > 10_000 {
+        return None;
+    }
+    let png = STANDARD
+        .decode(input.strip_prefix("data:image/png;base64,")?)
+        .ok()?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        || !png.ends_with(b"\0\0\0\0IEND\xaeB`\x82")
+    {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    ((1..=64).contains(&width) && (1..=64).contains(&height)).then(|| input.to_owned())
+}
+
+pub(super) fn valid_account_identifier(input: &str) -> bool {
+    account_identifier(input).is_ok_and(|value| value.as_deref() == Some(input))
+}
+
+pub(super) fn valid_avatar(input: &str) -> bool {
+    validated_avatar(input).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,12 +479,265 @@ mod tests {
     const B: &str = "194b5aa2-c1f4-45c3-9e00-ab0637999e4e";
 
     #[test]
+    fn session_receipt_is_session_only_and_rejects_combined_or_unknown_fields() {
+        let parsed = parse_session_probe_url(&format!(
+            "muse-status://result/{A}?auth=confirmed&workspace=assigned&vm=RUNNING&detail=session-confirmed"
+        ))
+        .expect("session-only receipt");
+        assert_eq!(parsed.session_status, "confirmed");
+        assert_eq!(parsed.workspace_status, "assigned");
+        assert_eq!(parsed.vm_state, "RUNNING");
+        assert!(parsed.probe_message.is_some());
+        for (auth, detail) in [
+            ("reauthRequired", "session-unauthorized"),
+            ("unavailable", "session-forbidden"),
+            ("unavailable", "session-rate-limited"),
+            ("unavailable", "session-unassigned"),
+            ("unavailable", "session-unavailable"),
+            ("unavailable", "login-surface"),
+            ("error", "session-network"),
+            ("error", "session-timeout"),
+        ] {
+            let parsed = parse_session_probe_url(&format!(
+                "muse-status://result/{A}?auth={auth}&workspace=unknown&vm=unknown&detail={detail}"
+            ))
+            .expect("known session outcome");
+            assert_eq!(parsed.session_status, auth);
+            assert!(parsed.probe_message.is_some());
+        }
+        // The former combined receipt carried profile and quota fields; it is no longer accepted.
+        let legacy = format!(
+            "muse-status://result/{A}?auth=unavailable&workspace=unknown&vm=unknown&name=&avatar=&state=available&remaining=37&code="
+        );
+        assert!(parse_session_probe_url(&legacy).is_none());
+        for invalid in [
+            "detail=untrusted",
+            "detail=complete",
+            "detail=profile-missing",
+            "auth=confirmed",
+            "detail=session-confirmed&detail=session-confirmed",
+            "detail=session-confirmed&extra=untrusted",
+        ] {
+            assert!(
+                parse_session_probe_url(&format!(
+                    "muse-status://result/{A}?auth=confirmed&workspace=assigned&vm=RUNNING&{invalid}"
+                ))
+                .is_none()
+            );
+        }
+        assert!(
+            parse_session_probe_url(&format!("muse-status://result/{A}?auth=confirmed")).is_none()
+        );
+        assert!(
+            parse_session_probe_url(&format!("muse-status://result/{A}?{}", "a".repeat(33_000)))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn profile_receipt_carries_only_attributable_agent_fields() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        let receipt = |pairs: &[(&str, &str)]| {
+            let mut url = tauri::Url::parse(&format!("muse-profile://result/{A}")).unwrap();
+            url.query_pairs_mut().extend_pairs(pairs.iter().copied());
+            parse_profile_probe_url(url.as_str())
+        };
+        let agent = receipt(&[
+            ("detail", "complete"),
+            ("name", ""),
+            ("avatar", ""),
+            ("agentName", "  Agent One  "),
+            ("agentAvatar", png),
+        ])
+        .expect("attributable agent receipt");
+        assert!(agent.agent_profile);
+        assert_eq!(agent.status, "available");
+        assert!(agent.profile_message.is_some());
+        let profile = agent.profile.expect("agent profile");
+        assert_eq!(profile.display_name.as_deref(), Some("Agent One"));
+        assert_eq!(profile.avatar_data_url.as_deref(), Some(png));
+
+        let site = receipt(&[
+            ("detail", "site-only"),
+            ("name", "Muse User"),
+            ("avatar", ""),
+            ("agentName", ""),
+            ("agentAvatar", ""),
+        ])
+        .expect("site-only receipt");
+        assert!(!site.agent_profile);
+        assert_eq!(site.status, "unavailable");
+        assert_eq!(
+            site.profile
+                .and_then(|profile| profile.display_name)
+                .as_deref(),
+            Some("Muse User")
+        );
+
+        let remote = receipt(&[
+            ("detail", "avatar-unreadable"),
+            ("name", ""),
+            ("avatar", ""),
+            ("agentName", "fixture@example.test"),
+            ("agentAvatar", "https://muse.ai/avatar.png"),
+        ])
+        .expect("receipt with unusable fields");
+        assert!(!remote.agent_profile);
+        assert_eq!(remote.status, "missing");
+        assert!(remote.profile.is_none());
+
+        let missing = receipt(&[
+            ("detail", "profile-missing"),
+            ("name", ""),
+            ("avatar", ""),
+            ("agentName", ""),
+            ("agentAvatar", ""),
+        ])
+        .expect("empty agent receipt");
+        assert_eq!(missing.status, "missing");
+
+        // Exactly one identity pair may be present.
+        assert!(
+            receipt(&[
+                ("detail", "complete"),
+                ("name", "x"),
+                ("avatar", ""),
+                ("agentName", "y"),
+                ("agentAvatar", ""),
+            ])
+            .is_none()
+        );
+        // Failure outcomes never carry fields.
+        for detail in [
+            "login-surface",
+            "profile-unauthorized",
+            "profile-network",
+            "profile-timeout",
+        ] {
+            assert!(
+                receipt(&[
+                    ("detail", detail),
+                    ("name", ""),
+                    ("avatar", ""),
+                    ("agentName", "Late"),
+                    ("agentAvatar", ""),
+                ])
+                .is_none()
+            );
+            assert!(
+                receipt(&[
+                    ("detail", detail),
+                    ("name", "Late"),
+                    ("avatar", ""),
+                    ("agentName", ""),
+                    ("agentAvatar", ""),
+                ])
+                .is_none()
+            );
+            let empty = receipt(&[
+                ("detail", detail),
+                ("name", ""),
+                ("avatar", ""),
+                ("agentName", ""),
+                ("agentAvatar", ""),
+            ])
+            .expect("empty failure receipt");
+            assert_eq!(empty.status, "unavailable");
+        }
+        for invalid in ["untrusted", "session-forbidden", "session-confirmed"] {
+            assert!(
+                receipt(&[
+                    ("detail", invalid),
+                    ("name", ""),
+                    ("avatar", ""),
+                    ("agentName", ""),
+                    ("agentAvatar", ""),
+                ])
+                .is_none()
+            );
+        }
+        assert!(
+            parse_profile_probe_url(&format!(
+                "muse-status://result/{A}?detail=complete&name=&avatar=&agentName=&agentAvatar="
+            ))
+            .is_none()
+        );
+        assert!(
+            parse_profile_probe_url(&format!(
+                "muse-profile://result/{A}?detail=complete&name=&avatar=&agentName="
+            ))
+            .is_none()
+        );
+    }
+
+    #[test]
     fn name_trim_and_unicode() {
         assert_eq!(account_name("  工作账号 A  "), Ok("工作账号 A".into()));
-        assert!(account_name("").is_err());
-        assert!(account_name(" \t ").is_err());
+        assert_eq!(account_name(""), Ok(String::new()));
+        assert_eq!(account_name(" \t "), Ok(String::new()));
         assert!(account_name("a\nb").is_err());
         assert!(account_name(&"字".repeat(81)).is_err());
+        assert!(required_account_identifier("").is_err());
+        assert!(required_account_identifier(" \t ").is_err());
+        assert_eq!(
+            required_account_identifier(" owner@example.test "),
+            Ok("owner@example.test".into())
+        );
+        assert!(required_account_identifier(&"x".repeat(255)).is_err());
+        assert!(required_account_identifier("bad\nidentifier").is_err());
+    }
+
+    #[test]
+    fn account_identifier_is_private_metadata_trimmed_and_migrated_only_from_clear_emails() {
+        assert_eq!(
+            initial_account_identifier("person+studio@example.test"),
+            Some("person+studio@example.test".into())
+        );
+        for alias in [
+            "Team Muse",
+            "user@localhost",
+            "a@@example.test",
+            "name@bad..test",
+        ] {
+            assert_eq!(initial_account_identifier(alias), None, "{alias}");
+        }
+        assert_eq!(
+            updated_account_identifier("owner@example.test", None, None),
+            Ok("owner@example.test".into())
+        );
+        assert!(updated_account_identifier("My Alias", None, None).is_err());
+        assert_eq!(
+            updated_account_identifier("old@example.test", Some("saved"), None),
+            Ok("saved".into())
+        );
+        assert_eq!(
+            updated_account_identifier("Old name", Some("saved"), Some("  id-42  ")),
+            Ok("id-42".into())
+        );
+        for blank in ["", " \t "] {
+            assert!(updated_account_identifier("Old name", Some("saved"), Some(blank)).is_err());
+            assert!(updated_account_identifier("old@example.test", None, Some(blank)).is_err());
+        }
+        assert!(updated_account_identifier("Old name", Some("bad\nid"), None).is_err());
+        assert!(account_identifier(&"x".repeat(255)).is_err());
+        assert!(account_identifier("bad\nidentifier").is_err());
+    }
+
+    #[test]
+    fn persisted_avatar_accepts_only_small_png_data_urls() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        assert!(valid_avatar(png));
+        for unsafe_avatar in [
+            "https://muse.ai/avatar.png",
+            "data:image/jpeg;base64,AAAA",
+            "",
+        ] {
+            assert!(!valid_avatar(unsafe_avatar), "{unsafe_avatar}");
+        }
+        assert!(!valid_avatar(&format!(
+            "data:image/png;base64,{}",
+            "A".repeat(10_000)
+        )));
     }
 
     #[test]
@@ -356,6 +901,24 @@ pub(crate) fn browser_args(proxy: &super::model::ProxySettings, debug: bool) -> 
     Some(args)
 }
 
+const BASE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+const BACKGROUND_PROBE_ARGS: &str = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
+/// A hidden probe view must keep timers and rendering at full rate; every other view is unchanged.
+pub(crate) fn with_background_probe(base: Option<String>, background: bool) -> Option<String> {
+    if !background {
+        return base;
+    }
+    Some(match base {
+        Some(mut args) => {
+            args.push(' ');
+            args.push_str(BACKGROUND_PROBE_ARGS);
+            args
+        }
+        None => format!("{BASE_BROWSER_ARGS} {BACKGROUND_PROBE_ARGS}"),
+    })
+}
+
 #[cfg(test)]
 mod proxy_tests {
     use super::*;
@@ -398,21 +961,28 @@ mod proxy_tests {
         }
         assert!(proxy_server(&proxy("host.test", 0)).is_none());
         assert!(proxy_server(&proxy("host.test", 65535)).is_some());
-
-        let https = ProxySettings {
-            scheme: "https".into(),
-            ..proxy("secure-proxy.example", 7161)
-        };
-        assert!(valid_settings(&Settings {
-            proxy: https.clone(),
-            ..Settings::default()
-        }));
-        assert!(
-            browser_args(&https, false)
-                .unwrap()
-                .ends_with(" --proxy-server=https://secure-proxy.example:7161")
-        );
         let args = browser_args(&proxy("proxy.example", 80), true).unwrap();
+        assert_eq!(
+            proxy_server(&ProxySettings {
+                scheme: "https".into(),
+                ..proxy("secure-proxy.example", 7161)
+            })
+            .as_deref(),
+            Some("https://secure-proxy.example:7161")
+        );
+        assert_eq!(
+            browser_args(
+                &ProxySettings {
+                    scheme: "https".into(),
+                    ..proxy("secure-proxy.example", 7161)
+                },
+                false
+            )
+            .as_deref(),
+            Some(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=https://secure-proxy.example:7161"
+            )
+        );
         assert_eq!(
             args,
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=http://proxy.example:80 --remote-debugging-port=0"
@@ -430,5 +1000,57 @@ mod proxy_tests {
             ..Settings::default()
         };
         assert!(!valid_settings(&invalid));
+    }
+}
+
+#[cfg(test)]
+mod background_probe_tests {
+    use super::*;
+
+    #[test]
+    fn background_probe_arguments_are_added_without_changing_other_views() {
+        let proxy = Some("--proxy-server=http://proxy.example:80".to_owned());
+        assert_eq!(with_background_probe(proxy.clone(), false), proxy);
+        assert_eq!(with_background_probe(None, false), None);
+        let hidden = with_background_probe(None, true).unwrap();
+        assert!(hidden.starts_with(BASE_BROWSER_ARGS));
+        assert!(hidden.ends_with(BACKGROUND_PROBE_ARGS));
+        assert_eq!(
+            with_background_probe(proxy, true).unwrap(),
+            format!("--proxy-server=http://proxy.example:80 {BACKGROUND_PROBE_ARGS}")
+        );
+    }
+}
+
+#[cfg(test)]
+mod diag_tests {
+    use super::*;
+
+    #[test]
+    fn a_diagnostic_receipt_carries_only_path_and_key_names() {
+        let nonce = uuid::Uuid::new_v4().to_string();
+        let parsed = parse_diag_url(&format!(
+            "muse-diag://result/{nonce}?paths=/api/session,/api/auth/check&keys=status,vm_state&hook=1"
+        ))
+        .unwrap();
+        assert_eq!(parsed.paths, vec!["/api/session", "/api/auth/check"]);
+        assert_eq!(parsed.keys, vec!["status", "vm_state"]);
+        assert!(parsed.hook);
+        assert!(
+            parse_diag_url(&format!(
+                "muse-diag://result/{nonce}?paths=https://evil.test&keys=a&hook=1"
+            ))
+            .is_none()
+        );
+        assert!(
+            parse_diag_url(&format!(
+                "muse-diag://result/{nonce}?paths=/api/session&keys=display name&hook=1"
+            ))
+            .is_none()
+        );
+        assert!(
+            parse_diag_url("muse-diag://result/not-a-uuid?paths=/api/session&keys=a&hook=1")
+                .is_none()
+        );
     }
 }

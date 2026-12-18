@@ -1,8 +1,12 @@
 # Muse 多账号工作台技术对比报告
 
+本报告说明为什么选用独立浏览资料，而不是在同一资料里覆盖 Cookie。参考项目及其 CodeGraph 索引不随本仓库分发；下文的引用路径按相应参考项目的源码根目录定位。参考设计不是工作台的验收结果。
+
+截至 2026-12-12，产品源码基线为 `702c4da`。日常启动见[应用说明](app/README.md)，各轮合成验证及真实账号待测项见[验证矩阵](specs/verifications/e16-local-completion.md)。已实现的是加密工作数据迁移，不是跨设备登录恢复；任务也不在工作台退出后执行。
+
 ## 选型结论
 
-**以 Muse Panel 为架构主参考。** 用户在各自的 WebView 内按 Muse for Meta（`muse.ai`）流程登录。Rust 为每个账号分配稳定的、本机持久化的 WebView 存储。TypeScript 负责账号列表、当前账号和布局。切换只改变显示的 WebView，释放页面时保留对应的存储。这样可以避免因工作台切换而重复登录，服务端仍可按原有规则要求重新认证。
+**以 Muse Panel 为架构主参考。** 用户在各自的 WebView 内按 Muse for Meta（`muse.ai`）流程登录。Rust 将稳定账号 ID 映射到独立持久化资料；TypeScript 管理列表、选择和布局。切换显示的视图、释放页面均不清除资料。这样避免了工作台主动丢弃会话，但不能保证重启后仍登录；服务端仍可要求重新认证。
 
 | 项目 | 管理与切换方式 | 会话/隔离模型及限制 | 对 Rust + Tauri + TypeScript 的参考价值 |
 | --- | --- | --- | --- |
@@ -15,24 +19,31 @@
 
 下文将项目文档声明、当前源码事实和待实测假设分开。Muse最新登录链路、服务端会话寿命及Windows真实账号恢复仍未通过本次CodeGraph或静态阅读验证。目标平台以当前Windows作为首个验证环境。
 
-2026-11-23登录流程更正：用户明确普通登录的电话/邮箱、验证码和可选两步验证都在原网页完成，完整流程未由代理实测，见[网页登录基线](specs/verifications/MUSE-LOGIN-BASELINE.md)。后续用户补充连接器新授权标签场景，并在隔离验证后批准正式接入；正式工程现已通过合成原生回调/自关闭/隔离15项，见[正式接入结果](specs/verifications/CONNECTOR-PRODUCTION-RESULTS.md)。不能将该结果当作真实登录、第三方连接成功或重启恢复已验收。
+2026-11-23，用户说明普通登录的电话/邮箱、验证码和可选两步验证都在原网页完成；代理未实测完整流程，见[网页登录基线](specs/verifications/MUSE-LOGIN-BASELINE.md)。后续批准的来源账号连接器有历史原生合成证据：正式接入首轮 13 项，扩充后 15 项，加入空白标签回归后 16 项，见[正式接入结果](specs/verifications/CONNECTOR-PRODUCTION-RESULTS.md)。这不是第三方服务或真实登录验收。
 
 ## Muse Panel：每个账号拥有自己的浏览资料
 
-**桌面版。** 添加账号时创建本地账号 ID，用户在新列中亲自登录。账号的显示名、分组、排序等保存在 `config.json`。WebView 用 `persist:muse-<id>` 绑定自己的 Electron Session，站点数据由 Chromium 落盘。分组切换和排序使用稳定的组件实例和 CSS 顺序。账号仍在内存里时，切回来通常保留原页面和表单状态。手动休眠或达到分组自动休眠条件后，WebView 被卸载。重新打开使用相同 partition，页面重新加载，持久化且仍有效的登录数据可继续使用。应用和电脑重启属于同一类冷恢复，但进程内状态、未保存表单等不能靠 partition 保证恢复。删除分组会迁移其中的账号，删除账号则会请求清除该账号的浏览数据。 [添加、删除与休眠逻辑](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/src/renderer/src/App.tsx:165) · [WebView 创建](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/src/renderer/src/components/AccountColumn.tsx:116) · [Electron Session](https://www.electronjs.org/docs/latest/api/session#sessionfrompartitionpartition-options)
+**桌面版。** 本地账号 ID 与 `persist:muse-<id>` 绑定，显示名、分组和排序另外保存在 `config.json`。热切换保留组件与页面，手动或分组自动休眠后卸载视图；重建时复用原 partition，但不保证保留进程内表单或服务端登录。删除分组会迁移账号，删除账号则请求清除该账号的浏览数据。
 
-**参考项目的新窗口支持。** Electron主进程允许代码列出的Muse与Meta相关站点沿用来源账号partition打开弹窗，其他弹窗交系统浏览器。这是参考源码行为，不证明Muse当前普通登录会弹窗，也不代表本工作台应采用相同外链策略。仅在真实出现连接器认证或其他新窗口时，验证Cookie、回调与opener均归发起账号；普通登录按原网页流程验证。 [弹窗规则](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/src/main/index.ts:66) · [账号清除处理](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/src/main/index.ts:153)
+源码：`src/renderer/src/App.tsx:165`（增删和休眠）、`src/renderer/src/components/AccountColumn.tsx:116`（创建视图）。接口见 [Electron Session](https://www.electronjs.org/docs/latest/api/session#sessionfrompartitionpartition-options)。
 
-**iOS 版。** 每个账号 UUID 对应一个 `WKWebsiteDataStore(forIdentifier:)`。账号切换复用仍在池中的 WKWebView。自动保留上限为 2 个（含当前页），手动常驻项有独立策略。挂起、内存回收或超出缓存时，可以卸载页面并在原数据存储中重建。冷切换使用截图过渡，截图只改善显示。源码用 Cookie 是否存在及页面回报标记账号是否登录过，这个标记无法证明服务器此刻仍接受会话。添加后未登录即切出的草稿还可能被自动丢弃。删除账号会释放视图并尝试删除对应数据存储。 [视图复用与回收](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/ios/MusePanel/WebViewPool.swift:43) · [独立数据存储](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/ios/MusePanel/WebViewPool.swift:121) · [切换、挂起、删除](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/ios/MusePanel/AppModel.swift:68) · [登录过的状态标记](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/ios/MusePanel/AccountStore.swift:95)
+**参考项目的新窗口支持。** Electron 主进程让列出的 Muse/Meta 站点沿用来源账号 partition 打开弹窗，其他弹窗交系统浏览器（`src/main/index.ts:66`；清理见 `:153`）。这不是工作台的外链策略，也不证明普通登录需要弹窗。只有实际出现新窗口时，才分别验证来源账号、opener 和回调。
 
-**何时仍需登录。** 首次添加；账号或资料被删除、清除或重建到新位置；站点的关键登录材料属于只在当前会话或页面生命周期内有效的状态，关闭或重启后又无法正常恢复；用户退出、凭据失效、服务端撤销会话或要求再次验证。README 写明重启后保留登录，这是设计预期，验收时应以页面实际身份和可用性为准。 [项目说明](X:/python-code/Muse-multiple/muse-panel-main/muse-panel-main/README.md:24)
+**iOS 版。** 每个 UUID 对应一个 `WKWebsiteDataStore(forIdentifier:)`。自动池上限为 2（含当前页），手动常驻另有策略；内存回收或挂起后可在原存储中重建。冷切换截图只改善显示。Cookie 和页面标记仅表明曾登录；未登录即切出的草稿还可能丢弃。删除账号会释放视图并尝试移除其存储。
+
+源码位于 `ios/MusePanel/`：`WebViewPool.swift:43`、`:121`（复用、存储），`AppModel.swift:68`（切换、挂起、删除），`AccountStore.swift:95`（登录标记）。
+
+**何时仍需登录。** 首次添加、资料清除或移位、会话型状态无法恢复、退出、服务端撤销或要求再次验证时，都可能需要重新登录。参考项目的 `README.md:24` 将重启后保持登录列为预期；应以重启后原页显示的身份及可用性验收。
 
 ## Muse Account Switcher：同一浏览器资料中的快照切换
 
-**账号管理。** 首次仍按站点流程登录，用户主动保存并命名档案，可备注、改名、删除或手动更新。默认记录 `muse.ai` 域下 Cookie（包括 API 可读取的 HttpOnly Cookie），从选中的 Muse 标签页采集当前来源的 `localStorage` 和 `sessionStorage`。可选 Meta 功能需额外权限，扩展覆盖 `facebook.com`、`meta.ai` 的 Cookie，默认关闭。IndexedDB 快照及切换时清除是两个独立选项，均默认关闭。 [存储范围与开关](X:/python-code/Muse-multiple/muse-switcher-main/muse-switcher-main/README.md:36) · [保存实现](X:/python-code/Muse-multiple/muse-switcher-main/muse-switcher-main/background.js:322)
+**账号管理。** 用户自行登录，主动保存、命名或更新档案。默认采集 Muse 域下可读 Cookie（含 HttpOnly）和所选标签当前来源的 Web Storage；可选 Meta 域需额外权限。IndexedDB 快照与切换时清除是两个独立选项，均默认关闭。见 `README.md:36`、`background.js:322`。
 
-**切换与保留。** 切换先清除目标域范围的现有状态，再恢复选中的快照并重载一个标签页。其他同一资料里的标签页共享 Cookie，可能在后续请求中使用切换后的身份。代码没有在切换前自动保存离开的账号，也没有用认证结果确认登录恢复成功。续期后的最新状态需要手动覆盖旧档案。无 Muse 标签页时，代码新建标签页后提前返回，仅已恢复的 Cookie 可用。保存时记录了来源域，恢复代码将 Web Storage 写入当前找到的标签页，未比对保存的来源域。若保存和恢复落在 `muse.ai`、`auth.muse.ai` 两个不同来源，恢复的数据可能无法在预期页面使用。默认不清除 IndexedDB 也会留下前一账号的站点数据库。启用快照时仍有序列化和兼容性边界，例如 Blob 或 File 无法无损还原。 [找标签、采集来源与切换](X:/python-code/Muse-multiple/muse-switcher-main/muse-switcher-main/background.js:284) · [档案更新与清空](X:/python-code/Muse-multiple/muse-switcher-main/muse-switcher-main/background.js:441)
-**何时仍需登录。** 如果快照不完整、Cookie恢复失败、站点要求重新验证，或目标标签缺失且对应origin存储无法恢复，应回到站点正常登录流程。Switcher README把设备绑定列为可能解释，这只是项目说明，并非已核实的服务端规则；快照恢复不等于认证成功。 [README说明](X:/python-code/Muse-multiple/muse-switcher-main/muse-switcher-main/README.md:62-74)
+**切换与保留。** 扩展清除目标域原状态、恢复快照并重载一个标签。同一资料的其他标签共享 Cookie；切换前不自动保存离开的账号，也不确认恢复后的认证结果。续期后的状态需手动更新。没有 Muse 标签时，新建标签后提前返回，仅已恢复的 Cookie 可用。
+
+保存时记录来源，恢复 Web Storage 时未核对来源；`muse.ai` 与 `auth.muse.ai` 不可互换。默认不清除 IndexedDB 可能留下旧账号数据；启用快照也不保证无损还原 Blob/File。见 `background.js:284`、`:441`。
+
+**何时仍需登录。** 快照不完整、存储恢复失败或站点要求验证时，应回原页正常登录。`README.md:62` 将设备绑定列为可能解释，不是已核实的服务端规则；快照恢复不等于认证成功。
 
 ## rust-anything：Rust工程实践参考
 
@@ -53,7 +64,7 @@
 
 已实际使用CodeGraph 0.9.7为`muse2api-main/muse2api-main/`初始化并索引：53个扫描文件、1,587节点、3,365边；数据库3,334,144字节，`pendingChanges=0`。项目含Python、JavaScript和YAML，索引留在本地且被根`.gitignore`排除。查询`MuseEngine`定位`engine.py:313`、`chat_completions`定位`app.py:1629`；查询`_account_operation`得到5个调用点及5类被调资源。CodeGraph关系图用于定位与导航，结论再对照源码阅读；它不运行服务、不证明Muse登录/授权，也不自动验证行为。
 
-可复用命令（均针对真实嵌套源码目录）：
+仅在另有本地参考源码和索引时，在含下列目录的工作区运行；普通克隆无需执行：
 
 ```powershell
 codegraph status --json .\muse2api-main\muse2api-main
@@ -79,9 +90,9 @@ codegraph files --path .\muse2api-main\muse2api-main --filter tests --format gro
 | P0 | 关闭一个 WebView 后重建，退出工作台并重新打开，重启系统，再从旧安装包升级 | 分别记录是否重载、是否仍登录和实际账号身份。能区分仅内存里的页面状态、浏览资料中的持久化状态和系统重启后的实际结果 |
 | P0 | 在 A 中显式退出并另测在应用内移除 A，再添加 A | B 仍正常，A 的账号元数据与浏览资料按对应操作预期处理。退出 A 应引导正常重登，移除后重新添加 A 应视为新资料。若服务端存在联动撤销，记录实际影响 |
 | P0 | 真实会话过期或站点要求重新认证；对照断网或页面加载失败 | 仅在当前账号提示需要重新验证。断网单独显示可重试的加载错误。不会覆盖、清除或替换其他账号的资料 |
-| P1 | 2、5、10 个账号，分别测热切换、冷恢复、并排及长时间闲置 | 记录内存、磁盘与切换延迟，确定驻留上限。目标平台验收通过后再给出账号容量建议 |
+| P1 | 2、5、10 个账号的热切换、冷恢复、并排及长时间闲置 | [Windows 合成测量](specs/verifications/e16-webview2-prewarm.md)仅覆盖本地页内存和切换 IPC，支持最多两个用户主动申请的未用空白预热槽；不是账号总量上限。真实 Muse 资源和长时容量另测 |
 
-验收先验证“每个账号只需在其本地资料里完成一次正常登录，之后有效会话可跨切换和重启继续使用”。真实账号的服务端失效、强制验证和跨运行时差异分别记录。源码静态检查可在工作区根目录运行下面的 CodeGraph 查询，确认相关符号仍存在。此检查不覆盖真实登录。
+验收时，分别记录热切换、重建、应用重启后的真实账号身份与服务端会话是否仍有效。不要把“无需重复登录”预填为通过。下面是参考源码的静态导航命令，需另备相应源码和索引，不访问 Muse、也不验证登录。
 
 ```powershell
 codegraph status --json .\muse2api-main\muse2api-main

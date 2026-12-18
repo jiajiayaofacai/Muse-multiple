@@ -2,11 +2,12 @@
 type: spike-report
 context: User-approved evaluation only; Windows same-host authentication; no production dependency patch applied
 status: partially-answered-not-ready-for-integration
+as_of: '2026-11-23'
 ---
 
 # Spike: M0 同宿主 child 认证与原生关闭
 
-**后续更正（2026-11-23）：本报告只记录通用新窗口实验，不能证明Muse普通登录依赖popup。** 用户已说明电话/邮箱、验证码及可选两步验证都在原网页；本代理核对了官方初始页，完整流程未实测。底层补丁研究暂停，以[当前登录基线](../../verifications/MUSE-LOGIN-BASELINE.md)为准；下文原实验结果与失败记录保留。
+**历史实验，2026-11-23。** 本文的状态、Deny 约束和末尾建议仅指这次 Wry 副本实验。普通登录由用户在原页完成，见[网页登录基线](../../verifications/MUSE-LOGIN-BASELINE.md)。连接器另经 [Tauri 副本验证](SPIKE-tauri-connector.md)后获准[接入正式工程](../../verifications/CONNECTOR-PRODUCTION-RESULTS.md)。以下失败和哈希保留，不作为最新版本或真实认证证据。
 
 ## Question
 
@@ -128,7 +129,7 @@ CLOSED id=8 account=0 count=1
 - 工作台标签视觉/焦点/DPI切换、热切换认证保护、持久化重启、崩溃恢复、安装升级。
 - 原生接管完成通知没有在本实验扩展，不能由页面ready或合成成功推断该API已经存在。
 
-## Recommendation
+## 当时的建议（正式接入前）
 
 **不应用当前实验补丁，不解除M0闸门。** 建议用户批准下一轮“固定版本Tauri副本实验”：先定位创建失败，补齐精确child、关闭通知和接管失败回报，再跑集成矩阵。报告通过后再单独批准正式集成。
 

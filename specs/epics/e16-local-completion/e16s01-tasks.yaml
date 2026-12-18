@@ -1,0 +1,106 @@
+type: implementation-status
+context: E16 follow-up verified in the current isolated worktree; real Muse, physical two-device and installer acceptance remain outstanding
+updated_at: "2026-12-15"
+story: e16s01
+base_commit: c6e0e34479c72fde63d96cc03db7e6ffe765e9a9
+product_commit: 25e3f549406cbbeaeb6014251ecffc5b97de989b
+status: local-implementation-gates-passed-real-acceptance-pending-objective-incomplete
+report: specs/verifications/e16-local-completion.md
+verification_policy: evidence-is-per-commit; current-worktree-gates-recorded-separately-from-commit-history
+tasks:
+  - id: lifecycle
+    status: passing-synthetic
+    risk: P0
+    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    verify: "npm run test:coverage; cargo test --locked; scratch native-probe.cjs"
+    unverified: real-Muse-drafts-and-rebuild-restart-login
+  - id: delivery-recovery
+    status: passing-synthetic
+    risk: P0
+    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    verify: "npm run test:sites; npm run test:coverage; cargo test --locked; scratch native-probe.cjs"
+    unverified: real-Muse-DOM-and-server-recovery
+  - id: local-task-approval
+    status: passing-synthetic
+    risk: P0
+    evidence_commit: 72bab50e5269d46ff91b7b8767ddc1b54102773d
+    verify: "npm run test:coverage; cargo test --offline --locked; native-probe.cjs on dedicated scratch"
+    module_tests: 43
+    boundary: runtime-only; unknown-never-resubmitted; approved-timer-keeps-running-when-route-hidden
+    current_change: owner-and-task-bound-readonly-recovery; expired-request-results-discarded
+  - id: process-exit-scheduling
+    status: out-of-current-scope-by-explicit-user-choice
+    risk: P0
+    decision: 保留仅运行时执行
+    boundary: no-service-or-scheduled-task-installed; tray-hide-is-not-process-exit
+  - id: encrypted-workdata
+    status: passing-synthetic-same-machine
+    risk: P0
+    security: high
+    evidence_commit: 72bab50e5269d46ff91b7b8767ddc1b54102773d
+    same_machine_empty_profile_checks: 5
+    verify: "npm run test:coverage; cargo test --offline --locked; native-workdata-probe.cjs"
+    boundary: selected-organization-favorites-groups; no-login-material
+    unverified: physical-two-device-acceptance
+  - id: encrypted-login-migration
+    status: not-implemented-in-current-worktree
+    risk: P0
+    boundary: no-cookie-web-storage-indexeddb-or-profile-extraction-transfer-or-replay; new-device-login-remains-on-original-page
+    unverified: any-cross-device-authentication-recovery
+  - id: measured-pool
+    status: passing-synthetic
+    risk: P1
+    evidence_commit: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
+    verify: "node tests/e2e/native-pool-probe.cjs (dedicated empty scratch WebView2)"
+    evidence: specs/verifications/e16-webview2-prewarm.md
+  - id: unified-ui
+    status: passing-synthetic
+    risk: P1
+    implementation_commit: 7295472db2063ff2aea87635129e5a67a9a3d2d4
+    last_verification_commit: 702c4daff22f82f4c42cb5ecca1c3f7ee6d76c36
+    verify: "npm run build; node --test tests/e2e/ui-theme.test.cjs tests/e2e/ui-routes.test.cjs"
+    boundary: built-shell-with-mocked-IPC; not-real-native-visual-or-accessibility-certification
+  - id: account-probe-profile
+    status: passing-synthetic
+    evidence_commit: 8cdaf8d4040c8c9d576bbc9e41915f3f70ecb176
+    red_commits: [f023117, e42fa1f, fdbae32]
+    passing: {vitest: 333, sites: 61, account_probe_sites: 19, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23}
+    verify: account-probe.test.cjs; workspace.test.ts; scratch native-probe.cjs
+    boundary: current-agent-fields-only; no-reauth-from-persisted-profile
+    unverified: real-Muse-agent-field-availability
+  - id: manual-rename-during-probe
+    status: passing-synthetic
+    red_commit: 21e70fa
+    evidence_commit: 9842af1d299b887e066692111938fcfdd2d8e1d9
+    verify: cargo test --offline --locked --lib manual_rename_during_probe
+    boundary: later-manual-name-preserved; valid-avatar-updated-independently
+  - id: source-sync
+    status: completed
+    evidence: fast-forward push and ls-remote confirmed 25e3f549406cbbeaeb6014251ecffc5b97de989b on 2026-12-14; test RED history retained
+  - id: sidebar-known-values-and-tray-recovery
+    status: passing-synthetic-real-login-unverified
+    evidence_commit: b78df9ac4a003962d7e80d88ffaadb1f8a07a339
+    red_commit: 9158c06
+    passing: {vitest: 335, sites: 61, connectors: 4, edge: 11, rust: 113, scratch_webview2: 23, synthetic_profile_reopen: two-launch-paths}
+    tray: red-before-fix-show-false; green-after-fix-show-true-exit-true
+    release: independent-exe-open-default-profile-hash-verified
+    unverified: real-Muse-session-validity-and-reuse
+    boundary: no-merge-or-publish; current-PR-CI-not-rechecked
+  - id: singleton-wake
+    status: passing-synthetic-release-opened-real-Muse-full-restart-unverified
+    evidence_commit: 25e3f549406cbbeaeb6014251ecffc5b97de989b
+    red_commit: 976569f
+    regression: b78df9a-source-build-duplicate-did-not-handoff; three-windows-powershell-51-rounds-passed
+    passing: {rust: 115, windows_singleton: 3, multi_webview_handles: 2, scratch_webview2: 23, vitest: 335, sites: 61, connectors: 4, edge: 11}
+    builds: fmt-clippy-test-debug-and-independent-release-passed
+    release: 25e3f54-independent-EXE-13201408-bytes-SHA256-EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E
+    release_open: default-data-visible-responding-same-pid-hwnd-relaunch-duplicate-exit-zero-CDP-9224-not-listening; diagnostic-process-stopped-after-check
+    boundary: live-process-window-reuse-only; no-cookie-token-profile-extraction-or-replay; real-Muse-complete-exit-restart-still-unverified
+  - id: delivery
+    status: product-delivered-real-muse-session-unverified
+    risk: P0
+    verify: "25e3f54 independent Release default-profile startup and duplicate-launch window reuse; real-Muse full-exit login remains unverified"
+    boundary: no-merge-or-publish; earlier MSI not-signed-or-installed
+    release_verified: 25e3f54-independent-EXE-13201408-bytes-SHA256-EF418703464D82E620B7B4CA83F1209416FEBC2419A1CE951B1B5454EDBEE94E-visible-responding-same-window-relaunch-debug-closed
+    tray_verification: b78df9a-get-window-restored-true; 25e3f54-two-webview-handles-preserved-after-relaunch-show-restored-exit-terminated
+    unverified: real-Muse-session-validity-after-complete-exit-and-reuse; physical-two-device-acceptance; MSI-install-upgrade

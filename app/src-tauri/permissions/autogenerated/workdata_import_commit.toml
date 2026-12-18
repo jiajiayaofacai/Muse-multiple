@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workdata-import-commit"
+description = "Enables the workdata_import_commit command without any pre-configured scope."
+commands.allow = ["workdata_import_commit"]
+
+[[permission]]
+identifier = "deny-workdata-import-commit"
+description = "Denies the workdata_import_commit command without any pre-configured scope."
+commands.deny = ["workdata_import_commit"]
