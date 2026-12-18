@@ -1295,12 +1295,23 @@ mod tests {
             display_name: Some("旧名".into()),
             avatar_data_url: Some(PNG.into()),
         });
+        registry.begin_quota_probe(A, T, B).unwrap();
         let account_before = serde_json::to_value(&registry.snapshot.accounts[0]).unwrap();
         registry.begin_session_probe(A, T, U).unwrap();
         assert!(registry.complete_session_probe(
             A,
             T,
             session_receipt(U, "reauthRequired", "session-unauthorized")
+        ));
+        assert!(!registry.complete_quota_probe(
+            A,
+            T,
+            crate::browser::quota::QuotaProbeResult {
+                nonce: B.into(),
+                state: "available",
+                remaining_percent: Some(37),
+                safe_message: None,
+            }
         ));
         let state = runtime(&registry, A);
         assert_eq!(state.session_status, "reauthRequired");
