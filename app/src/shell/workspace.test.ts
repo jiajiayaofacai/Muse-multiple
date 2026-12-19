@@ -19,7 +19,9 @@ const runtime = vi.hoisted(() => ({
   creativeTask: vi.fn(),
   saveCreativeResult: vi.fn(),
   taskHistory: vi.fn(),
+  auditEvents: [] as Array<{ action: string; outcome: string }>,
 }));
+
 vi.mock('../bridge/native', () => ({
   NativeBridge: class {
     available = runtime.available;
@@ -41,6 +43,8 @@ vi.mock('../bridge/native', () => ({
       if (runtime.layoutError) throw runtime.layoutError;
     };
     dispose = vi.fn();
+    recordAuditAction = async (action: string, outcome: string) => { runtime.auditEvents.push({ action, outcome }); };
+    auditSnapshot = async () => [];
     taskHistory = runtime.taskHistory;
     generateImage = runtime.generateImage;
     generateVideo = runtime.generateVideo;
@@ -116,6 +120,7 @@ beforeEach(() => {
   runtime.snapshot = null;
   runtime.receive = null;
   runtime.actions = [];
+  runtime.auditEvents = [];
   runtime.failActions = [];
   runtime.actionError = null;
   runtime.layoutError = null;
@@ -193,6 +198,13 @@ describe('工作台壳状态与路由', () => {
     runtime.receive?.({ ...runtime.snapshot!, revision: 10, accounts: runtime.snapshot!.accounts.filter(account => account.id !== 'a') });
     expect(root.querySelector('.page-view h1')?.textContent).toBe('首页');
     expect(root.querySelector('.account-row[data-id="a"]')).toBeNull();
+  });
+
+  it('记录用户触发的界面操作而不带入操作值', async () => {
+    await mount(true);
+    click(root, '.top-actions [data-action="dashboard"]');
+    await settle();
+    expect(runtime.auditEvents).toEqual([{ action: 'ui:dashboard', outcome: 'requested' }]);
   });
 
   it('原生连接失败时停用操作并显示安全错误', async () => {
