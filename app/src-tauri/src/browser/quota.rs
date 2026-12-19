@@ -67,7 +67,7 @@ pub(super) fn parse_fields(state: &str, remaining: &str, code: &str) -> Option<A
     } else {
         if !matches!(
             code,
-            "timeout" | "reauth" | "unsupported" | "network" | "quota"
+            "timeout" | "native_timeout" | "reauth" | "unsupported" | "network" | "quota"
         ) {
             return None;
         }
@@ -133,7 +133,8 @@ pub(super) fn switch_highest(app: &AppHandle) -> Result<(), AppError> {
 
 pub(super) fn unknown(code: &str) -> AccountQuota {
     let safe_message = match code {
-        "timeout" => "额度查询超时；不会据此判断账号已退出",
+        "timeout" => "页面额度探测超时；不会据此判断账号已退出",
+        "native_timeout" => "原生 25 秒未收到额度页面回执；不会据此判断账号已退出",
         "reauth" => "Muse 要求重新认证；请在该账号页面完成登录",
         "unsupported" => "当前 Muse 页面没有可识别的额度数据",
         _ => "额度查询失败；网络错误不代表账号已退出",
@@ -195,6 +196,8 @@ mod tests {
                 .as_deref()
                 .is_some_and(|message| message.contains("不会据此判断账号已退出"))
         );
+        let native_timeout = unknown("native_timeout");
+        assert!(native_timeout.safe_message.unwrap().contains("25 秒"));
     }
     #[test]
     fn only_fresh_known_positive_or_unlimited_quota_is_switchable() {

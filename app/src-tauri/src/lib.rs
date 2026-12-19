@@ -81,6 +81,38 @@ async fn workspace_layout_begin(
     browser::begin_layout(&app)
 }
 
+#[tauri::command]
+async fn audit_user_action(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    request: browser::AuditRequest,
+) -> Result<browser::AuditRecord, browser::AppError> {
+    authorize(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || browser::record_audit_action(&app, request))
+        .await
+        .map_err(|_| browser::AppError::new("audit_worker_unavailable", "无法写入本机操作审计"))?
+}
+
+#[tauri::command]
+async fn audit_snapshot(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+) -> Result<browser::AuditSnapshot, browser::AppError> {
+    authorize(&webview)?;
+    Ok(browser::audit_snapshot(&app))
+}
+
+#[tauri::command]
+async fn audit_clear(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+) -> Result<browser::AuditSnapshot, browser::AppError> {
+    authorize(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || browser::clear_audit(&app))
+        .await
+        .map_err(|_| browser::AppError::new("audit_worker_unavailable", "无法删除本机操作审计"))?
+}
+
 fn restore_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_window("shell") {
         let _ = window.show();
@@ -108,7 +140,18 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => restore_window(app),
-            "exit" => app.exit(0),
+            "exit" => {
+                let _ = browser::record_audit_action(
+                    app,
+                    browser::AuditRequest {
+                        action: "ui:tray-exit".into(),
+                        outcome: browser::AuditOutcome::Requested,
+                        error_code: None,
+                        account_index: None,
+                    },
+                );
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -206,6 +249,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace_snapshot,
+            audit_user_action,
+            audit_snapshot,
+            audit_clear,
             workspace_action,
             workspace_layout,
             workspace_layout_begin,

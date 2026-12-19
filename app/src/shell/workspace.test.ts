@@ -20,15 +20,36 @@ const runtime = vi.hoisted(() => ({
   saveCreativeResult: vi.fn(),
   taskHistory: vi.fn(),
   auditEvents: [] as Array<{ action: string; outcome: string }>,
+  auditSnapshot: { available: true, records: [] as Array<{ sequence: number; timestamp: number; action: string; outcome: string }> },
+  clearAuditCalls: 0,
+  delayQuotaResults: false,
+  quotaStartStates: [] as Array<string | null>,
 }));
 
 vi.mock('../bridge/native', () => ({
   NativeBridge: class {
     available = runtime.available;
+    enableAudit = vi.fn();
     action = async (action: WorkspaceAction) => {
       runtime.actions.push(action);
       if (runtime.actionError) throw runtime.actionError;
       if (runtime.failActions.includes(action.type)) throw { code: 'session_probe_busy', safeMessage: '此账号已有会话检查进行中' };
+      if (action.type === 'refreshQuota' && runtime.delayQuotaResults) {
+        runtime.quotaStartStates.push(runtime.snapshot!.runtimes.find(item => item.accountId === 'a')?.quota?.state ?? null);
+        const next = { ...runtime.snapshot!, revision: runtime.snapshot!.revision + 1,
+          runtimes: runtime.snapshot!.runtimes.map(item => item.accountId === action.accountId
+            ? { ...item, quota: { state: 'checking' as const, remainingPercent: null, checkedAt: null, safeMessage: null } } : item) };
+        runtime.snapshot = next;
+        runtime.receive?.(next);
+        setTimeout(() => {
+          const settled = { ...runtime.snapshot!, revision: runtime.snapshot!.revision + 1,
+            runtimes: runtime.snapshot!.runtimes.map(item => item.accountId === action.accountId
+              ? { ...item, quota: { state: 'available' as const, remainingPercent: 42, checkedAt: Date.now(), safeMessage: null } } : item) };
+          runtime.snapshot = settled;
+          runtime.receive?.(settled);
+        }, 50);
+        return next;
+      }
       const next = { ...runtime.snapshot!, revision: runtime.snapshot!.revision + 1 };
       runtime.snapshot = next;
       return next;
@@ -43,8 +64,18 @@ vi.mock('../bridge/native', () => ({
       if (runtime.layoutError) throw runtime.layoutError;
     };
     dispose = vi.fn();
-    recordAuditAction = async (action: string, outcome: string) => { runtime.auditEvents.push({ action, outcome }); };
-    auditSnapshot = async () => [];
+    recordAuditAction = async (action: string, outcome: string) => {
+      const record = { sequence: runtime.auditEvents.length + 1, timestamp: Date.now(), action, outcome };
+      runtime.auditEvents.push({ action, outcome });
+      runtime.auditSnapshot.records.push(record);
+      return record;
+    };
+    auditSnapshot = async () => runtime.auditSnapshot;
+    clearAudit = async () => {
+      runtime.clearAuditCalls++;
+      runtime.auditSnapshot = { available: true, records: [{ sequence: 1, timestamp: Date.now(), action: 'ui:audit-delete', outcome: 'succeeded' }] };
+      return runtime.auditSnapshot;
+    };
     taskHistory = runtime.taskHistory;
     generateImage = runtime.generateImage;
     generateVideo = runtime.generateVideo;
@@ -121,6 +152,10 @@ beforeEach(() => {
   runtime.receive = null;
   runtime.actions = [];
   runtime.auditEvents = [];
+  runtime.auditSnapshot = { available: true, records: [] };
+  runtime.clearAuditCalls = 0;
+  runtime.delayQuotaResults = false;
+  runtime.quotaStartStates = [];
   runtime.failActions = [];
   runtime.actionError = null;
   runtime.layoutError = null;
@@ -207,6 +242,22 @@ describe('工作台壳状态与路由', () => {
     expect(runtime.auditEvents).toEqual([{ action: 'ui:dashboard', outcome: 'requested' }]);
   });
 
+  it('控制台隐藏仅影响当前显示；明确删除才清除持久日志并保留删除记录', async () => {
+    runtime.auditSnapshot.records = [{ sequence: 1, timestamp: Date.now(), action: 'workspace:open-muse', outcome: 'succeeded' }];
+    await mount(true);
+    click(root, '.top-actions [data-action="console"]');
+    await settle();
+    expect(root.querySelector('.logs')?.textContent).toContain('workspace:open-muse');
+    click(root, '.console [data-action="clear-console"]');
+    await settle();
+    expect(runtime.clearAuditCalls).toBe(0);
+    expect(runtime.auditSnapshot.records.some(item => item.action === 'workspace:open-muse')).toBe(true);
+    click(root, '.console [data-action="delete-audit-log"]');
+    await settle();
+    expect(runtime.clearAuditCalls).toBe(1);
+    expect(runtime.auditSnapshot.records.map(item => item.action)).toEqual(['ui:audit-delete']);
+    expect(root.querySelector('.logs')?.textContent).toContain('ui:audit-delete');
+  });
   it('原生连接失败时停用操作并显示安全错误', async () => {
     runtime.available = true;
     runtime.connectError = { safeMessage: '模拟连接失败' };
@@ -452,13 +503,36 @@ describe('工作台活动标签与账号菜单', () => {
     expect(runtime.snapshot!.accounts[0].name).toBe(email);
   });
 
-  it('仪表盘批量刷新只查询已打开且就绪的 Muse 主标签', async () => {
+  it('仪表盘批量刷新等待每个账号的额度回执后才启动下一个', async () => {
+    await mount(true);
+    const snapshot = { ...baseSnapshot(), revision: runtime.snapshot!.revision + 1 };
+    snapshot.tabs = [
+      { id: 'tab-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: 'tab-b', accountId: 'b', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
+    ];
+    snapshot.runtimes = [
+      { accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'tab-a', protectionReasons: [] },
+      { accountId: 'b', lifecycle: 'background', sessionStatus: 'unknown', activeTabId: 'tab-b', protectionReasons: [] },
+    ];
+    runtime.snapshot = snapshot;
+    runtime.delayQuotaResults = true;
+    runtime.receive?.(snapshot);
+    click(root, '.top-actions [data-action="dashboard"]');
+    await settle();
+    click(root, '[data-action="refresh-all-quotas"]');
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(runtime.quotaStartStates[0]).toBe(null);
+    expect(runtime.quotaStartStates[1]).toBe('available');
+    expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('全部成功');
+  });
+
+  it('批量额度刷新只触及就绪账号，失败后继续并按终态显示失败', async () => {
     await mount(true);
     const snapshot = { ...baseSnapshot(), revision: runtime.snapshot!.revision + 1 };
     snapshot.accounts.push({ id: 'c', name: 'C', note: '', lastUsedAt: 0 });
     snapshot.tabs = [
       { id: 'tab-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
-      { id: 'tab-b', accountId: 'b', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/thread/new', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: 'tab-b', accountId: 'b', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
     ];
     snapshot.runtimes = [
       { accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'tab-a', protectionReasons: [] },
@@ -469,23 +543,13 @@ describe('工作台活动标签与账号菜单', () => {
     runtime.receive?.(snapshot);
     click(root, '.top-actions [data-action="dashboard"]');
     await settle();
-
-    const button = root.querySelector<HTMLButtonElement>('[data-action="refresh-all-quotas"]');
-    expect(button).not.toBeNull();
-    button?.click();
-    await settle();
-
+    runtime.failActions = ['refreshQuota'];
+    click(root, '[data-action="refresh-all-quotas"]');
+    await vi.waitFor(() => expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('2 个结果失败'));
     expect(runtime.actions).toEqual([
       { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
       { type: 'refreshQuota', accountId: 'b', tabId: 'tab-b' },
     ]);
-    expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('2');
-
-    runtime.failActions = ['refreshQuota'];
-    click(root, '[data-action="refresh-all-quotas"]');
-    await settle();
-    expect(runtime.actions).toHaveLength(4);
-    expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('2 个未能发出');
   });
 
   it('从账号菜单探测：侧栏只展示持久资料和额度，诊断仍在独立反馈区', async () => {

@@ -169,3 +169,12 @@ context: E16 account editing, agent profile persistence and page lifecycle; earl
 - 原 Bash 通道 host RPC 超时，备用 Windows CLI 仅允许项目内路径，因此从 c6e0e34 新建 target/worktrees/local-completion，保留原树与运行中的界面。
 - 本轮结果：已接入关闭/活动保护、保持活动、逐任务预授权、单成员确认投递、持久化只读原任务恢复、双槽预热及签名加密工作数据迁移。Cookie-only 草稿未接线且已移除；完整跨设备认证迁移仍未实现，验证码手动。运行期队列不改为后台服务。
 - 最终合成门禁：266 Vitest（87.27%/80.50%，原门槛各 80%）、46 站点、4 连接器、2 Edge、98 Rust、fmt/Clippy/typecheck/lint/build/Debug；原生 scratch 23、工作数据同机双档案 5 以及 0/2/5/10 预热复测通过。移除只被自身测试引用的 TypeScript 加密试验；正式加密在 Rust。一轮只读审查的两项 P2 均先红灯复现、修复后全套复测。详见 `specs/verifications/e16-local-completion.md`。
+
+## 本轮影响：本机操作审计与探测结果持久化（2026-12-18）
+
+- Target：新增受限 action-audit store 与 `audit_user_action` / `audit_snapshot` / `audit_clear` 命令；前端 `NativeBridge`、工作台事件委托和控制台；记录窗口关闭/托盘退出用户请求；会话/资料/额度探测回执与超时；批量额度刷新等待单个回执后再继续。
+- Dependents：`BrowserState` 初始化和存储目录，`storage::save_atomic` 路径安全，Tauri shell authorization，所有 `NativeBridge` 命令使用方、窗口关闭回调及控制台事件展示。`accounts.json`、Profile、Cookie/token 迁移与网页登录逻辑不变。
+- Audit fields：动作静态代码、阶段/结果、单调序号、时间戳、受限错误码。禁止记录动作参数、控件值、账号标识/名称、URL、提示词/消息、路径、响应内容和认证材料。按容量上限保留最近记录，损坏文件不覆盖；控制台隐藏仅影响显示，确认删除仅重置 action-audit 文件并保留删除结果记录。
+- Probe changes：持久记录发起、成功回执、页面 timeout/unsupported/network/reauth，以及区分页面超时与原生 quota 25 秒 deadline 的错误码；批量额度请求按账号串行等待结果并在失败后继续。unknown 不推断会话失效，也不自动切号或重试网页请求。
+- Risk: High — 审计覆盖面和敏感数据泄露风险跨越所有 UI/native command；探测回执 nonce 和延迟结果关联账号/tab。先验证拒绝日志值/密钥、磁盘损坏保留、滚动上限、重复/迟到回执与账号/标签归属。
+- Verification：Rust 存储和回执单元测试；TS bridge/UI 事件、审计错误可见、控制台回读；覆盖成功、超时、部分失败与串行批量探测的合成页面；全量前端及 Rust 门禁和 Release 构建。

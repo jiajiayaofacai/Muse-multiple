@@ -36,6 +36,9 @@ fn main() {
             "workdata_preview",
             "workdata_import_confirm",
             "workdata_import_commit",
+            "audit_user_action",
+            "audit_snapshot",
+            "audit_clear",
         ]),
     ))
     .expect("Tauri build configuration must be valid");

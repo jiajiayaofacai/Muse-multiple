@@ -1,5 +1,5 @@
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
-import { NativeBridge, safeError } from '../bridge/native';
+import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
 import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaRefreshTargets } from '../features/workspace-state';
 import { accountAvatar, dashboardPage, homePage, settingsPage } from '../features/pages';
@@ -35,6 +35,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let layoutNotice: string | null = null;
   let clearedThrough = -1;
   let consoleLevel = 'all';
+  let clearedAuditThrough = -1;
+  let auditAvailable = true;
+  let auditRecords: AuditRecord[] = [];
   let lastAddressTab: string | null = null;
   let openingDialog = false;
   let returnFocus: HTMLElement | null = null;
@@ -62,7 +65,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         <div class="account-notice connection-banner" role="status" aria-live="polite" hidden></div>
         <div class="native-slot" data-testid="native-slot"><div class="slot-placeholder"></div></div>
       </section>
-      <section id="workspace-console" class="console" aria-label="工作台控制台" hidden><header class="console-head"><strong>${icon('terminal')}控制台</strong><span>仅显示原生安全诊断</span><div class="console-tools"><label>级别 <select aria-label="筛选诊断级别"><option value="all">全部</option><option value="error">错误</option><option value="warn">警告</option><option value="info">信息</option></select></label><button class="text-button" data-action="clear-console">清空视图</button><button class="icon-button" data-action="console" aria-label="收起控制台">${icon('close')}</button></div></header><div class="logs" role="log" aria-live="off"></div><footer>最多显示最近 200 条 · 清空仅影响当前视图，不删除原生记录</footer></section>
+      <section id="workspace-console" class="console" aria-label="工作台控制台" hidden><header class="console-head"><strong>${icon('terminal')}控制台</strong><span>仅显示原生安全诊断与脱敏操作审计</span><div class="console-tools"><label>级别 <select aria-label="筛选诊断级别"><option value="all">全部</option><option value="error">错误</option><option value="warn">警告</option><option value="info">信息</option></select></label><button class="text-button" data-action="clear-console">隐藏当前显示</button><button class="text-button" data-action="delete-audit-log">删除持久日志</button><button class="icon-button" data-action="console" aria-label="收起控制台">${icon('close')}</button></div></header><div class="logs" role="log" aria-live="off"></div><footer>持久日志：应用数据目录/m0-verification/action-audit.json · 隐藏只影响当前视图；删除会保留删除动作记录</footer></section>
     </main></div><dialog class="workspace-dialog" aria-labelledby="dialog-title"></dialog>`;
 
   const find = <T extends HTMLElement = HTMLElement>(selector: string): T => {
@@ -144,6 +147,37 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (disposed) return;
     errorBanner.querySelector('span')!.textContent = safeError(error);
     errorBanner.hidden = false;
+  }
+  async function recordAudit(action: string, outcome: AuditOutcome = 'requested', errorCode?: string): Promise<void> {
+    if (!bridge.available) return;
+    try {
+      const record = await bridge.recordAuditAction(action, outcome, errorCode);
+      if (record && typeof record.sequence === 'number') auditRecords = [...auditRecords, record].slice(-5000);
+      auditAvailable = true;
+      if (consoleOpen) renderConsole();
+    } catch (error) {
+      auditAvailable = false;
+      showError(error);
+      if (consoleOpen) renderConsole();
+    }
+  }
+
+  async function loadAudit(): Promise<void> {
+    if (!bridge.available) return;
+    try {
+      const result = await bridge.auditSnapshot();
+      if (Array.isArray(result)) {
+        auditRecords = [];
+        auditAvailable = true;
+      } else {
+        auditRecords = result.records ?? [];
+        auditAvailable = result.available;
+      }
+      if (!auditAvailable) showError({ safeMessage: '本机操作审计不可用；请查看控制台诊断，后续操作不会伪造成功。' });
+    } catch (error) {
+      auditAvailable = false;
+      showError(error);
+    }
   }
   function showLayoutError(error: unknown): void {
     if (disposed) return;
@@ -255,9 +289,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
 
   function renderConsole(): void {
     const diagnostics = (snapshot?.diagnostics ?? []).filter(item => item.id > clearedThrough && (consoleLevel === 'all' || item.level === consoleLevel)).slice(-200);
-    const rows = diagnostics.map(item => `<div class="log-row ${esc(item.level)}"><time>${esc(new Date(item.timestamp).toLocaleTimeString('zh-CN', { hour12: false }))}</time><span class="log-level">${esc(item.level.toUpperCase())}</span><code>${esc(item.code)}</code><span>${esc(item.safeMessage)}</span></div>`);
+    const audit = auditRecords.filter(item => item.sequence > clearedAuditThrough && (consoleLevel === 'all' || (consoleLevel === 'error' && item.outcome === 'failed') || (consoleLevel === 'warn' && ['started', 'unknown'].includes(item.outcome)) || (consoleLevel === 'info' && ['requested', 'succeeded'].includes(item.outcome)))).slice(-200);
+    const rows: string[] = diagnostics.map(item => `<div class="log-row ${esc(item.level)}"><time>${esc(new Date(item.timestamp).toLocaleTimeString('zh-CN', { hour12: false }))}</time><span class="log-level">${esc(item.level.toUpperCase())}</span><code>${esc(item.code)}</code><span>${esc(item.safeMessage)}</span></div>`);
+    rows.push(...audit.map(item => `<div class="log-row ${item.outcome === 'failed' ? 'error' : 'info'}"><time>${esc(new Date(item.timestamp).toLocaleTimeString('zh-CN', { hour12: false }))}</time><span class="log-level">AUDIT</span><code>${esc(item.action)}</code><span>${esc(item.outcome)}${item.errorCode ? ` · ${esc(item.errorCode)}` : ''}${item.accountIndex ? ` · 账号序号 ${item.accountIndex}` : ''}</span></div>`));
+    if (!auditAvailable) rows.unshift('<div class="log-row error"><time>—</time><span class="log-level">ERROR</span><code>audit_log_unavailable</code><span>本机操作审计不可用；原文件已保留，后续操作不会伪造成功。</span></div>');
     if (layoutNotice) rows.push(`<div class="log-row warn"><time>—</time><span class="log-level">WARN</span><code>layout_rejected</code><span>${esc(layoutNotice)}</span></div>`);
-    logs.innerHTML = rows.length ? rows.join('') : '<p class="logs-empty">暂无符合条件的原生安全诊断。不会记录输入的地址、密码或验证码。</p>';
+    logs.innerHTML = rows.length ? rows.join('') : '<p class="logs-empty">暂无符合条件的原生安全诊断或脱敏操作审计。不会记录输入的地址、密码或验证码。</p>';
   }
 
   function render(): void {
@@ -424,11 +461,54 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (!selectedAccountId) return;
     await perform({ type: 'createTab', accountId: selectedAccountId, url });
   }
+  async function waitForProbeResult(accountId: string, tabId: string, kind: 'session' | 'profile' | 'quota'): Promise<void> {
+    const deadline = Date.now() + ({ session: 16_000, profile: 21_000, quota: 26_000 }[kind]);
+    while (!disposed && Date.now() < deadline) {
+      const runtime = snapshot?.runtimes.find(item => item.accountId === accountId);
+      if (!snapshot?.tabs.some(tab => tab.id === tabId && tab.accountId === accountId)) return;
+      const checking = kind === 'session' ? runtime?.sessionStatus === 'checking'
+        : kind === 'profile' ? runtime?.profileStatus === 'checking'
+          : runtime?.quota?.state === 'checking';
+      if (!checking) return;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  function probeErrorCode(accountId: string, kind: 'session' | 'profile' | 'quota'): string | undefined {
+    const runtime = snapshot?.runtimes.find(item => item.accountId === accountId);
+    if (!runtime) return 'not_found';
+    if (kind === 'session') {
+      if (runtime.sessionStatus === 'confirmed') return undefined;
+      if (runtime.sessionStatus === 'checking') return 'timeout';
+      if (runtime.sessionStatus === 'reauthRequired') return 'reauth';
+      if (runtime.probeMessage?.includes('超时')) return 'timeout';
+      if (runtime.probeMessage?.includes('网络')) return 'network';
+      return runtime.sessionStatus === 'unavailable' ? 'unsupported' : 'probe_failed';
+    }
+    if (kind === 'profile') {
+      if (runtime.profileStatus === 'available') return undefined;
+      if (runtime.profileStatus === 'checking') return 'timeout';
+      if (runtime.profileMessage?.includes('超时')) return 'timeout';
+      if (runtime.profileMessage?.includes('网络')) return 'network';
+      return runtime.profileStatus === 'missing' ? 'unsupported' : 'probe_failed';
+    }
+    const quota = runtime.quota;
+    if (!quota || quota.state === 'checking') return 'timeout';
+    if (quota.state !== 'unknown') return undefined;
+    const message = quota.safeMessage ?? '';
+    if (message.includes('原生 25 秒')) return 'native_timeout';
+    return message.includes('超时') ? 'timeout' : message.includes('重新认证') ? 'reauth' : message.includes('页面') ? 'unsupported' : 'network';
+  }
+
+  async function recordProbeResult(accountId: string, kind: 'session' | 'profile' | 'quota'): Promise<void> {
+    const code = probeErrorCode(accountId, kind);
+    await recordAudit(`probe:${kind}`, code ? 'failed' : 'succeeded', code);
+  }
 
   async function onClick(event: MouseEvent): Promise<void> {
     const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]');
     if (!button || button.disabled || !root.contains(button)) return;
     const action = button.dataset.action;
+    if (action && action !== 'delete-audit-log') void recordAudit(`ui:${action}`);
     if (action === 'home' || action === 'dashboard' || action === 'settings') return navigatePage(action);
     if (action === 'toggle-creative') { creativeExpanded = !creativeExpanded; renderSidebar(); return; }
     if (action === 'toggle-local-tools') { localToolsExpanded = !localToolsExpanded; renderSidebar(); return; }
@@ -446,6 +526,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         return;
       }
       await perform({ type: 'refreshQuota', accountId, tabId: tab.id });
+      await waitForProbeResult(accountId, tab.id, 'quota');
+      await recordProbeResult(accountId, 'quota');
       return;
     }
     if (action === 'switch-highest-quota') { await perform({ type: 'switchHighestQuotaAccount' }); return; }
@@ -457,8 +539,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       render();
       for (const target of targets) {
         const sent = await perform({ type: 'refreshQuota', ...target });
+        await waitForProbeResult(target.accountId, target.tabId, 'quota');
         dashboardQuotaRefresh.completed++;
-        if (!sent) dashboardQuotaRefresh.failed++;
+        if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh.failed++;
         if (!disposed) render();
       }
       dashboardQuotaRefresh.done = true;
@@ -500,7 +583,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
           { type: 'refreshQuota', accountId: id, tabId },
         ] as const) {
           await perform(probe);
-          // A confirmed logout makes profile and quota readings meaningless until the user signs in again.
+          const kind = probe.type === 'checkAccountSession' ? 'session' : probe.type === 'detectAccountProfile' ? 'profile' : 'quota';
+          await waitForProbeResult(id, tabId, kind);
+          await recordProbeResult(id, kind);
           if (probe.type === 'checkAccountSession' && snapshot?.runtimes.find(item => item.accountId === id)?.sessionStatus === 'reauthRequired') break;
         }
         accountFeedback(accountProbeMessage(snapshot, id) ?? `账号「${model.label}」：暂不能确认探测结果，请查看错误提示后重试。`);
@@ -554,8 +639,25 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     }
     if (action === 'clear-console') {
       clearedThrough = Math.max(clearedThrough, ...(snapshot?.diagnostics.map(item => item.id) ?? []));
+      clearedAuditThrough = Math.max(clearedAuditThrough, ...auditRecords.map(item => item.sequence));
       layoutNotice = null;
       renderConsole();
+      return;
+    }
+    if (action === 'delete-audit-log') {
+      if (!window.confirm('删除本机持久操作日志？账号资料、浏览资料和任务历史不受影响；删除动作会保留一条审计记录。')) return;
+      await recordAudit('ui:audit-delete', 'requested');
+      try {
+        const next = await bridge.clearAudit();
+        auditRecords = next.records ?? [];
+        clearedAuditThrough = -1;
+        auditAvailable = next.available;
+        renderConsole();
+      } catch (error) {
+        auditAvailable = false;
+        showError(error);
+        renderConsole();
+      }
       return;
     }
     if (action === 'toggle-accounts') { accountsExpanded = !accountsExpanded; renderSidebar(); return; }
@@ -731,6 +833,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       layout.initialize(await bridge.beginLayout());
       await layout.setVisible(false);
       await bridge.connect(receive);
+      bridge.enableAudit?.();
+      await loadAudit();
       ready = true;
       connection.hidden = true;
       connection.classList.add('connected');

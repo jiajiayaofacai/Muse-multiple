@@ -20,6 +20,7 @@ pub(super) struct BrowserState {
     pub operation: Mutex<()>,
     pub feature_store: Mutex<()>,
     pub api_diagnostic: Mutex<ApiDiagnostic>,
+    pub(super) audit: Mutex<Option<super::audit::AuditLog>>,
 }
 
 struct PendingAgentProfile {
@@ -918,6 +919,7 @@ mod tests {
             operation: Mutex::new(()),
             feature_store: Mutex::new(()),
             api_diagnostic: Mutex::new(ApiDiagnostic::default()),
+            audit: Mutex::new(None),
         }
     }
 
