@@ -7,10 +7,16 @@ import type { CollaborationGroup, GroupMessagePreview, GroupDeliveryPreview, Gro
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import type { WorkdataAccountMappingDto, WorkdataDeviceSummaryDto, WorkdataImportResultDto, WorkdataPairingResultDto, WorkdataPayloadDto, WorkdataPreviewDto } from '../../contracts/workdata-transfer';
 
+export type AuditOutcome = 'requested' | 'started' | 'succeeded' | 'failed' | 'unknown';
+export interface AuditRecord { sequence: number; timestamp: number; action: string; outcome: AuditOutcome; errorCode?: string | null; accountIndex?: number | null }
+export interface AuditSnapshot { available: boolean; records: AuditRecord[] }
+
 export class NativeBridge {
   readonly available = isTauri();
   private unlisten: UnlistenFn | undefined;
+  private auditing = false;
 
+  enableAudit(): void { this.auditing = true; }
   async connect(receive: (snapshot: WorkspaceSnapshot) => void): Promise<void> {
     if (!this.available) return;
     // Subscribe first: a slower initial command must not overwrite a newer event.
@@ -25,8 +31,50 @@ export class NativeBridge {
 
   async action(action: WorkspaceAction): Promise<WorkspaceSnapshot> {
     if (!this.available) throw new Error('native-runtime-unavailable');
-    return invoke<WorkspaceSnapshot>('workspace_action', { action });
+    const name = action.type.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+    return this.auditedInvoke(`workspace:${name}`, 'workspace_action', { action });
   }
+
+  async recordAuditAction(action: string, outcome: AuditOutcome, errorCode?: string, accountIndex?: number): Promise<AuditRecord> {
+    if (!this.available) throw new Error('native-runtime-unavailable');
+    const safeIndex = Number.isInteger(accountIndex) && accountIndex! >= 1 && accountIndex! <= 1000 ? accountIndex : null;
+    return invoke<AuditRecord>('audit_user_action', {
+      request: { action, outcome, errorCode: errorCode ?? null, accountIndex: safeIndex },
+    });
+  }
+
+  auditSnapshot(): Promise<AuditSnapshot> {
+    if (!this.available) return Promise.reject(new Error('native-runtime-unavailable'));
+    return invoke<AuditSnapshot>('audit_snapshot');
+  }
+
+  clearAudit(): Promise<AuditSnapshot> {
+    if (!this.available) return Promise.reject(new Error('native-runtime-unavailable'));
+    return invoke<AuditSnapshot>('audit_clear');
+  }
+
+  private async auditedInvoke<T>(action: string, command: string, args?: Record<string, unknown>): Promise<T> {
+    if (!this.auditing) return this.creativeInvoke<T>(command, args);
+    await this.recordAuditAction(action, 'requested');
+    let result: T;
+    try {
+      result = await this.creativeInvoke<T>(command, args);
+    } catch (error) {
+      await this.recordAuditAction(action, 'failed', auditErrorCode(error));
+      throw error;
+    }
+    try {
+      await this.recordAuditAction(action, 'succeeded');
+    } catch {
+      throw {
+        code: 'audit_log_unavailable_after_success',
+        safeMessage: '操作已经完成，但结果未能写入审计日志；请勿重复提交。请在控制台检查本机审计状态。',
+        retryable: false,
+      };
+    }
+    return result;
+  }
+
 
   async beginLayout(): Promise<number> {
     if (!this.available) throw new Error('native-runtime-unavailable');
@@ -44,68 +92,74 @@ export class NativeBridge {
   }
 
   generateImage(prompt: string, size: string, referenceImage?: string): Promise<CreativeTask> {
-    return this.creativeInvoke('creative_generate_image', { prompt, size, referenceImage: referenceImage ?? null });
+    return this.auditedInvoke('feature:creative-image-generate', 'creative_generate_image', { prompt, size, referenceImage: referenceImage ?? null });
   }
   generateVideo(prompt: string, aspectRatio: string, referenceImage?: string): Promise<CreativeTask> {
-    return this.creativeInvoke('creative_generate_video', { prompt, aspectRatio, referenceImage: referenceImage ?? null });
+    return this.auditedInvoke('feature:creative-video-generate', 'creative_generate_video', { prompt, aspectRatio, referenceImage: referenceImage ?? null });
   }
   generateImageForAccount(accountId: string, prompt: string, size: string): Promise<CreativeTask> {
-    return this.creativeInvoke('creative_generate_image_for_account', { accountId, prompt, size });
+    return this.auditedInvoke('feature:creative-image-account-generate', 'creative_generate_image_for_account', { accountId, prompt, size });
   }
   generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string): Promise<CreativeTask> {
-    return this.creativeInvoke('creative_generate_video_for_account', { accountId, prompt, aspectRatio });
+    return this.auditedInvoke('feature:creative-video-account-generate', 'creative_generate_video_for_account', { accountId, prompt, aspectRatio });
   }
   creativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.creativeInvoke('creative_get_task', { mode, taskId }); }
-  recoverCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.creativeInvoke('creative_recover_task', { mode, taskId }); }
-  saveCreativeResult(mode: CreativeMode, taskId: string): Promise<string> { return this.creativeInvoke('creative_save_result', { mode, taskId }); }
+  recoverCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.auditedInvoke('feature:creative-task-recover', 'creative_recover_task', { mode, taskId }); }
+  saveCreativeResult(mode: CreativeMode, taskId: string): Promise<string> { return this.auditedInvoke('feature:creative-result-save', 'creative_save_result', { mode, taskId }); }
   proxyPools(): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_snapshot'); }
-  saveProxyPool(pool: ProxyPool): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_save', { pool }); }
-  deleteProxyPool(poolId: string): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_delete', { poolId }); }
-  bindProxyPool(accountId: string, poolId: string): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_bind', { accountId, poolId }); }
-  unbindProxyPool(accountId: string): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_unbind', { accountId }); }
-  testProxyNodes(nodes: ProxyNode[]): Promise<ProxyNodeResult[]> { return this.creativeInvoke('proxy_pool_test', { nodes }); }
-  refreshProxyRoute(accountId: string): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_refresh_route', { accountId }); }
-  saveVideoBlob(dataUrl: string): Promise<string> { return this.creativeInvoke('creative_save_local_result', { dataUrl }); }
+  saveProxyPool(pool: ProxyPool): Promise<ProxyPoolSnapshot> { return this.auditedInvoke('feature:proxy-save', 'proxy_pool_save', { pool }); }
+  deleteProxyPool(poolId: string): Promise<ProxyPoolSnapshot> { return this.auditedInvoke('feature:proxy-delete', 'proxy_pool_delete', { poolId }); }
+  bindProxyPool(accountId: string, poolId: string): Promise<ProxyPoolSnapshot> { return this.auditedInvoke('feature:proxy-bind', 'proxy_pool_bind', { accountId, poolId }); }
+  unbindProxyPool(accountId: string): Promise<ProxyPoolSnapshot> { return this.auditedInvoke('feature:proxy-unbind', 'proxy_pool_unbind', { accountId }); }
+  testProxyNodes(nodes: ProxyNode[]): Promise<ProxyNodeResult[]> { return this.auditedInvoke('feature:proxy-test', 'proxy_pool_test', { nodes }); }
+  refreshProxyRoute(accountId: string): Promise<ProxyPoolSnapshot> { return this.auditedInvoke('feature:proxy-refresh-route', 'proxy_pool_refresh_route', { accountId }); }
+  saveVideoBlob(dataUrl: string): Promise<string> { return this.auditedInvoke('feature:creative-video-save-local', 'creative_save_local_result', { dataUrl }); }
   groups(): Promise<CollaborationGroup[]> { return this.creativeInvoke('groups_snapshot'); }
-  saveGroup(group: CollaborationGroup): Promise<CollaborationGroup[]> { return this.creativeInvoke('group_save', { group }); }
-  deleteGroup(groupId: string): Promise<CollaborationGroup[]> { return this.creativeInvoke('group_delete', { groupId }); }
-  prepareGroupMessages(groupId: string, message: string, recipients: string[]): Promise<GroupMessagePreview[]> { return this.creativeInvoke('group_prepare_messages', { groupId, message, recipients }); }
+  saveGroup(group: CollaborationGroup): Promise<CollaborationGroup[]> { return this.auditedInvoke('feature:group-save', 'group_save', { group }); }
+  deleteGroup(groupId: string): Promise<CollaborationGroup[]> { return this.auditedInvoke('feature:group-delete', 'group_delete', { groupId }); }
+  prepareGroupMessages(groupId: string, message: string, recipients: string[]): Promise<GroupMessagePreview[]> { return this.auditedInvoke('feature:group-prepare-messages', 'group_prepare_messages', { groupId, message, recipients }); }
   prepareGroupDelivery(groupId: string, accountId: string, message: string, expectedPrompt: string): Promise<GroupDeliveryPreview> {
-    return this.creativeInvoke('group_delivery_prepare', { groupId, accountId, message, expectedPrompt });
+    return this.auditedInvoke('feature:group-delivery-prepare', 'group_delivery_prepare', { groupId, accountId, message, expectedPrompt });
   }
   sendGroupDelivery(deliveryId: string, confirmed: boolean): Promise<GroupDeliveryResult> {
-    return this.creativeInvoke('group_delivery_send', { deliveryId, confirmed });
+    return this.auditedInvoke('feature:group-delivery-send', 'group_delivery_send', { deliveryId, confirmed });
   }
   accountOrganization(): Promise<AccountOrganizationSnapshot> { return this.creativeInvoke('account_organization_snapshot'); }
   updateAccountOrganization(entries: { accountId: string; tags: string[]; groupName: string | null; pinned: boolean; sortOrder: number }[]): Promise<WorkspaceSnapshot> {
     return this.action({ type: 'updateAccountOrganization', entries });
   }
   taskHistory(): Promise<TaskHistorySnapshot> { return this.creativeInvoke('task_history_snapshot'); }
-  openDownloadLocation(id: string): Promise<void> { return this.creativeInvoke('open_download_location', { id }); }
+  openDownloadLocation(id: string): Promise<void> { return this.auditedInvoke('feature:download-open', 'open_download_location', { id }); }
   workdataDeviceSummary(devicePassphrase: string): Promise<WorkdataDeviceSummaryDto> { return this.creativeInvoke('workdata_device_summary', { devicePassphrase }); }
   pairWorkdataDevice(localCode: string, peerCode: string, fingerprint: string, devicePassphrase: string): Promise<WorkdataPairingResultDto> {
-    return this.creativeInvoke('workdata_pair', { localCode, peerCode, fingerprint, devicePassphrase });
+    return this.auditedInvoke('feature:workdata-pair', 'workdata_pair', { localCode, peerCode, fingerprint, devicePassphrase });
   }
   revokeWorkdataDevice(peerDeviceId: string, devicePassphrase: string): Promise<WorkdataDeviceSummaryDto> {
-    return this.creativeInvoke('workdata_revoke', { peerDeviceId, devicePassphrase });
+    return this.auditedInvoke('feature:workdata-revoke', 'workdata_revoke', { peerDeviceId, devicePassphrase });
   }
   exportWorkdata(targetDeviceId: string, payload: WorkdataPayloadDto, passphrase: string, devicePassphrase: string): Promise<string> {
-    return this.creativeInvoke('workdata_export', { targetDeviceId, payloadJson: JSON.stringify(payload), passphrase, devicePassphrase });
+    return this.auditedInvoke('feature:workdata-export', 'workdata_export', { targetDeviceId, payloadJson: JSON.stringify(payload), passphrase, devicePassphrase });
   }
   previewWorkdata(signedEnvelope: string, passphrase: string): Promise<WorkdataPreviewDto> {
-    return this.creativeInvoke('workdata_preview', { signedEnvelope, passphrase });
+    return this.auditedInvoke('feature:workdata-preview', 'workdata_preview', { signedEnvelope, passphrase });
   }
   confirmWorkdataImport(previewId: string, mapping: WorkdataAccountMappingDto[], confirmed: boolean): Promise<WorkdataImportResultDto> {
-    return this.creativeInvoke('workdata_import_confirm', { previewId, mapping, confirmed });
+    return this.auditedInvoke('feature:workdata-import-confirm', 'workdata_import_confirm', { previewId, mapping, confirmed });
   }
   commitWorkdataImport(previewId: string): Promise<void> {
-    return this.creativeInvoke('workdata_import_commit', { previewId, confirmed: true });
+    return this.auditedInvoke('feature:workdata-import-commit', 'workdata_import_commit', { previewId, confirmed: true });
   }
 
   dispose(): void {
     this.unlisten?.();
     this.unlisten = undefined;
   }
+}
+
+function auditErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : undefined;
 }
 
 export function safeError(error: unknown): string {

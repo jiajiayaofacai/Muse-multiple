@@ -55,6 +55,29 @@ describe('新增本机功能桥接', () => {
   });
 });
 
+describe('持久操作审计桥接', () => {
+  it('只把固定动作码和阶段送入审计，不包含生成输入', async () => {
+    const bridge = new NativeBridge();
+    bridge.enableAudit();
+    native.invoke.mockResolvedValue({});
+    await bridge.generateImage('合成提示词不进日志', '1024x1024');
+    expect(native.invoke.mock.calls).toEqual([
+      ['audit_user_action', { request: { action: 'feature:creative-image-generate', outcome: 'requested', errorCode: null, accountIndex: null } }],
+      ['creative_generate_image', { prompt: '合成提示词不进日志', size: '1024x1024', referenceImage: null }],
+      ['audit_user_action', { request: { action: 'feature:creative-image-generate', outcome: 'succeeded', errorCode: null, accountIndex: null } }],
+    ]);
+    expect(JSON.stringify(native.invoke.mock.calls.filter(([command]) => command === 'audit_user_action'))).not.toContain('合成提示词不进日志');
+  });
+
+  it('完成后无法记录结果时明确提示操作已完成且不要重复提交', async () => {
+    const bridge = new NativeBridge();
+    bridge.enableAudit();
+    native.invoke.mockResolvedValueOnce({}).mockResolvedValueOnce({ id: 'task-1' }).mockRejectedValueOnce({ code: 'audit_log_unavailable', safeMessage: '审计不可用' });
+    await expect(bridge.generateImage('safe fixture', '1024x1024')).rejects.toMatchObject({ code: 'audit_log_unavailable_after_success' });
+    expect(native.invoke).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('原任务只读恢复桥接', () => {
   it('恢复只提供原模式和本机任务 ID，不提供账号、URL或提示词', async () => {
     const bridge = new NativeBridge();

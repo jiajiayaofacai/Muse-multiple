@@ -502,7 +502,7 @@ fn optional_directory(path: &Path) -> Result<bool, AppError> {
         Err(_) => Err(AppError::storage()),
     }
 }
-fn ensure_directory(path: &Path) -> Result<(), AppError> {
+pub(super) fn ensure_directory(path: &Path) -> Result<(), AppError> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() && !is_reparse(&m) => Ok(()),
         Ok(_) => Err(AppError::storage()),
@@ -525,7 +525,7 @@ fn exists_nofollow(path: &Path) -> Result<bool, AppError> {
         Err(_) => Err(AppError::storage()),
     }
 }
-fn reject_reparse(path: &Path) -> Result<(), AppError> {
+pub(super) fn reject_reparse(path: &Path) -> Result<(), AppError> {
     if exists_nofollow(path)? {
         let m = fs::symlink_metadata(path).map_err(|_| AppError::storage())?;
         if is_reparse(&m) {

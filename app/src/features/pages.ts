@@ -29,8 +29,8 @@ export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): st
 export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true, quotaRefresh: { completed: number; total: number; failed: number; done: boolean } | null = null): string {
   const refreshTargets = quotaRefreshTargets(snapshot);
   const refreshStatus = quotaRefresh && (quotaRefresh.done
-    ? `已发出 ${quotaRefresh.total - quotaRefresh.failed} 个额度刷新请求${quotaRefresh.failed ? `，${quotaRefresh.failed} 个未能发出` : ''}；实际额度以账号状态为准。`
-    : `正在发起额度刷新请求：${quotaRefresh.completed}/${quotaRefresh.total} 个账号已处理。`);
+    ? `额度刷新完成：${quotaRefresh.total - quotaRefresh.failed}/${quotaRefresh.total} 个账号${quotaRefresh.failed ? `，${quotaRefresh.failed} 个结果失败` : '全部成功'}。`
+    : `正在刷新额度并等待页面回执：${quotaRefresh.completed}/${quotaRefresh.total} 个账号已处理。`);
   const counts = workspaceCounts(snapshot);
   const metrics = [
     ['账号档案', counts?.accounts, '原生快照中的本地账号'],

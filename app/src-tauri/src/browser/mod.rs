@@ -1,6 +1,7 @@
 //! Windows-first M0 browser verification. Real authentication remains unverified.
 mod actions;
 mod activity;
+mod audit;
 pub(crate) mod background;
 pub(crate) mod collaboration;
 mod download_folder;
@@ -17,6 +18,7 @@ pub(crate) mod studio;
 mod views;
 pub(crate) mod workdata_transfer;
 
+pub use audit::{AuditOutcome, AuditRecord, AuditRequest, AuditSnapshot};
 pub(crate) use download_folder::{download_folder, prepare_download_picker};
 pub use model::{Action, AppError, ContentBounds, Snapshot};
 use registry::{BrowserState, Registry};
@@ -51,9 +53,21 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let settings = storage::load_settings(&root)?;
     let active_accounts = accounts.iter().map(|account| account.id.clone()).collect();
     let history_recovery_failed = product_store::recover(&root, &active_accounts).is_err();
+    let (audit_log, audit_error) = match audit::AuditLog::load(&root) {
+        Ok(log) => (Some(log), None),
+        Err(error) => (None, Some(error.code)),
+    };
     #[cfg(windows)]
     let startup_proxy = settings.proxy.clone();
     let mut registry = Registry::with_settings(accounts, settings);
+    if let Some(code) = audit_error {
+        registry.diagnostic(
+            None,
+            code,
+            "本机操作审计不可用；后续操作会在界面报告，原审计文件已保留",
+        );
+    }
+
     if pending_deletions > 0 {
         registry.diagnostic(
             None,
@@ -77,6 +91,7 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         operation: Mutex::new(()),
         feature_store: Mutex::new(()),
         api_diagnostic: Mutex::new(model::ApiDiagnostic::default()),
+        audit: Mutex::new(audit_log),
     });
     let window = app
         .get_window("shell")
@@ -84,6 +99,15 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let event_handle = app.handle().clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let _ = record_audit_action(
+                &event_handle,
+                AuditRequest {
+                    action: "ui:window-close".into(),
+                    outcome: AuditOutcome::Requested,
+                    error_code: None,
+                    account_index: None,
+                },
+            );
             let to_tray = registry::lock(&event_handle)
                 .is_ok_and(|r| r.snapshot.settings.close_behavior == "tray");
             if to_tray
@@ -92,6 +116,15 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 && window.hide().is_ok()
             {
                 api.prevent_close();
+                let _ = record_audit_action(
+                    &event_handle,
+                    AuditRequest {
+                        action: "ui:window-hide-to-tray".into(),
+                        outcome: AuditOutcome::Succeeded,
+                        error_code: None,
+                        account_index: None,
+                    },
+                );
                 if TRAY_FIRST_HIDE.swap(false, Ordering::Relaxed) {
                     let _ = tray.set_tooltip(Some("已隐藏到托盘；点击图标可恢复 Muse-multiple"));
                 }
@@ -301,4 +334,76 @@ fn busy() -> AppError {
         safe_message: "原生操作进行中，请重试；布局请求需保留最新序号".into(),
         retryable: true,
     }
+}
+
+pub fn record_audit_action(
+    app: &AppHandle,
+    request: AuditRequest,
+) -> Result<AuditRecord, AppError> {
+    let state = app
+        .try_state::<BrowserState>()
+        .ok_or_else(|| AppError::new("not_installed", "原生浏览模块未安装"))?;
+    let state = state.inner();
+    let mut log = state
+        .audit
+        .lock()
+        .map_err(|_| AppError::new("audit_log_unavailable", "本机操作审计锁不可用"))?;
+    log.as_mut()
+        .ok_or_else(|| {
+            AppError::new(
+                "audit_log_unavailable",
+                "本机操作审计不可用；原审计文件已保留",
+            )
+        })?
+        .append(&state.root, request)
+}
+
+pub fn audit_snapshot(app: &AppHandle) -> AuditSnapshot {
+    let Some(state) = app.try_state::<BrowserState>() else {
+        return AuditSnapshot {
+            available: false,
+            records: Vec::new(),
+        };
+    };
+    let Ok(log) = state.audit.lock() else {
+        return AuditSnapshot {
+            available: false,
+            records: Vec::new(),
+        };
+    };
+    log.as_ref().map_or_else(
+        || AuditSnapshot {
+            available: false,
+            records: Vec::new(),
+        },
+        |log| log.snapshot(),
+    )
+}
+
+pub fn clear_audit(app: &AppHandle) -> Result<AuditSnapshot, AppError> {
+    let state = app
+        .try_state::<BrowserState>()
+        .ok_or_else(|| AppError::new("not_installed", "原生浏览模块未安装"))?;
+    let state = state.inner();
+    let mut log = state
+        .audit
+        .lock()
+        .map_err(|_| AppError::new("audit_log_unavailable", "本机操作审计锁不可用"))?;
+    let log = log.as_mut().ok_or_else(|| {
+        AppError::new(
+            "audit_log_unavailable",
+            "本机操作审计不可用；原审计文件已保留",
+        )
+    })?;
+    log.clear(&state.root)?;
+    log.append(
+        &state.root,
+        AuditRequest {
+            action: "ui:audit-delete".into(),
+            outcome: AuditOutcome::Succeeded,
+            error_code: None,
+            account_index: None,
+        },
+    )?;
+    Ok(log.snapshot())
 }

@@ -74,9 +74,16 @@ pub(super) fn probe(
         return Err(AppError::native(error));
     }
     let (app, account, tab) = (app.clone(), account.to_owned(), tab.to_owned());
+    let timeout_code = if matches!(kind, Probe::Quota) {
+        "native_timeout"
+    } else {
+        "timeout"
+    };
     thread::spawn(move || {
         thread::sleep(kind.timeout());
-        if registry::lock(&app).is_ok_and(|mut r| fail(&mut r, &account, &tab, &nonce, "timeout")) {
+        if registry::lock(&app)
+            .is_ok_and(|mut r| fail(&mut r, &account, &tab, &nonce, timeout_code))
+        {
             let _ = views::emit(&app);
         }
     });
