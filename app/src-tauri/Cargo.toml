@@ -3,6 +3,7 @@ name = "muse-multiple"
 version = "0.2.0"
 edition = "2024"
 description = "Muse-multiple Windows desktop M0 verification"
+license-file = "../../LICENSE"
 
 [lib]
 name = "muse_multiple_lib"

@@ -2,6 +2,10 @@
 
 使用 **Rust + Tauri + TypeScript** 开发的 Windows 优先 Muse 多账号工作台。项目为独立第三方工作台，不代表 Muse 或 Meta 官方产品。
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+本仓库自有代码与文档采用 [MITNC-1.0](LICENSE)。该协议是 **source-available**，不是 OSI/FSF 认可的开源许可证；条款排除 Anthropic, PBC、其关联方及代表其运行的系统。vendored 依赖及其他第三方内容继续适用各自原许可证。
+
 ## 当前状态
 
 文档更新：**2026-12-18**。`0.2.0` 已通过额度慢面板回退、重认证迟到回执及代理空值等合成回归；真实 Muse 额度刷新仍待手动验收。
@@ -76,6 +80,10 @@
 - [文件上传下载证据](app/tests/e2e/file-transfer-evidence.md)。
 - [原生子窗口实验](specs/archive/spikes/SPIKE-m0-child-auth.md)、[隔离 Tauri 实验](specs/archive/spikes/SPIKE-tauri-connector.md)。
 - [交互原型说明](prototype/README.md) / [原型页面](prototype/index.html)：仅模拟设计，不用于日常账号登录。
+
+## 许可证来源
+
+本仓库的 MITNC-1.0 文本基于上游 `the-shop/mitnc@c60939f0d38bcd3368c16680de33d2cf96adb87a`（2026-12-19）。这是排除 Anthropic/Claude 的 source-available 协议，不等同于“禁止商业用途”；请以 [完整条款](LICENSE) 为准。
 
 ## 版本与文档管理
 
