@@ -16,7 +16,8 @@
 | Phase 4 | `a513535` | 快捷创意工作台升级、灵感模板库、7 MiB 图片预压缩、项目分组、策略与 Brief、灯箱/复用/收藏、任务历史恢复自动轮询、定时队列单条锁与时长 |
 | Phase 5 | `25022c6` | 创意无限画布 v2（`v1→v2` 无损迁移、多画布管理、Select `V`/Hand `H`、光标中心缩放、Shift 多选、内联文字编辑、SVG 小地图、50 步 Undo/Redo、图片+视频生成、DAG 上游聚合、只读恢复） |
 | Phase 6（文档） | `7338393` | 初始全量门禁与 1 号账号脱敏探测记录 |
-| Phase 7（本轮） | 当前提交 | `composer.js` 真实 Muse 发送/滚底修补、`recovery.js` 只读滚底、CLI-only 脱敏真机联调入口（`--verify-switch`/`--verify-creative`/`--verify-recover`）及 6 账号实测报告 |
+| Phase 7 | `def9d95` | `composer.js` 真实 Muse 发送/滚底修补、`recovery.js` 只读滚底、CLI-only 脱敏真机联调入口及 6 账号实测报告 |
+| Phase 8（本轮） | 当前提交 | Phase A/A2 零 PII 结构排查定位 `groupable-bubble` + 同源 `blob:`、`recovery.js` 定点修复并通过 `#5`/`#1` 历史图片只读恢复实测、Chrome 书签式侧栏自由拖拽排序与文件夹式分组 |
 
 ## 2. 合成与本机自动化验证结果
 
@@ -76,9 +77,15 @@
 
 ## 4. 未通过与尚未验收项
 
-- **跨进程原任务只读恢复（未通过，严格 fail-closed 未重发）**：
-  - `#1` 任务 `f216b4d7-0f52-41d9-956d-ee54eb498709`（滚底前）：60.6s 超时停在 `waiting`；`diag`: `pathKind="thread", userBubbles=1, agentBubbles=4, imgAtts=0, imgInsideAgent=0, imgProto="none", vidAtts=0, vidWrappers=0, pollVal="waiting"`。
-  - `#5` 任务 `568b6968-5952-4823-9873-87e5635e9163`（`recovery.js` 加入只读滚底后）：60.7s 超时停在 `waiting`；`diag`: `pathKind="thread", userBubbles=1, agentBubbles=2, imgAtts=0, imgInsideAgent=0, imgProto="none", anyAtts=1, agentImgs=0, anyImgProto="none", vidAtts=0, vidWrappers=0, pollVal="waiting"`。
-  - **结论**：冷启动历史线程已出现 1 个 `[data-testid^="hatch-chat-attachment-presentation-"]` 容器（`anyAtts=1`），但不是精确的 `presentation-image` 内嵌 `<img>`；需后续对历史线程新附件容器结构做专项适配。
+- **历史图片跨进程原任务只读恢复（已通过，Phase 8）**：
+  - Phase A/A2 零 PII DOM 诊断（`creative.rs::live_view_diag`，零 CDP、不发消息）实锤：新版 Muse 将生成图渲染在 `DIV[data-testid="hatch-chat-attachment-presentation-image"] > ... > BUTTON.hatch-chat-groupable-bubble > IMG`（`inAgent: false`、`proto: "blob:same"`），同时页面存在 `group/status-avatar` 动态头像 `<video>`（`480x480` `blob:same`）与 `40x40` 图标干扰项。
+  - 修复 `recovery.js`（扩展 `AGENT` 支持 `hatch-chat-groupable-bubble`，放行严格同源 `blob:https://muse.ai/` 并继续拒绝 `blob:null`/第三方/`http`/`data:`/重定向，保留精确 `presentation-${mode}`、`USER` 排除与只读红线）后轮换实测：
+    - `#5` 任务 `568b6968-5952-4823-9873-87e5635e9163`：**通过**，`ok=true`、`mediaBytes=303506`、`elapsedMs=16704`（`16.7s`）。
+    - `#1` 任务 `f216b4d7-0f52-41d9-956d-ee54eb498709`：**通过**，`ok=true`、`mediaBytes=10030`（与原始生成字节数一致）、`elapsedMs=12685`（`12.7s`）。
+- **历史视频跨进程原任务只读恢复（维持只读 fail-closed）**：
+  - `#1` 任务 `babc1db1-5b18-4897-9b86-006c1880154e` 诊断显示 `hatch-chat-attachment-presentation-video`（`280x280`, `svg: 1`, `video: 0`）与 `[data-hatch-video-wrapper]`（`wrap: 1`）为惰性占位，`scrollIntoView` 前后无变化；在严格零点击只读红线下未放宽点击预览弹窗，保持超时 fail-closed 不重发。
+- **Phase 8 自动化门禁结果**：
+  - 前端：`typecheck` / `lint` / `build`（`dist/index.html` `0.40 kB`、`index-DNAJkJ0l.css` `68.69 kB`、`index-Dpg3zxYG.js` `260.99 kB`）通过；`test:coverage` **29 files / 390 tests passed**（Statements `86.9%`、Branches `80.4%`、Functions `90.02%`、Lines `92.83%`）；`npm run test:sites` **84/84 passed**（含 `creative-recovery.test.cjs` **24/24**）；Edge E2E（`ui-theme.test.cjs` + `ui-routes.test.cjs`）**10/10 passed**。
+  - Rust：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo build --locked --release` 通过；`cargo test --locked -j 1` 沙盒内 **136/137 passed**，`browser::downloads::tests::validates_staged_completion_and_never_clobbers` 沙盒外 **1/1 passed**（合计 **137/137 passed**）。
 - **真实会话过期重登**：6 个真实账号当前全部 `confirmed`，为保护已登录真实账号未人为退出或清除 Cookie；需在会话自然过期或由用户手动退出后，在原页手工完成验证码/两步验证重登验收。
 - **其他未验收项**：真实代理出口、`.musecred` 跨设备物理迁移、MSI 安装升级与代码签名；进程退出后任务执行与外部供应商/A2A 按用户决定不在本次范围。

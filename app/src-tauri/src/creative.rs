@@ -1075,15 +1075,38 @@ pub(crate) fn task_media_bytes(app: &AppHandle, mode: &str, task_id: Uuid) -> Op
 
 pub(crate) fn live_view_diag(app: &AppHandle, task_id: Uuid) -> Option<String> {
     let view = app.get_webview(&label(task_id))?;
+    let expr = r#"(()=>{try{
+if(location.origin!=='https://muse.ai')return 'non-muse';
+const clean=(v,max)=>String(v||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,max);
+const clsOf=(el,max)=>{const rx=/hatch|img|load|spin|skel|err|fail|thumb|btn|video|play|blur|hid|opac|card|widget|attach|media|avatar|bg|wall/i;const out=String(el.className||'').split(/\s+/).filter(t=>rx.test(t)).map(t=>clean(t,28)).filter(Boolean).slice(0,max);return out.length?out:undefined;};
+const rectOf=el=>{const r=el.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height);};
+const protoOf=s=>{if(!s)return 'none';if(s.startsWith('blob:https://muse.ai/'))return 'blob:same';if(s.startsWith('blob:'))return 'blob:other';try{const u=new URL(s);return ['https:','data:','http:'].includes(u.protocol)?u.protocol:'other';}catch(_){return 'other';}};
+const users=[...document.querySelectorAll('div[class*="hatch-chat-groupable-bubble"][class*="chat-user-bubble"]')];
+const user=users.length===1?users[0]:null;
+const excl='form,aside,nav,[class*="group/msg"]';
+const rawAtts=[...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"]')];
+const afterOk=el=>Boolean(user&&!el.closest(excl)&&!user.contains(el)&&(user.compareDocumentPosition(el)&4));
+const allImgs=[...document.querySelectorAll('img')];
+const allVids=[...document.querySelectorAll('video')];
+const allCanvas=[...document.querySelectorAll('canvas')];
+const afterImgs=allImgs.filter(afterOk);
+const afterVids=allVids.filter(afterOk);
+const wraps=[...document.querySelectorAll('[data-hatch-video-wrapper]')];
+const walk=(root)=>{const nodes=[];const stack=[{el:root,d:0}];while(stack.length&&nodes.length<12){const {el,d}=stack.shift();const dis=Boolean(el.disabled||el.getAttribute('aria-disabled')==='true');nodes.push({d,t:el.tagName,tid:clean(el.getAttribute('data-testid'),48)||undefined,role:clean(el.getAttribute('role'),24)||undefined,dis:dis||undefined,sh:Boolean(el.shadowRoot)||undefined,r:rectOf(el),c:clsOf(el,3)});for(const ch of [...el.children])stack.push({el:ch,d:d+1});}return nodes;};
+const ancChain=(el,lim)=>{const out=[];let cur=el.parentElement;for(let i=0;i<lim&&cur;i++,cur=cur.parentElement){out.push({t:cur.tagName,tid:clean(cur.getAttribute('data-testid'),40)||undefined,c:clsOf(cur,2)});}return out;};
+const sharedDepth=(a,b)=>{if(!a||!b)return -1;const set=[];let c=a;for(let i=0;i<8&&c;i++,c=c.parentElement)set.push(c);let d=b;for(let j=0;j<8&&d;j++,d=d.parentElement){if(set.includes(d))return j;}return -1;};
+const mediaDetail=[...afterImgs,...afterVids].slice(0,4).map(el=>({t:el.tagName,proto:protoOf(el.currentSrc||el.src||''),r:rectOf(el),nw:Number(el.naturalWidth||0),nh:Number(el.naturalHeight||0),vw:Number(el.videoWidth||0),vh:Number(el.videoHeight||0),inAgent:Boolean(el.closest('div[class*="hatch-agent-bubble-bg"]')),sharedAnc:sharedDepth(rawAtts[0],el),anc:ancChain(el,5)}));
+const otherImgs=allImgs.filter(el=>!afterOk(el)).slice(0,3).map(el=>({proto:protoOf(el.currentSrc||el.src||''),r:rectOf(el),nw:Number(el.naturalWidth||0),nh:Number(el.naturalHeight||0),inUser:Boolean(user&&user.contains(el)),inExcl:Boolean(el.closest(excl)),beforeUser:Boolean(user&&(user.compareDocumentPosition(el)&2))}));
+return JSON.stringify({vis:document.visibilityState,hidden:document.hidden,vp:window.innerWidth+'x'+window.innerHeight,counts:{totalImg:allImgs.length,totalVid:allVids.length,totalCanvas:allCanvas.length,afterUserImg:afterImgs.length,afterUserVid:afterVids.length,userBubbles:users.length,agentBubbles:document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]').length,attCount:rawAtts.length,wrapCount:wraps.length},attTree:rawAtts.slice(0,2).map(walk),mediaDetail,otherImgs});
+}catch(_){return 'diag-err';}})()"#;
     let (send, recv) = std::sync::mpsc::sync_channel(1);
-    let expr = "(()=>{try{if(location.origin!=='https://muse.ai')return 'non-muse';if(typeof window.__museStudioDiag==='function')return window.__museStudioDiag();const p=location.pathname;const pathKind=p==='/thread/new'?'new':/^\\/thread\\/[A-Za-z0-9_-]+$/.test(p)?'thread':'other';const imgs=[...document.querySelectorAll('[data-testid=\"hatch-chat-attachment-presentation-image\"] img')];const anyAtts=document.querySelectorAll('[data-testid^=\"hatch-chat-attachment-presentation-\"]').length;const agentImgs=[...document.querySelectorAll('div[class*=\"hatch-agent-bubble-bg\"] img')];const protoOf=el=>{const s=el?(el.currentSrc||el.src||''):'';if(!s)return 'none';try{const u=new URL(s);return ['https:','blob:','data:'].includes(u.protocol)?u.protocol:'other';}catch(_){return 'other';}};const imgInsideAgent=imgs.filter(el=>!!el.closest('div[class*=\"hatch-agent-bubble-bg\"]')).length;const anyImg=document.querySelector('[data-testid^=\"hatch-chat-attachment-presentation-\"] img')||agentImgs[0];const pollVal=typeof window.__museStudioPoll==='function'?String(window.__museStudioPoll()).slice(0,24):'none';return JSON.stringify({hasDiag:false,pathKind,userBubbles:document.querySelectorAll('div[class*=\"hatch-chat-groupable-bubble\"][class*=\"chat-user-bubble\"]').length,agentBubbles:document.querySelectorAll('div[class*=\"hatch-agent-bubble-bg\"]').length,imgAtts:imgs.length,imgInsideAgent,imgProto:protoOf(imgs[0]),anyAtts,agentImgs:agentImgs.length,anyImgProto:protoOf(anyImg),vidAtts:document.querySelectorAll('[data-testid=\"hatch-chat-attachment-presentation-video\"] video').length,vidWrappers:document.querySelectorAll('[data-hatch-video-wrapper]').length,pollVal});}catch(_){return 'diag-err';}})()";
     view.eval_with_callback(expr, move |raw| {
         let _ = send.try_send(raw);
     })
     .ok()?;
     let raw = recv.recv_timeout(std::time::Duration::from_secs(3)).ok()?;
     let parsed: String = serde_json::from_str(&raw).unwrap_or(raw);
-    Some(parsed.chars().take(512).collect())
+    Some(parsed.chars().take(3072).collect())
 }
 
 pub(crate) fn cancel_live_task(app: &AppHandle, mode: &str, task_id: Uuid) {

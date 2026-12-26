@@ -20,6 +20,7 @@ export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string)
   const items = [
     { action: 'open-account', label: wake ? '唤醒并打开账号' : '打开账号', short: wake ? '唤醒' : '打开', enabled: true },
     { action: 'edit-account', label: '编辑账号、名称和备注', short: '编辑', enabled: true },
+    { action: 'move-account-group', label: '移至分组…', short: '分组', enabled: true },
     { action: 'check-account-session', label: !canProbe ? '探测账号：请先打开此账号的 Muse 页并等待就绪' : checking ? '探测账号：查询进行中' : '探测账号', short: '探测', enabled: canProbe && !checking },
     { action: 'sync-muse-profile', label: '同步智能体头像与名称', short: '同步', enabled: canProbe && !checking },
     { action: 'wake-account-vm', label: '唤醒工作区 VM', short: '唤VM', enabled: canProbe && !checking },
