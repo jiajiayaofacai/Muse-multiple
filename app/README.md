@@ -10,11 +10,9 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 如果账号列表为空，先检查是否误开了 scratch 测试窗口、不同版本或不同 Windows 用户；不要通过复制 Profile、清理目录或重新创建同名账号来猜测恢复。显示名相同不等于 UUID 相同。
 
-2026-12-12 已打开现有 Release，确认窗口响应、“添加 Muse 账号”控件可见、9224 未监听。未查看账号列表或验证码，未确认用户已登录。该缓存程序的 `0.1.0` 版本号尚未绑定到产品提交，不能当成 `702c4da` 的构建或登录验收。
-
 ## 0.3.0 正式版本（2026-12-26）
 
-基于干净提交 `e79db66`（已合入 `main@70106bd`，标签 `v0.3.0`）在独立 scratch 目录完成 Release 构建与打包。本地交付目录为 `app/src-tauri/target/release/0.3.0/`（已被 `.gitignore` 排除，旧工作树、旧分支、旧构建缓存与旧版本包均已清理）：
+基于干净提交 `e79db66`（已合入 `main@70106bd`，标签 `v0.3.0`）在独立 scratch 目录完成 Release 构建与打包，可通过 [GitHub Releases](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.3.0) 获取：
 
 | 文件 | 类型 | 大小（字节） | 签名状态 | SHA-256 |
 | --- | --- | ---: | --- | --- |
@@ -22,7 +20,7 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 | `Muse-multiple_0.3.0_x64-setup.exe` | NSIS 安装版 EXE（`ProductVersion=0.3.0`） | `3,681,976` | `NotSigned` | `E35C884BD541316509E5352E460F408EDEC01BE6AB02F05F2C551941B639BBDE` |
 | `Muse-multiple_0.3.0_x64_en-US.msi` | Windows Installer MSI | `5,210,112` | `NotSigned` | `B58794ED8CD91D49E383C2D90BF314E74C3C1ABACCA9DFC4F0D08F95A8238839` |
 
-MSI 已通过 Windows Installer COM 只读核验：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.3.0`、`File=muse-multiple.exe (14470656 B)`、`Media=#app.cab`。三份产物均未签名、尚未执行实机安装升级验收。完整验证数据与 6 账号脱敏实测见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；历史 `0.2.0` 验证记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
+MSI 已通过 Windows Installer COM 只读核验：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.3.0`、`File=muse-multiple.exe (14470656 B)`、`Media=#app.cab`。三份产物均未签名、尚未执行实机安装升级验收。完整验证数据见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；历史 `0.2.0` 验证记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
 
 ## 开发启动（仅隔离测试）
 
@@ -168,5 +166,5 @@ Pop-Location
 
 - Windows 是首发验证平台；macOS/Linux 尚未验证。
 - 窗口托盘、关闭策略、休眠、删除恢复及固定外链的实际桌面行为需在统一验收中验证。
-- 已构建 `v0.3.0`（`e79db66`）的未签名便携版 `muse-multiple.exe`、NSIS 安装版 `Muse-multiple_0.3.0_x64-setup.exe` 与 MSI 安装包 `Muse-multiple_0.3.0_x64_en-US.msi`（位于 `app/src-tauri/target/release/0.3.0/`，并已完成 MSI 只读 COM 核验与 SHA-256 校验）；三份产物均未签名且尚未执行实机安装升级验收。旧版本候选与临时缓存已清理。
+- `v0.3.0`（`e79db66`）的便携版 `muse-multiple.exe`、NSIS 安装版 `Muse-multiple_0.3.0_x64-setup.exe` 与 MSI 安装包 `Muse-multiple_0.3.0_x64_en-US.msi` 均已完成 MSI 只读 COM 核验与 SHA-256 校验，均未签名且尚未执行实机安装升级验收。
 - 四个 Windows 同窗连接器依赖的固定版本本地 Cargo 补丁、许可证、来源哈希和回滚方式见 [vendor 维护说明](src-tauri/vendor/README.md)。
