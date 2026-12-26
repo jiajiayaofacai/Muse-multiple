@@ -3,6 +3,9 @@
 /muse-switcher-main/
 /rust-anything-main/
 /muse2api-main/
+/muse-launcher-main/
+/multi-agent-account-manager-main/
+/museAPI-video-main/
 
 # 依赖、索引和构建产物
 **/node_modules/

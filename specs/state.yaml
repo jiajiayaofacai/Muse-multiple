@@ -1,21 +1,21 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-18"
-active_flow: fix_bug
+updated_at: "2026-12-26"
+active_flow: feature_upgrade
 active_bug_id: BUG-2026-12-17T223712
 bug_cycle:
   current_step: 5
   completed_steps: [1, 2, 3, 4]
-active_epic_id: e16
-active_story_id: e16s01
+active_epic_id: e17
+active_story_id: e17s01
 git:
-  branch: feat/local-completion
-  hash: a58ac88269f777d6217d4e73389d8f76c30fae21
-  hash_basis: last_product_commit
+  branch: feat/probe-creative-v2
+  hash: 9c4444a
+  hash_basis: branch_base_commit
   remote_product_head: pending-current-branch-push
   remote_verified_at: pending
-  remote_evidence: v0.2.0-panel-fix-awaiting-push-and-ci
-  worktree: app/src-tauri/target/worktrees/local-completion
+  remote_evidence: plan-2026-12-26-started
+  worktree: app/src-tauri/target/worktrees/probe-creative-v2
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: pending-pr-target-main
   pr_ci_current_state: pending
