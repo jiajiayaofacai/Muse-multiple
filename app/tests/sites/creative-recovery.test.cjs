@@ -468,7 +468,7 @@ test('native generation handshake exposes the exact thread before fetching media
   class Textarea {
     get value() { return this.draft ?? ''; }
     set value(value) { this.draft = value; }
-    dispatchEvent() { inputEvents++; }
+    dispatchEvent(event) { if (!event || event.type === 'input') inputEvents++; }
   }
   const field = new Textarea();
   field.isConnected = true;
@@ -494,7 +494,7 @@ test('native generation handshake exposes the exact thread before fetching media
   const window = {};
   window.top = window;
   const start = vm.runInNewContext(composer, {
-    window, document, location, HTMLTextAreaElement: Textarea, Event: class {},
+    window, document, location, HTMLTextAreaElement: Textarea, Event: class { constructor(type) { this.type = type; } },
     performance: { now: () => 0 },
     fetch: () => { throw Error('media must not be fetched before the thread is persisted'); },
   });

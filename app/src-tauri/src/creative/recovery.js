@@ -189,12 +189,28 @@
     }
   }
 
+  const scrollChatBottom = () => {
+    try {
+      if (typeof getComputedStyle !== 'function') return;
+      const scrollers = [...document.querySelectorAll('*')].filter(el => {
+        if (!el) return false;
+        const st = getComputedStyle(el);
+        return (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 100;
+      });
+      scrollers.sort((a, b) => b.scrollHeight - a.scrollHeight);
+      if (scrollers[0]) scrollers[0].scrollTop = scrollers[0].scrollHeight;
+    } catch {
+      // Read-only scroll helper is best-effort; never fail recovery checks.
+    }
+  };
+
   window.__museStudioPoll = () => {
     if (!live()) {
       invalidate();
       return state;
     }
     if (state !== 'waiting' || attempted) return state;
+    scrollChatBottom();
 
     let candidates;
     try {

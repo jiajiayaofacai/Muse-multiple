@@ -45,9 +45,11 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  if (typeof field.focus === 'function') field.focus();
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
   setValue.call(field, prompt);
   field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
 
   const ATTACH_REJECT_RE = /(?:file.*too\s*large|size\s*limit|exceeds.*(?:mb|mib|size)|format\s*not\s*supported|unsupported\s*(?:file|format|type)|文件过大|超出.*大小|格式不支持|上传失败)/i;
   const VIDEO_WEEKLY_RE = /(?:past\s*7\s*days|weekly\s*video\s*limit|video\s*limit.*(?:week|7\s*days)|7\s*天.*视频|每周.*视频.*上限)/i;
@@ -199,6 +201,64 @@
     return btoa(binary);
   };
 
+  function scrollChatBottom() {
+    try {
+      const scrollers = [...document.querySelectorAll('*')].filter(el => {
+        if (!el || typeof getComputedStyle !== 'function') return false;
+        const st = getComputedStyle(el);
+        return (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 100;
+      });
+      scrollers.sort((a, b) => b.scrollHeight - a.scrollHeight);
+      if (scrollers[0]) scrollers[0].scrollTop = scrollers[0].scrollHeight;
+    } catch (_) { /* Best effort scroll. */ }
+  }
+
+  function findSendButton() {
+    const direct = local('button[data-testid="hatch-composer-send-button"],button[data-testid="composer-send-button"],button[data-testid="send-button"],button[aria-label="Send" i],button[aria-label="Send message" i],button[aria-label="发送"],button[aria-label="发送消息"],button[aria-label="發送"],button[aria-label="送出"]');
+    if (direct) return direct;
+    const labelRx = /^(?:send(?:\s+message)?|发送(?:消息)?|發送(?:訊息)?|傳送(?:訊息)?|送出)$/i;
+    const testIdRx = /^(?:hatch-composer-send-button|composer-send-button|send-button)$/i;
+    const excluded = 'aside,nav,[role="navigation"],div[class*="chat-user-bubble"],div[class*="group/msg"],div[class*="hatch-chat-groupable-bubble"]';
+    for (const r of roots) {
+      const found = [...(r.querySelectorAll?.('button,[role="button"]') || [])].find(b => {
+        if (typeof b.closest === 'function' && b.closest(excluded)) return false;
+        const aria = (b.getAttribute?.('aria-label') || '').trim();
+        const tid = (b.getAttribute?.('data-testid') || '').trim();
+        const text = (b.innerText || b.textContent || '').trim();
+        return testIdRx.test(tid) || labelRx.test(aria) || labelRx.test(text);
+      });
+      if (found) return found;
+    }
+    return null;
+  }
+
+  window.__museStudioDiag = () => {
+    const p = location.pathname;
+    const pathKind = p === '/thread/new' ? 'new' : /^\/thread\/[A-Za-z0-9_-]{1,128}$/.test(p) ? 'thread' : 'other';
+    const count = sel => { try { return document.querySelectorAll(sel).length; } catch (_) { return -1; } };
+    return JSON.stringify({
+      pathKind,
+      hasSearch: Boolean(location.search),
+      hasHash: Boolean(location.hash),
+      sent,
+      threadReported,
+      fetched,
+      channelClicked,
+      viewerOpened,
+      fieldConnected: Boolean(field.isConnected),
+      fieldLen: (field.value || '').length,
+      userBubbles: count(user),
+      allGroupBubbles: count('div[class*="hatch-chat-groupable-bubble"]'),
+      agentBubbles: count(agent),
+      stopBtns: count('[data-testid="hatch-composer-stop-button"],button[aria-label*="Stop" i],button[aria-label*="停止"]'),
+      imgAtts: count('[data-testid^="hatch-chat-attachment-presentation-image"]'),
+      vidAtts: count('[data-testid^="hatch-chat-attachment-presentation-video"],[data-hatch-video-wrapper]'),
+      dialogs: count('[role="dialog"],dialog[open]'),
+      stage,
+      statusKind: String(status).split(':')[0],
+    });
+  };
+
   window.__museStudioPoll = (expectedThreadId, captureThread = false) => {
     const thread = location.pathname.match(/^\/thread\/([A-Za-z0-9_-]{1,128})$/);
     if (location.origin !== 'https://muse.ai' || (location.pathname !== '/thread/new' && (!thread || thread[1].toLowerCase() === 'new'))) return 'composer';
@@ -208,7 +268,7 @@
       if (attachErr) return attachErr;
       if (location.pathname !== '/thread/new' || !field.isConnected || field.value !== prompt) return 'composer';
       if (refs.length && !attached()) return performance.now() - startTime > 30000 ? 'attachment' : 'waiting';
-      const button = local('button[data-testid="hatch-composer-send-button"],button[data-testid="composer-send-button"],button[data-testid="send-button"],button[aria-label="Send" i],button[aria-label="Send message" i],button[aria-label="发送"]');
+      const button = findSendButton();
       if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return performance.now() - startTime > 30000 ? 'composer' : 'waiting';
       stage = 'submitting';
       sent = true;
@@ -216,6 +276,7 @@
       return captureThread ? 'submitted' : 'waiting';
     }
 
+    scrollChatBottom();
     if (location.pathname === '/thread/new') return 'waiting';
     if (!thread || (expectedThreadId && thread[1] !== expectedThreadId)) return 'composer';
     if (captureThread && !threadReported) {

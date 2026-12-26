@@ -20,9 +20,9 @@ git:
   merge_or_publish: pending-pr-target-main
   pr_ci_current_state: pending
 current:
-  status: probe-creative-v2-synthetic-gates-and-account-1-redacted-probe-passed-release-candidate-built
-  background_probe: hidden-serial-probe-all-and-single-probe-account; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
-  background_probe_real: 0.3.0-probe-creative-account-1-session-confirmed-workspace-assigned-profile-available-quota-100-plan-free-extra-31B-ok-true; accounts-2-to-6-pending-rotation
+  status: probe-creative-v2-live-6accounts-switch-image-multiref-video-verified-recovery-pending-dom-adapt
+  background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
+  background_probe_real: 0.3.0-probe-creative-all-6-session-confirmed-workspace-assigned-quota-available-identityHook-true; profile-available-5-of-6-account-3-missing; switch-2-6-2-isolated-100-31B-vs-97-4B; live-image-5-22.7s-ok; live-multiref-1-26.7s-ok; live-cool-skip-2-video-4.1MB-74.8s-ok; recovery-1-and-5-fail-closed-anyAtts-1-imgAtts-0-pending-dom-adapt; reauth-not-destructively-triggered
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
   feature_summary: probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service

@@ -15,13 +15,28 @@ use tauri::{AppHandle, Manager};
 
 pub(crate) const FLAG: &str = "--probe-all";
 pub(crate) const SINGLE_FLAG: &str = "--probe-account";
+pub(crate) const SWITCH_FLAG: &str = "--verify-switch";
+pub(crate) const CREATIVE_FLAG: &str = "--verify-creative";
+pub(crate) const RECOVER_FLAG: &str = "--verify-recover";
 pub(crate) const REPORT_FILE: &str = "background-probe-report.json";
+pub(crate) const LIVE_REPORT_FILE: &str = "live-verify-report.json";
 pub(super) const PURPOSE: &str = "background-probe";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProbeTarget {
     All,
     Single(usize),
+    Switch(usize, usize),
+    Creative {
+        mode: String,
+        index: usize,
+        multi_ref: bool,
+        cool_skip: Option<usize>,
+    },
+    Recover {
+        mode: String,
+        task_id: String,
+    },
 }
 
 const HOME: &str = "https://muse.ai/";
@@ -88,6 +103,45 @@ where
         && index >= 1
     {
         return Some(ProbeTarget::Single(index));
+    }
+    if let Some(pos) = items.iter().position(|arg| arg == SWITCH_FLAG)
+        && let (Some(a), Some(b)) = (items.get(pos + 1), items.get(pos + 2))
+        && let (Ok(idx_a), Ok(idx_b)) = (a.parse::<usize>(), b.parse::<usize>())
+        && idx_a >= 1
+        && idx_b >= 1
+        && idx_a != idx_b
+    {
+        return Some(ProbeTarget::Switch(idx_a, idx_b));
+    }
+    if let Some(pos) = items.iter().position(|arg| arg == CREATIVE_FLAG)
+        && let (Some(mode), Some(raw_idx)) = (items.get(pos + 1), items.get(pos + 2))
+        && matches!(mode.as_str(), "image" | "video")
+        && let Ok(index) = raw_idx.parse::<usize>()
+        && index >= 1
+    {
+        let multi_ref = items.iter().any(|arg| arg == "--multi-ref");
+        let cool_skip = items
+            .iter()
+            .position(|arg| arg == "--cool-skip")
+            .and_then(|p| items.get(p + 1))
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|&n| n >= 1);
+        return Some(ProbeTarget::Creative {
+            mode: mode.clone(),
+            index,
+            multi_ref,
+            cool_skip,
+        });
+    }
+    if let Some(pos) = items.iter().position(|arg| arg == RECOVER_FLAG)
+        && let (Some(mode), Some(task_id)) = (items.get(pos + 1), items.get(pos + 2))
+        && matches!(mode.as_str(), "image" | "video")
+        && uuid::Uuid::try_parse(task_id).is_ok()
+    {
+        return Some(ProbeTarget::Recover {
+            mode: mode.clone(),
+            task_id: task_id.clone(),
+        });
     }
     None
 }
@@ -177,16 +231,7 @@ impl Report {
 
 /// Probe all accounts (or one 1-based account index for rotating real-account checks), hidden and redacted.
 pub(crate) fn run(app: &AppHandle, target: ProbeTarget) -> Report {
-    let accounts = registry::lock(app)
-        .map(|registry| {
-            registry
-                .snapshot
-                .accounts
-                .iter()
-                .map(|account| account.id.clone())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let accounts = account_ids(app);
     let entries = match target {
         ProbeTarget::All => accounts
             .iter()
@@ -199,8 +244,471 @@ pub(crate) fn run(app: &AppHandle, target: ProbeTarget) -> Report {
                 None => Vec::new(),
             }
         }
+        _ => Vec::new(),
     };
     Report::from_entries(entries)
+}
+
+fn account_ids(app: &AppHandle) -> Vec<String> {
+    registry::lock(app)
+        .map(|registry| {
+            registry
+                .snapshot
+                .accounts
+                .iter()
+                .map(|account| account.id.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+}
+
+fn write_live_report<T: Serialize>(app: &AppHandle, value: &T) {
+    let root = app.state::<BrowserState>().root.clone();
+    if let Ok(json) = serde_json::to_string_pretty(value) {
+        let _ = std::fs::write(root.join(LIVE_REPORT_FILE), json);
+    }
+}
+
+fn profile_hash(app: &AppHandle, account_id: &str) -> Option<Vec<u8>> {
+    let rt = runtime(app, account_id);
+    let profile = rt.muse_profile.as_ref()?;
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    if let Some(name) = &profile.display_name {
+        ctx.update(name.as_bytes());
+    }
+    ctx.update(&[0]);
+    if let Some(avatar) = &profile.avatar_data_url {
+        ctx.update(avatar.as_bytes());
+    }
+    Some(ctx.finish().as_ref().to_vec())
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffff_u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    (b << 16) | a
+}
+
+fn png_chunk(chunk_type: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + data.len());
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(chunk_type);
+    crc_input.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+    out
+}
+
+/// Zero-dependency 32x32 solid RGBA PNG encoded as a data URL for synthetic multi-ref tests.
+pub(super) fn solid_png_data_url(r: u8, g: u8, b: u8) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let (w, h) = (32_u32, 32_u32);
+    let mut row = Vec::with_capacity(w as usize * 4 + 1);
+    row.push(0);
+    for _ in 0..w {
+        row.extend_from_slice(&[r, g, b, 255]);
+    }
+    let mut raw = Vec::with_capacity(row.len() * h as usize);
+    for _ in 0..h {
+        raw.extend_from_slice(&row);
+    }
+    // Single uncompressed DEFLATE block (BTYPE=00, BFINAL=1) inside zlib wrapper.
+    let len = raw.len() as u16;
+    let mut zlib = Vec::with_capacity(raw.len() + 11);
+    zlib.extend_from_slice(&[0x78, 0x01, 0x01]);
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
+    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+
+    let mut png = Vec::new();
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    png.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+    png.extend_from_slice(&png_chunk(b"IDAT", &zlib));
+    png.extend_from_slice(&png_chunk(b"IEND", &[]));
+    format!("data:image/png;base64,{}", STANDARD.encode(png))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SwitchReport {
+    kind: &'static str,
+    index_a: usize,
+    index_b: usize,
+    step_a1: AccountReport,
+    step_b: AccountReport,
+    step_a2: AccountReport,
+    distinct_profile_hash: Option<bool>,
+    ok: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreativeLiveReport {
+    kind: &'static str,
+    mode: String,
+    requested_index: usize,
+    actual_index: Option<usize>,
+    multi_ref: bool,
+    cool_skip_index: Option<usize>,
+    cool_skip_cleared: Option<bool>,
+    task_id: Option<String>,
+    status: String,
+    stage: String,
+    thread_captured: bool,
+    media_bytes: Option<usize>,
+    elapsed_ms: u64,
+    error_code: Option<String>,
+    safe_message: Option<String>,
+    diag: Option<String>,
+    ok: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverLiveReport {
+    kind: &'static str,
+    mode: String,
+    task_id: String,
+    status: String,
+    stage: String,
+    media_bytes: Option<usize>,
+    elapsed_ms: u64,
+    error_code: Option<String>,
+    safe_message: Option<String>,
+    diag: Option<String>,
+    ok: bool,
+}
+
+fn run_switch_verify(app: &AppHandle, idx_a: usize, idx_b: usize) -> i32 {
+    let ids = account_ids(app);
+    let (Some(id_a), Some(id_b)) = (
+        idx_a.checked_sub(1).and_then(|i| ids.get(i)).cloned(),
+        idx_b.checked_sub(1).and_then(|i| ids.get(i)).cloned(),
+    ) else {
+        eprintln!("switch indices out of range");
+        return 1;
+    };
+    let step_a1 = probe_account(app, &id_a, idx_a);
+    let hash_a1 = profile_hash(app, &id_a);
+    let step_b = probe_account(app, &id_b, idx_b);
+    let hash_b = profile_hash(app, &id_b);
+    let step_a2 = probe_account(app, &id_a, idx_a);
+    let distinct = match (hash_a1, hash_b) {
+        (Some(ha), Some(hb)) => Some(ha != hb),
+        _ => None,
+    };
+    let ok = step_a1.session == "confirmed"
+        && step_b.session == "confirmed"
+        && step_a2.session == "confirmed"
+        && distinct != Some(false);
+    let report = SwitchReport {
+        kind: "switch",
+        index_a: idx_a,
+        index_b: idx_b,
+        step_a1,
+        step_b,
+        step_a2,
+        distinct_profile_hash: distinct,
+        ok,
+    };
+    write_live_report(app, &report);
+    eprintln!(
+        "switch #{}->#{}->#{} distinct={:?} ok={ok}",
+        idx_a, idx_b, idx_a, distinct
+    );
+    if ok { 0 } else { 1 }
+}
+
+fn run_creative_verify(
+    app: &AppHandle,
+    mode: String,
+    index: usize,
+    multi_ref: bool,
+    cool_skip: Option<usize>,
+) -> i32 {
+    let start = Instant::now();
+    let ids = account_ids(app);
+    let Some(target_id) = index.checked_sub(1).and_then(|i| ids.get(i)).cloned() else {
+        eprintln!("creative account index out of range");
+        return 1;
+    };
+    let cool_id = cool_skip.and_then(|ci| ci.checked_sub(1).and_then(|i| ids.get(i)).cloned());
+    if let Some(ref cid) = cool_id {
+        super::record_video_cooldown(app, cid, "weekly", "synthetic-cool-skip-test", None);
+    }
+
+    let references = if multi_ref {
+        vec![
+            (
+                "image".to_owned(),
+                solid_png_data_url(30, 120, 240),
+                Some("ref1.png".to_owned()),
+            ),
+            (
+                "image".to_owned(),
+                solid_png_data_url(230, 70, 60),
+                Some("ref2.png".to_owned()),
+            ),
+        ]
+    } else {
+        Vec::new()
+    };
+    let (prompt, option, duration) = if mode == "image" {
+        if multi_ref {
+            (
+                "Combine the blue tone from @Image1 and the red tone from @Image2 into a minimal geometric glass cube on a white studio background.".to_owned(),
+                "1:1".to_owned(),
+                None,
+            )
+        } else {
+            (
+                "A minimal frosted glass sphere resting on pale stone in soft morning sunlight, clean studio background.".to_owned(),
+                "1:1".to_owned(),
+                None,
+            )
+        }
+    } else {
+        (
+            "Slow smooth camera push-in toward a minimal ceramic vase with a single green leaf on a sunlit wooden table.".to_owned(),
+            "16:9".to_owned(),
+            Some(6),
+        )
+    };
+
+    let (target_arg, strategy_arg, failover_arg) = if cool_id.is_some() {
+        (None, Some("videoReady".to_owned()), Some(true))
+    } else {
+        (Some(target_id), Some("fixed".to_owned()), Some(false))
+    };
+
+    let launched = crate::creative::run_live_generate(
+        app.clone(),
+        &mode,
+        prompt,
+        option,
+        target_arg,
+        references,
+        strategy_arg,
+        failover_arg,
+        duration,
+    );
+
+    let mut report = CreativeLiveReport {
+        kind: "creative",
+        mode: mode.clone(),
+        requested_index: index,
+        actual_index: None,
+        multi_ref,
+        cool_skip_index: cool_skip,
+        cool_skip_cleared: None,
+        task_id: None,
+        status: "failed".to_owned(),
+        stage: "preparing".to_owned(),
+        thread_captured: false,
+        media_bytes: None,
+        elapsed_ms: 0,
+        error_code: None,
+        safe_message: None,
+        diag: None,
+        ok: false,
+    };
+
+    match launched {
+        Ok(initial) => {
+            report.task_id = Some(initial.id.to_string());
+            report.actual_index = initial
+                .account_id
+                .as_deref()
+                .and_then(|aid| ids.iter().position(|x| x == aid))
+                .map(|p| p + 1);
+            let limit = if mode == "video" {
+                Duration::from_secs(330)
+            } else {
+                Duration::from_secs(180)
+            };
+            let deadline = Instant::now() + limit;
+            loop {
+                match crate::creative::poll_live_task(app, &mode, initial.id) {
+                    Ok(snap) => {
+                        report.status = snap.status.to_owned();
+                        report.stage = snap.stage.to_owned();
+                        if snap.status == "completed" {
+                            report.media_bytes =
+                                crate::creative::task_media_bytes(app, &mode, initial.id);
+                            report.ok = report.media_bytes.is_some_and(|b| b > 0)
+                                && cool_skip.is_none_or(|cs| report.actual_index != Some(cs));
+                            break;
+                        }
+                        if snap.status == "failed" {
+                            report.error_code = snap.error_code;
+                            report.safe_message = snap.safe_message;
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        report.status = "failed".to_owned();
+                        report.error_code = Some(err.code.to_owned());
+                        report.safe_message = Some(err.safe_message);
+                        break;
+                    }
+                }
+                if Instant::now() >= deadline {
+                    report.diag = crate::creative::live_view_diag(app, initial.id);
+                    crate::creative::cancel_live_task(app, &mode, initial.id);
+                    report.status = "timeout".to_owned();
+                    report.error_code = Some("live_verify_timeout".to_owned());
+                    break;
+                }
+                thread::sleep(Duration::from_secs(2));
+            }
+            report.thread_captured =
+                super::product_store::creative_task_record(app, &initial.id.to_string())
+                    .ok()
+                    .and_then(|rec| rec.thread_id)
+                    .is_some_and(|tid| !tid.trim().is_empty());
+        }
+        Err(err) => {
+            report.error_code = Some(err.code.to_owned());
+            report.safe_message = Some(err.safe_message);
+        }
+    }
+
+    if let Some(ref cid) = cool_id {
+        let _ = super::dispatch(
+            app,
+            Action::ClearVideoCooldown {
+                account_id: cid.clone(),
+            },
+        );
+        report.cool_skip_cleared = Some(!super::is_video_cooling(app, cid));
+    }
+    report.elapsed_ms = start.elapsed().as_millis() as u64;
+    write_live_report(app, &report);
+    eprintln!(
+        "creative mode={} req=#{} actual={:?} status={} stage={} bytes={:?} thread={} ok={}",
+        report.mode,
+        report.requested_index,
+        report.actual_index,
+        report.status,
+        report.stage,
+        report.media_bytes,
+        report.thread_captured,
+        report.ok
+    );
+    if report.ok { 0 } else { 1 }
+}
+
+fn run_recover_verify(app: &AppHandle, mode: String, task_id: String) -> i32 {
+    let start = Instant::now();
+    let Ok(uuid) = uuid::Uuid::try_parse(&task_id) else {
+        return 1;
+    };
+    let mut report = RecoverLiveReport {
+        kind: "recover",
+        mode: mode.clone(),
+        task_id: task_id.clone(),
+        status: "failed".to_owned(),
+        stage: "preparing".to_owned(),
+        media_bytes: None,
+        elapsed_ms: 0,
+        error_code: None,
+        safe_message: None,
+        diag: None,
+        ok: false,
+    };
+    match crate::creative::run_live_recover(app.clone(), &mode, uuid) {
+        Ok(initial) => {
+            report.status = initial.status.to_owned();
+            report.stage = initial.stage.to_owned();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                match crate::creative::poll_live_task(app, &mode, uuid) {
+                    Ok(snap) => {
+                        report.status = snap.status.to_owned();
+                        report.stage = snap.stage.to_owned();
+                        if snap.status == "completed" {
+                            report.media_bytes =
+                                crate::creative::task_media_bytes(app, &mode, uuid);
+                            report.ok = report.media_bytes.is_some_and(|b| b > 0);
+                            break;
+                        }
+                        if snap.status == "failed" {
+                            report.error_code = snap.error_code;
+                            report.safe_message = snap.safe_message;
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        report.status = "failed".to_owned();
+                        report.error_code = Some(err.code.to_owned());
+                        report.safe_message = Some(err.safe_message);
+                        break;
+                    }
+                }
+                if Instant::now() >= deadline {
+                    report.diag = crate::creative::live_view_diag(app, uuid);
+                    crate::creative::cancel_live_task(app, &mode, uuid);
+                    report.status = "timeout".to_owned();
+                    report.error_code = Some("live_recover_timeout".to_owned());
+                    break;
+                }
+                thread::sleep(Duration::from_secs(2));
+            }
+        }
+        Err(err) => {
+            report.error_code = Some(err.code.to_owned());
+            report.safe_message = Some(err.safe_message);
+        }
+    }
+    report.elapsed_ms = start.elapsed().as_millis() as u64;
+    write_live_report(app, &report);
+    eprintln!(
+        "recover mode={} status={} stage={} bytes={:?} ok={}",
+        report.mode, report.status, report.stage, report.media_bytes, report.ok
+    );
+    if report.ok { 0 } else { 1 }
+}
+
+pub(crate) fn run_cli(app: &AppHandle, target: ProbeTarget) -> i32 {
+    match target {
+        ProbeTarget::All | ProbeTarget::Single(_) => {
+            let report = run(app, target);
+            let _ = write(app, &report);
+            eprintln!("{}", summary(&report));
+            report.exit_code()
+        }
+        ProbeTarget::Switch(a, b) => run_switch_verify(app, a, b),
+        ProbeTarget::Creative {
+            mode,
+            index,
+            multi_ref,
+            cool_skip,
+        } => run_creative_verify(app, mode, index, multi_ref, cool_skip),
+        ProbeTarget::Recover { mode, task_id } => run_recover_verify(app, mode, task_id),
+    }
 }
 
 pub(crate) fn write(app: &AppHandle, report: &Report) -> Result<(), AppError> {
@@ -235,6 +743,7 @@ pub(crate) fn summary(report: &Report) -> String {
 }
 
 /// Every probe view is already closed; give the native teardown a moment, then end with the real outcome.
+#[allow(dead_code)]
 pub(crate) fn finish(report: &Report) -> ! {
     thread::sleep(Duration::from_secs(2));
     std::process::exit(report.exit_code())
@@ -596,6 +1105,38 @@ mod tests {
         );
         assert_eq!(parse_mode(["--probe-account", "0"]), None);
         assert_eq!(parse_mode(["--probe-account", "abc"]), None);
+        assert_eq!(
+            parse_mode(["--verify-switch", "2", "6"]),
+            Some(ProbeTarget::Switch(2, 6))
+        );
+        assert_eq!(parse_mode(["--verify-switch", "2", "2"]), None);
+        assert_eq!(
+            parse_mode([
+                "--verify-creative",
+                "image",
+                "5",
+                "--multi-ref",
+                "--cool-skip",
+                "1"
+            ]),
+            Some(ProbeTarget::Creative {
+                mode: "image".into(),
+                index: 5,
+                multi_ref: true,
+                cool_skip: Some(1)
+            })
+        );
+        let id = "10000000-0000-4000-8000-000000000001";
+        assert_eq!(
+            parse_mode(["--verify-recover", "image", id]),
+            Some(ProbeTarget::Recover {
+                mode: "image".into(),
+                task_id: id.into()
+            })
+        );
+        assert_eq!(parse_mode(["--verify-recover", "image", "bad-id"]), None);
+        let png = solid_png_data_url(30, 120, 240);
+        assert!(png.starts_with("data:image/png;base64,iVBORw0KGgo"));
         assert!(requested(["--probe-all"]));
         assert!(requested(["muse-multiple.exe", "--probe-account", "1"]));
         for lookalike in [

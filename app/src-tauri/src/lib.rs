@@ -215,11 +215,9 @@ pub fn run() {
                 }
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    let report = browser::background::run(&handle, target);
-                    let _ = browser::background::write(&handle, &report);
-                    eprintln!("{}", browser::background::summary(&report));
-                    // Every probe view is already closed; end the process with the real outcome.
-                    browser::background::finish(&report);
+                    let exit_code = browser::background::run_cli(&handle, target);
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    std::process::exit(exit_code);
                 });
                 return Ok(());
             }

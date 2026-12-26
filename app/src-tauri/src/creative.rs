@@ -988,3 +988,115 @@ pub(super) async fn creative_save_local_result(
         .await
         .map_err(|_| media::file_error())?
 }
+
+#[derive(Clone, Debug)]
+pub(crate) struct LiveTaskSnapshot {
+    pub id: Uuid,
+    pub status: &'static str,
+    pub stage: &'static str,
+    pub account_id: Option<String>,
+    pub error_code: Option<String>,
+    pub safe_message: Option<String>,
+}
+
+impl From<CreativeTask> for LiveTaskSnapshot {
+    fn from(task: CreativeTask) -> Self {
+        Self {
+            id: task.id,
+            status: task.status,
+            stage: task.stage,
+            account_id: task.account_id,
+            error_code: task.error_code,
+            safe_message: task.safe_message,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_live_generate(
+    app: AppHandle,
+    mode: &str,
+    prompt: String,
+    option: String,
+    target_account: Option<String>,
+    references: Vec<(String, String, Option<String>)>,
+    strategy: Option<String>,
+    auto_failover: Option<bool>,
+    duration: Option<u16>,
+) -> Result<LiveTaskSnapshot, AppError> {
+    let mode = Mode::parse(mode)?;
+    let refs = references
+        .into_iter()
+        .map(|(kind, data_url, file_name)| media::ReferenceInput {
+            kind,
+            data_url,
+            file_name,
+        })
+        .collect();
+    let options = GenerateOptions {
+        duration,
+        video_mode: None,
+        references: Some(refs),
+        brief: None,
+        strategy,
+        auto_failover,
+    };
+    generate(app, mode, prompt, option, None, target_account, options).map(Into::into)
+}
+
+pub(crate) fn poll_live_task(
+    app: &AppHandle,
+    mode: &str,
+    task_id: Uuid,
+) -> Result<LiveTaskSnapshot, AppError> {
+    let mode = Mode::parse(mode)?;
+    recovery::query(app, mode, task_id).map(Into::into)
+}
+
+pub(crate) fn run_live_recover(
+    app: AppHandle,
+    mode: &str,
+    task_id: Uuid,
+) -> Result<LiveTaskSnapshot, AppError> {
+    let mode = Mode::parse(mode)?;
+    recovery::start(app.clone(), mode, task_id).map(Into::into)
+}
+
+pub(crate) fn task_media_bytes(app: &AppHandle, mode: &str, task_id: Uuid) -> Option<usize> {
+    let mode = Mode::parse(mode).ok()?;
+    let state = app.state::<StudioState>();
+    let jobs = state.lock().ok()?;
+    jobs.iter()
+        .find(|entry| entry.id == task_id && entry.mode == mode)
+        .and_then(|entry| entry.result.as_ref())
+        .and_then(|res| res.as_ref().ok())
+        .map(|media| media.byte_len())
+}
+
+pub(crate) fn live_view_diag(app: &AppHandle, task_id: Uuid) -> Option<String> {
+    let view = app.get_webview(&label(task_id))?;
+    let (send, recv) = std::sync::mpsc::sync_channel(1);
+    let expr = "(()=>{try{if(location.origin!=='https://muse.ai')return 'non-muse';if(typeof window.__museStudioDiag==='function')return window.__museStudioDiag();const p=location.pathname;const pathKind=p==='/thread/new'?'new':/^\\/thread\\/[A-Za-z0-9_-]+$/.test(p)?'thread':'other';const imgs=[...document.querySelectorAll('[data-testid=\"hatch-chat-attachment-presentation-image\"] img')];const anyAtts=document.querySelectorAll('[data-testid^=\"hatch-chat-attachment-presentation-\"]').length;const agentImgs=[...document.querySelectorAll('div[class*=\"hatch-agent-bubble-bg\"] img')];const protoOf=el=>{const s=el?(el.currentSrc||el.src||''):'';if(!s)return 'none';try{const u=new URL(s);return ['https:','blob:','data:'].includes(u.protocol)?u.protocol:'other';}catch(_){return 'other';}};const imgInsideAgent=imgs.filter(el=>!!el.closest('div[class*=\"hatch-agent-bubble-bg\"]')).length;const anyImg=document.querySelector('[data-testid^=\"hatch-chat-attachment-presentation-\"] img')||agentImgs[0];const pollVal=typeof window.__museStudioPoll==='function'?String(window.__museStudioPoll()).slice(0,24):'none';return JSON.stringify({hasDiag:false,pathKind,userBubbles:document.querySelectorAll('div[class*=\"hatch-chat-groupable-bubble\"][class*=\"chat-user-bubble\"]').length,agentBubbles:document.querySelectorAll('div[class*=\"hatch-agent-bubble-bg\"]').length,imgAtts:imgs.length,imgInsideAgent,imgProto:protoOf(imgs[0]),anyAtts,agentImgs:agentImgs.length,anyImgProto:protoOf(anyImg),vidAtts:document.querySelectorAll('[data-testid=\"hatch-chat-attachment-presentation-video\"] video').length,vidWrappers:document.querySelectorAll('[data-hatch-video-wrapper]').length,pollVal});}catch(_){return 'diag-err';}})()";
+    view.eval_with_callback(expr, move |raw| {
+        let _ = send.try_send(raw);
+    })
+    .ok()?;
+    let raw = recv.recv_timeout(std::time::Duration::from_secs(3)).ok()?;
+    let parsed: String = serde_json::from_str(&raw).unwrap_or(raw);
+    Some(parsed.chars().take(512).collect())
+}
+
+pub(crate) fn cancel_live_task(app: &AppHandle, mode: &str, task_id: Uuid) {
+    let Ok(mode) = Mode::parse(mode) else {
+        return;
+    };
+    if let Ok(mut jobs) = app.state::<StudioState>().lock()
+        && let Some(job) = jobs.iter_mut().find(|e| e.id == task_id && e.mode == mode)
+    {
+        job.cancel.store(true, Ordering::Release);
+        job.stage = "cancelled";
+    }
+    if let Some(view) = app.get_webview(&label(task_id)) {
+        let _ = view.close();
+    }
+}
