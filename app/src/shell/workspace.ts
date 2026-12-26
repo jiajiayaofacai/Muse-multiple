@@ -71,13 +71,14 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let moveGroupAccountId: string | null = null;
   let dialogKind: 'account' | 'tab' | 'edit-account' | 'create-group' | 'rename-group' | 'move-group' = 'account';
   let editingAccountId: string | null = null;
+  let editNameDirty = false;
   let probeFeedbackId: string | null = null;
   let updateStatus = '等待检查';
   let checkingUpdates = false;
   let creativeExpanded = false;
   let localToolsExpanded = false;
   let hibernatedExpanded = false;
-  let dashboardQuotaRefresh: { completed: number; total: number; failed: number; done: boolean } | null = null;
+  let dashboardQuotaRefresh: { mode: 'probe' | 'quota'; completed: number; total: number; failed: number; done: boolean } | null = null;
 
   root.innerHTML = `<div class="workspace-shell">
     <header class="topbar"><button class="brand" data-action="home" aria-label="Muse-multiple 首页"><span class="brand-mark">M</span><span>Muse<span class="brand-light">-multiple</span></span></button>
@@ -255,6 +256,19 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       selectedAccountId = null;
       route = 'home';
     }
+    if (dialog.open && dialogKind === 'edit-account' && editingAccountId && !editNameDirty) {
+      const updatedAccount = snapshot.accounts.find(account => account.id === editingAccountId);
+      const nameInput = dialog.querySelector<HTMLInputElement>('#dialog-input');
+      if (updatedAccount && nameInput) {
+        const identifier = displayAccountIdentifier(updatedAccount);
+        const nextName = updatedAccount.name.trim() === identifier ? '' : updatedAccount.name;
+        if (nameInput.value !== nextName) {
+          nameInput.value = nextName;
+          const hint = dialog.querySelector('#dialog-hint');
+          if (hint) hint.textContent = nameHint(nextName);
+        }
+      }
+    }
     render();
   }
 
@@ -267,7 +281,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const { quota, museProfile } = runtime ?? {};
     const balance = quota && ['available', 'depleted', 'unlimited'].includes(quota.state) ? quotaBalance(quota) : '';
     const summary = /^(?:\d+%|无限|低余量|正常)$/.test(balance) ? balance : '';
-    const extraLabel = summary && quotaCardSummary(quota).extraLabel ? `+${quotaCardSummary(quota).extraLabel}` : '';
+    const extraLabel = summary && quotaCardSummary(quota).extraLabel ? quotaCardSummary(quota).extraLabel! : '';
     const presence = accountPresence(account, runtime, snapshot?.activeAccountId ?? null);
     const cooling = videoCooldownActive(runtime);
     const identifier = displayAccountIdentifier(account);
@@ -275,8 +289,14 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const rowIdentifier = identifier || storedName;
     const name = storedName === rowIdentifier ? '' : storedName;
     const label = esc(accountLabel(account));
-    return `<div class="account-item" data-id="${esc(account.id)}"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, name, summary, extraLabel].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        <span class="avatar-wrap">${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}${extraLabel ? `<small class="account-quota-extra">${esc(extraLabel)}</small>` : ''}</span></span></button>
+    const detailParts = [
+      name ? `<span class="account-name">${esc(name)}</span>` : '',
+      summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : '',
+      extraLabel ? `<small class="account-quota-extra">${esc(extraLabel)}</small>` : '',
+    ].filter(Boolean);
+    const detailTitle = [name, summary, extraLabel].filter(Boolean).join(' ');
+    return `<div class="account-item" data-id="${esc(account.id)}"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, detailTitle].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
+        <span class="avatar-wrap">${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${detailParts.join(' ')}</span></span></button>
         <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
   }
 
@@ -631,6 +651,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         return;
       }
       editingAccountId = kind === 'edit-account' ? targetId ?? null : null;
+      editNameDirty = false;
       const editing = kind === 'edit-account';
       const account = editing ? snapshot?.accounts.find(item => item.id === editingAccountId) : undefined;
       const runtime = editing ? snapshot?.runtimes.find(item => item.accountId === editingAccountId) : undefined;
@@ -702,6 +723,26 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     await recordAudit(`probe:${kind}`, code ? 'failed' : 'succeeded', code);
   }
 
+  async function runFullAccountProbe(accountId: string, tabId: string): Promise<{ failed: boolean }> {
+    // Session, profile and quota are independent probes; a rejected command must not skip the others.
+    let failed = false;
+    for (const probe of [
+      { type: 'checkAccountSession', accountId, tabId },
+      { type: 'detectAccountProfile', accountId, tabId },
+      { type: 'refreshQuota', accountId, tabId },
+    ] as const) {
+      const sent = await perform(probe);
+      const kind = probe.type === 'checkAccountSession' ? 'session' : probe.type === 'detectAccountProfile' ? 'profile' : 'quota';
+      await waitForProbeResult(accountId, tabId, kind);
+      await recordProbeResult(accountId, kind);
+      if (!sent || probeErrorCode(accountId, kind)) failed = true;
+      if (probe.type === 'checkAccountSession' && snapshot?.runtimes.find(item => item.accountId === accountId)?.sessionStatus === 'reauthRequired') {
+        return { failed: true };
+      }
+    }
+    return { failed };
+  }
+
   async function onClick(event: MouseEvent): Promise<void> {
     const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]');
     if (!button || button.disabled || !root.contains(button)) return;
@@ -733,7 +774,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (!ready || (dashboardQuotaRefresh && !dashboardQuotaRefresh.done)) return;
       const targets = quotaRefreshTargets(snapshot);
       if (!targets.length) return;
-      dashboardQuotaRefresh = { completed: 0, total: targets.length, failed: 0, done: false };
+      dashboardQuotaRefresh = { mode: 'quota', completed: 0, total: targets.length, failed: 0, done: false };
       render();
       for (const target of targets) {
         const sent = await perform({ type: 'refreshQuota', ...target });
@@ -749,19 +790,17 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     }
     if (action === 'batch-probe-accounts') {
       if (!ready || (dashboardQuotaRefresh && !dashboardQuotaRefresh.done)) return;
-      const targets = quotaRefreshTargets(snapshot);
+      const targets = quotaRefreshTargets(snapshot).filter(target => {
+        const runtime = snapshot?.runtimes.find(item => item.accountId === target.accountId);
+        return runtime?.sessionStatus !== 'checking' && runtime?.profileStatus !== 'checking';
+      });
       if (!targets.length) return;
-      dashboardQuotaRefresh = { completed: 0, total: targets.length, failed: 0, done: false };
+      dashboardQuotaRefresh = { mode: 'probe', completed: 0, total: targets.length, failed: 0, done: false };
       render();
       for (const target of targets) {
-        await perform({ type: 'checkAccountSession', ...target });
-        await waitForProbeResult(target.accountId, target.tabId, 'session');
-        await recordProbeResult(target.accountId, 'session');
-        const sent = await perform({ type: 'refreshQuota', ...target });
-        await waitForProbeResult(target.accountId, target.tabId, 'quota');
-        await recordProbeResult(target.accountId, 'quota');
+        const { failed } = await runFullAccountProbe(target.accountId, target.tabId);
         dashboardQuotaRefresh.completed++;
-        if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh.failed++;
+        if (failed) dashboardQuotaRefresh.failed++;
         if (!disposed) render();
       }
       dashboardQuotaRefresh.done = true;
@@ -925,19 +964,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         if (!window.confirm(`探测账号「${model.label}」的登录状态、智能体资料和额度？三项分别查询，仅读取此账号的 Muse 页面。`)) return;
         probeFeedbackId = id;
         accountFeedback(`正在探测账号「${model.label}」…`);
-        const tabId = model.tab.id;
-        // Session, profile and quota are independent probes; a rejected command must not skip the others.
-        for (const probe of [
-          { type: 'checkAccountSession', accountId: id, tabId },
-          { type: 'detectAccountProfile', accountId: id, tabId },
-          { type: 'refreshQuota', accountId: id, tabId },
-        ] as const) {
-          await perform(probe);
-          const kind = probe.type === 'checkAccountSession' ? 'session' : probe.type === 'detectAccountProfile' ? 'profile' : 'quota';
-          await waitForProbeResult(id, tabId, kind);
-          await recordProbeResult(id, kind);
-          if (probe.type === 'checkAccountSession' && snapshot?.runtimes.find(item => item.accountId === id)?.sessionStatus === 'reauthRequired') break;
-        }
+        await runFullAccountProbe(id, model.tab.id);
         accountFeedback(accountProbeMessage(snapshot, id) ?? `账号「${model.label}」：暂不能确认探测结果，请查看错误提示后重试。`);
         return;
       }
@@ -1226,6 +1253,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       find('#dialog-error').textContent = '';
     }
     if (!(target instanceof HTMLInputElement) || target.id !== 'dialog-input' || ['tab', 'create-group', 'rename-group', 'move-group'].includes(dialogKind)) return;
+    if (dialogKind === 'edit-account') editNameDirty = true;
     find('#dialog-hint').textContent = nameHint(target.value);
   };
   const compositionStartHandler = (event: CompositionEvent) => {
@@ -1250,6 +1278,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   root.addEventListener('compositionend', compositionEndHandler);
   const dialogCancelHandler = (event: Event) => { if (busy) event.preventDefault(); };
   const dialogCloseHandler = () => {
+    editNameDirty = false;
     syncLayout();
     if (returnFocus?.isConnected) returnFocus.focus();
     else find<HTMLButtonElement>('.brand').focus();

@@ -417,6 +417,8 @@
     '[class*="hatch-avatar"] video',
     '[data-avatar-parity-side] img',
     '[data-testid*="avatar" i] img',
+    '[class*="group/status-avatar"] video',
+    '[class*="group/status-avatar"] img',
     'header [class*="avatar" i] img',
     'nav [class*="avatar" i] img',
     'button[aria-label*="Profile" i] img',
@@ -452,6 +454,75 @@
     const pool = named.length ? named : records;
     if (pool.length !== 1) return null;
     return pool[0];
+  }
+  const GENERIC_COMPANION_NAMES = /^(?:muse|meta|muse\s*ai|聊天|设置|更多|chat|settings|more)$/iu;
+  function companionNameFromValue(raw) {
+    const cleaned = stripCompanionStatus(raw);
+    return cleaned && !GENERIC_COMPANION_NAMES.test(cleaned) ? cleaned : '';
+  }
+  function mediaReady(el) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect?.() || { width: 0, height: 0 };
+    const measured = rect.width > 0 || rect.height > 0;
+    if (measured && (rect.width < 16 || rect.height < 16 || rect.width > 520 || Math.abs(rect.width - rect.height) > 64)) return false;
+    if (!measured && !(el.getClientRects?.().length > 0)) return false;
+    if (el.tagName === 'IMG') return Boolean(avatarSource(el.currentSrc || el.src, false) || (el.complete && el.naturalWidth > 0));
+    if (el.tagName === 'VIDEO') return el.readyState >= 2 && el.videoWidth > 0;
+    if (el.tagName === 'CANVAS') return el.width > 0 && el.height > 0;
+    return false;
+  }
+  function companionStatusControl(root = document) {
+    const hosts = Array.from(root.querySelectorAll?.('[class*="group/status-avatar"]') || [])
+      .filter(el => !el.closest?.(AVATAR_EXCLUDED) && el.getClientRects?.().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false);
+    const names = [];
+    let control = null;
+    let image = null;
+    for (const host of hosts) {
+      for (const btn of host.querySelectorAll?.('[role="button"], button, a') || []) {
+        if (btn.closest?.(AVATAR_EXCLUDED) || !(btn.getClientRects?.().length > 0) || btn.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+        const candidate = [btn.getAttribute?.('aria-label'), btn.getAttribute?.('title'), btn.textContent]
+          .map(companionNameFromValue).find(Boolean) || '';
+        if (candidate) {
+          if (!names.includes(candidate)) names.push(candidate);
+          if (!control) control = btn;
+        }
+      }
+      if (!image) {
+        const media = Array.from(host.querySelectorAll?.('video, img, canvas') || [])
+          .find(el => !el.closest?.(AVATAR_EXCLUDED) && mediaReady(el));
+        if (media) {
+          image = media;
+          if (!control) control = media.closest?.('button, a, [role="button"], [role="link"]') || host;
+        }
+      }
+    }
+    if (names.length > 1) return null;
+    let name = names[0] || '';
+    if (!name) {
+      const dockNames = [];
+      for (const link of root.querySelectorAll?.('a[href="/"], a[href="https://muse.ai/"]') || []) {
+        if (link.closest?.(AVATAR_EXCLUDED) || !(link.getClientRects?.().length > 0) || link.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+        const match = String(link.getAttribute?.('aria-label') || '').trim().match(/^打开与(.+?)的完整聊天$/u);
+        const candidate = match ? companionNameFromValue(match[1]) : '';
+        if (candidate && !dockNames.includes(candidate)) {
+          dockNames.push(candidate);
+          if (!control) control = link;
+        }
+      }
+      if (dockNames.length > 1) return null;
+      if (dockNames.length === 1) name = dockNames[0];
+    }
+    if (!name && !image && root === document && profilePage()) {
+      const title = typeof document.title === 'string' ? document.title.trim() : '';
+      const match = title.match(/^(?:聊天|资源库|对话|Chat|Library)\s*[—–]\s*(.+)$/u);
+      const candidate = match ? profileName(match[1]) : '';
+      if (candidate && !/^(?:muse|meta|muse\s*ai)$/iu.test(candidate)) {
+        return { name: candidate, url: '', id: '', image: null, control: null, siteOnly: false };
+      }
+    }
+    if (!name && !image) return null;
+    const url = image ? avatarSource(image.currentSrc || image.src, image.complete) : '';
+    return { name, url, id: '', image, control, siteOnly: false };
   }
 
   async function waitForHydration() {
@@ -511,9 +582,20 @@
     }
     function applyDomIdentity() {
       const dom = domAccountControl();
-      if (!dom) return;
-      if (!profile || profile.siteOnly !== false) { use(dom); return; }
-      if (!profile.name || !profile.url) use({ ...profile, name: profile.name || dom.name, url: profile.url || dom.url, image: profile.image || dom.image });
+      const status = companionStatusControl();
+      const combined = dom && status
+        ? {
+            ...dom,
+            name: status.name || dom.name,
+            url: dom.url || status.url,
+            image: dom.image || status.image,
+            control: status.control || dom.control,
+            siteOnly: false,
+          }
+        : status || dom;
+      if (!combined) return;
+      if (!profile || profile.siteOnly !== false) { use(combined); return; }
+      if (!profile.name || !profile.url) use({ ...profile, name: profile.name || combined.name, url: profile.url || combined.url, image: profile.image || combined.image });
     }
     use(combine(fromSession, control));
     applyApiIdentity();
@@ -670,20 +752,21 @@
   function parseTrilingualUsageText(raw) {
     const normalized = (raw || '').normalize('NFKC');
     const lines = normalized.split('\n').map(s => s.trim()).filter(Boolean);
-    const start = lines.findIndex(ln => /^(?:usage|用量|使用量)$/i.test(ln));
+    const start = lines.findIndex(ln => /^(?:usage|使用情况|用量|使用量)$/i.test(ln));
     const sliced = start >= 0 ? lines.slice(start + 1) : lines;
     const end = sliced.findIndex(ln => /^(?:language|语言|語言)$/i.test(ln));
     const body = end >= 0 ? sliced.slice(0, end) : sliced;
     const text = body.join('\n');
     const extra = {};
     for (const ln of body) {
-      if (/^.{1,60}?(?:\s+plan|計劃|计划|方案)$/i.test(ln)) { extra.plan = cleanQuotaText(ln, 48); break; }
+      if (/^(?:.{1,60}?(?:\s+plan|計劃|计划|方案)|.{0,60}?(?:免费版|免費版|专业版|專業版|高级版|高級版|进阶版|進階版))$/i.test(ln)) { extra.plan = cleanQuotaText(ln, 48); break; }
     }
     const reset = text.match(/Weekly limit resets? on ([^\n]+)/i)
       || text.match(/(?:每(?:週|周|星期)|週|周)(?:上限|限額|限额|額度|额度)(?:會|会|將|将)?(?:於|于|在)\s*([^\n]+?)\s*(?:重設|重置)/)
+      || text.match(/周限[额額]重置[时時][间間][：:]\s*([^\n]+)/)
       || text.match(/将在\s*(.+?)\s*重置/);
     if (reset) extra.reset = cleanQuotaText(reset[1], 48);
-    const extraIdx = body.findIndex(ln => /^(?:(?:Additional|Extra)\s+tokens|(?:額外|额外)(?:的)?(?:符元|符記|代幣|代币|令牌|憑證|凭证|词元|tokens))/i.test(ln));
+    const extraIdx = body.findIndex(ln => /^(?:(?:Additional|Extra)\s+(?:tokens|usage)|(?:額外|额外)(?:的)?(?:使用(?:額度|额度)|(?:額度|额度)|符元|符記|代幣|代币|令牌|憑證|凭证|词元|tokens))/i.test(ln));
     const weeklyLines = extraIdx >= 0 ? body.slice(0, extraIdx) : body;
     const extraLines = extraIdx >= 0 ? body.slice(extraIdx) : [];
     const pctFromLines = list => {
