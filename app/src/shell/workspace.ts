@@ -425,8 +425,19 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     return `<div class="hibernated-group"><button class="group-toggle" data-action="toggle-hibernated" aria-expanded="${hibernatedExpanded}" aria-controls="hibernated-list"><span class="group-chevron ${hibernatedExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">休眠组</span><span class="nav-count">${hibernated.length}</span></button><div id="hibernated-list" class="hibernated-list" ${hibernatedExpanded ? '' : 'hidden'}>${hibernated.map(account => `<div class="hibernated-row"><span>${esc(accountLabel(account))}</span><button type="button" class="text-button" data-action="unhibernate-account" data-id="${esc(account.id)}" ${ready ? '' : 'disabled'}>唤醒</button></div>`).join('')}</div></div>`;
   }
 
+  function renderAccountList(): void {
+    const list = sidebar.querySelector<HTMLElement>('#account-list');
+    if (!list) return;
+    const prevScrollTop = list.scrollTop;
+    list.innerHTML = accountRowsMarkup();
+    list.scrollTop = prevScrollTop;
+  }
+
   function renderSidebar(): void {
     if (composingAccountSearch && document.activeElement === sidebar.querySelector('.account-search')) return;
+    const prevAccountsScrollTop = sidebar.querySelector<HTMLElement>('#account-list')?.scrollTop ?? 0;
+    const prevHibernatedScrollTop = sidebar.querySelector<HTMLElement>('#hibernated-list')?.scrollTop ?? 0;
+    const prevSidebarScrollTop = sidebar.scrollTop;
     const accounts = snapshot?.accounts ?? [];
     const menu = find<HTMLElement>('#account-menu');
     const folderMenu = find<HTMLElement>('#folder-menu');
@@ -441,6 +452,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       <div class="local-tools-group"><button class="group-toggle" data-action="toggle-local-tools" aria-expanded="${localToolsExpanded}" aria-controls="local-tools-list"><span class="group-chevron ${localToolsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">本机工具</span></button><div id="local-tools-list" class="creative-subnav" ${localToolsExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'account-organizer' ? 'active' : ''}" data-action="account-organizer" title="账号标签、分组、置顶与排序">账号整理</button><button class="nav-button ${route === 'task-history' ? 'active' : ''}" data-action="task-history" title="本机任务与下载历史">任务历史</button><button class="nav-button ${route === 'creative-library' ? 'active' : ''}" data-action="creative-library" title="本机提示词与素材收藏">创意素材库</button><button class="nav-button ${route === 'local-queue' ? 'active' : ''}" data-action="local-queue" title="应用运行期间的一次性队列">本机定时队列</button><button class="nav-button ${route === 'device-transfer' ? 'active' : ''}" data-action="device-transfer" title="手动配对并加密迁移所选本机工作数据，不迁移登录资料">设备迁移</button></div></div>
       <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-expanded="${!shell.classList.contains('compact')}">${icon('panel')}<span class="nav-label">收起侧栏</span></button></div>`;
     sidebar.append(menu, folderMenu);
+    const nextAccountList = sidebar.querySelector<HTMLElement>('#account-list');
+    if (nextAccountList) nextAccountList.scrollTop = prevAccountsScrollTop;
+    const nextHibernatedList = sidebar.querySelector<HTMLElement>('#hibernated-list');
+    if (nextHibernatedList) nextHibernatedList.scrollTop = prevHibernatedScrollTop;
+    sidebar.scrollTop = prevSidebarScrollTop;
     accountMenu.refresh();
     refreshFolderMenu();
   }
@@ -843,7 +859,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (action === 'create-group') return openDialog('create-group');
     if (action === 'toggle-sidebar-folder' && button.dataset.folder) {
       updateFolderMeta(toggleFolderCollapsed(folderMeta, button.dataset.folder));
-      find('.accounts').innerHTML = accountRowsMarkup();
+      renderAccountList();
       return;
     }
     if (action === 'folder-menu' && button.dataset.folder) {
@@ -859,7 +875,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (action === 'move-folder-up' || action === 'move-folder-down') {
         const names = collectFolderNames(snapshot?.accounts ?? [], folderMeta);
         updateFolderMeta(moveFolderInOrder(folderMeta, names, folder, action === 'move-folder-up' ? 'up' : 'down'));
-        find('.accounts').innerHTML = accountRowsMarkup();
+        renderAccountList();
         return;
       }
       if (action === 'dissolve-group') {
@@ -871,7 +887,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
           if (!ok) return;
         }
         updateFolderMeta(removeFolderMeta(folderMeta, folder));
-        find('.accounts').innerHTML = accountRowsMarkup();
+        renderAccountList();
         accountFeedback(`分组「${folder}」已解散，账号已移回顶层。`);
         return;
       }
@@ -1244,7 +1260,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const target = event.target;
     if (target instanceof HTMLInputElement && target.matches('.account-search')) {
       accountSearch = target.value;
-      if (!composingAccountSearch) find('.accounts').innerHTML = accountRowsMarkup();
+      if (!composingAccountSearch) renderAccountList();
       return;
     }
     if (target instanceof HTMLInputElement && ['dialog-account', 'dialog-input'].includes(target.id)) {
@@ -1263,7 +1279,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if ((event.target as Element).matches('.account-search')) {
       composingAccountSearch = false;
       accountSearch = (event.target as HTMLInputElement).value;
-      find('.accounts').innerHTML = accountRowsMarkup();
+      renderAccountList();
     }
   };
   const avatarErrorHandler = (event: Event) => {

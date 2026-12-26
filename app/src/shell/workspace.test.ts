@@ -1374,4 +1374,53 @@ describe('累计本机功能导航', () => {
       { type: 'refreshQuota', accountId: 'b', tabId: 'tab-b' },
     ]);
   });
+
+  it('侧栏点击底部账号、收到快照与折叠分组时保持滚动位置不变', async () => {
+    await mount(true);
+    const accounts = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map((id, index) => ({
+      id,
+      name: `账号${index + 1}`,
+      note: '',
+      lastUsedAt: index,
+      sortOrder: index * 10,
+      groupName: index < 2 ? '分组一' : null,
+    }));
+    const runtimes = accounts.map(account => ({
+      accountId: account.id,
+      lifecycle: 'unopened' as const,
+      sessionStatus: 'unknown' as const,
+      activeTabId: null,
+      protectionReasons: [],
+    }));
+    runtime.snapshot = {
+      ...baseSnapshot(),
+      revision: runtime.snapshot!.revision + 1,
+      accounts,
+      runtimes,
+    };
+    runtime.receive?.(runtime.snapshot);
+
+    const list = root.querySelector<HTMLElement>('#account-list')!;
+    list.scrollTop = 180;
+    expect(list.scrollTop).toBe(180);
+
+    click(root, '.account-row[data-id="a6"]');
+    await settle();
+    expect(root.querySelector<HTMLElement>('#account-list')!.scrollTop).toBe(180);
+    expect(root.querySelector('.account-row[data-id="a6"]')?.classList.contains('active')).toBe(true);
+
+    runtime.snapshot = {
+      ...runtime.snapshot!,
+      revision: runtime.snapshot!.revision + 1,
+      tabs: [{ id: 'tab-a6', accountId: 'a6', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false }],
+      runtimes: runtime.snapshot!.runtimes.map(item => item.accountId === 'a6' ? { ...item, lifecycle: 'active' as const, activeTabId: 'tab-a6' } : item),
+    };
+    runtime.receive?.(runtime.snapshot);
+    expect(root.querySelector<HTMLElement>('#account-list')!.scrollTop).toBe(180);
+
+    click(root, '[data-action="toggle-sidebar-folder"][data-folder="分组一"]');
+    expect(root.querySelector<HTMLElement>('#account-list')!.scrollTop).toBe(180);
+    click(root, '[data-action="toggle-sidebar-folder"][data-folder="分组一"]');
+    expect(root.querySelector<HTMLElement>('#account-list')!.scrollTop).toBe(180);
+  });
 });
