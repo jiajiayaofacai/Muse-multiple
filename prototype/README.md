@@ -2,7 +2,7 @@
 
 用于确认首页、仪表盘、独立控制台、账号标签页和设置的布局与交互。它是独立的静态 HTML/CSS/JavaScript 原型，不是 Rust/Tauri 正式应用，不修改三个参考项目，也没有安装依赖。
 
-2026-12-12 文档更新：本目录仍仅是设计原型。日常账号请使用正式工程的 Release，见[应用使用说明](../app/README.md)；当前能力与未完成项见[验证矩阵](../specs/verifications/e16-local-completion.md)。不在原型输入真实账号信息。
+2026-12-26 文档更新：本目录仍仅是静态设计原型。日常账号请使用正式工程 `v0.3.0` Release，见[应用使用说明](../app/README.md)；当前能力与 `v0.3.0` 实测结果见[probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)。不在原型输入真实账号信息。
 
 ## 打开
 

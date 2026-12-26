@@ -1,12 +1,23 @@
 ---
 type: impact-assessment
-context: E16 account editing, agent profile persistence and page lifecycle; earlier assessments are historical
+context: v0.3.0 release (main@70106bd, source e79db66) probe/creative v2, bookmark-style sidebar and recovery.js fix; earlier assessments are historical
 ---
 
 # Muse-multiple 变更影响记录
 
 
-## 最新影响：账号探测拆分为会话 / 额度 / 资料（2026-12-15）
+## 最新影响：v0.3.0 探测增强、创意台/画布 v2、书签式侧栏与 recovery.js 修复（2026-12-26）
+
+- Target：`feat/probe-creative-v2`（Phase 0–8，最终合并为 `main@70106bd`，版本号源码 `e79db66`，标签 `v0.3.0`）。涉及：
+  - 探测与安全后端：`browser/{account-probe.js,account-identity.js,auto-approve.js,background.rs,credential_vault.rs,proxy_relay.rs,quota.rs,video_cooldown.rs,probe.rs,registry.rs,actions.rs,views.rs}`
+  - 创意与恢复：`creative.rs`、`creative/{composer.js,media.rs,recovery.js,recovery.rs,worker.rs}`、`features/{creative-controller.ts,creative-workbench.ts,creative-inspirations.ts,media-preprocess.ts,video-canvas.ts,probe-scheduler.ts,task-history.ts,local-task-queue.ts}`
+  - 侧栏排序与分组：`shell/{account-folders.ts,account-drag.ts,account-menu.ts,workspace.ts,workspace.css}`、`ui/markup.ts`
+- Dependents：契约 `app/contracts/{workspace.ts,creative.ts,feature-expansion.ts}` 与权限清单（新增 `creative_cancel_task`、`account_import_cookies`、`credential_export_encrypted`、`credential_import_encrypted`、`proxy_configure_auth`）；侧栏排序与分组复用现有 `update_account_organization`，零新增 Tauri 命令。
+- Affected Stories：E17（`v0.3.0` 探测增强、创意台/无限画布 v2、Chrome 书签式侧栏与 `recovery.js` 历史图片恢复修复）。不改变账号稳定 UUID 与独立 WebView2 Profile 映射。
+- Test Coverage：前端 `typecheck`/`lint`/`build`、**29 文件 / 390 Vitest**（语句 `86.9%`、分支 `80.4%`）、**84 站点**（含 `creative-recovery.test.cjs` 24 项）、Edge E2E（`ui-theme` + `ui-routes`）**10/10**；Rust `fmt`/`clippy --locked`/**137 测试**（沙盒内 136 + 沙盒外 `downloads` 1/1）。真机 6 账号轮换实测（零 CDP）：探测 6/6 会话与双层额度、`#2↔#6` 切换、生图/多参考/冷却跳过/视频及 `#5`/`#1` 历史图片跨进程只读恢复全部通过。
+- Risk: Medium — 历史视频因惰性占位 `[data-hatch-video-wrapper]` 在严格零点击红线下保持 fail-closed；`v0.3.0` 三份产物（便携 EXE、NSIS Setup EXE、MSI）均 `NotSigned` 且未执行实机安装升级；真实会话过期重登、真实代理出口与 `.musecred` 物理双设备迁移仍待验收。详见 [probe-creative-v2 验证报告](verifications/probe-creative-v2.md)。
+
+## 历史影响：账号探测拆分为会话 / 额度 / 资料（2026-12-15）
 
 - Target：`app/src-tauri/src/browser/account-probe.js`（三种模式、各自截止时间）、新增 `probe.rs`（分发与三类回执解析）、`logic.rs`（会话 4 字段与资料 5 字段回执）、`registry.rs`（三套 pending 与只写自身状态）、`model.rs`（`profileStatus/profileMessage`、新动作 `DetectAccountProfile`）、`views.rs`（`muse-profile` 回执与资料保存）、`actions.rs`；契约 `app/contracts/workspace.ts`、`src/shell/account-menu.ts`、`src/shell/workspace.ts`、`src/features/workspace-state.ts` 及对应测试。方案见[探测拆分方案](plans/PLAN-2026-12-15-account-probe-split.md)。
 - Dependents：账号菜单“探测账号”改为依次发三条命令；仪表盘“刷新额度”只发额度；`save_agent_profile` 仍按探测发起时的名称比较，保护手工改名；`cancel_probes`、账号删除与标签关闭需覆盖三类 pending。

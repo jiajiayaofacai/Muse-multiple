@@ -2,7 +2,7 @@
 
 本报告说明为什么选用独立浏览资料，而不是在同一资料里覆盖 Cookie。参考项目及其 CodeGraph 索引不随本仓库分发；下文的引用路径按相应参考项目的源码根目录定位。参考设计不是工作台的验收结果。
 
-截至 2026-12-12，产品源码基线为 `702c4da`。日常启动见[应用说明](app/README.md)，各轮合成验证及真实账号待测项见[验证矩阵](specs/verifications/e16-local-completion.md)。已实现的是加密工作数据迁移，不是跨设备登录恢复；任务也不在工作台退出后执行。
+截至 **2026-12-26**，产品正式版基线为 **`v0.3.0`**（`main@70106bd`，版本号源码 `e79db66`）。日常启动与安装包校验见[应用说明](app/README.md)，`v0.3.0` 自动化门禁与 6 账号轮换实测见[probe-creative-v2 验证报告](specs/verifications/probe-creative-v2.md)，六个 Muse 参考项目 GitHub 最新版核对见[v2 升级计划](specs/plans/PLAN-2026-12-26-probe-and-creative-upgrade.md)；历史阶段证据保留在[e16 验证矩阵](specs/verifications/e16-local-completion.md)。已实现的是签名加密工作数据迁移与可选 `.musecred` 加密凭证备份，不是完整跨设备 Profile 登录态迁移；任务也不在工作台退出后执行。
 
 ## 选型结论
 

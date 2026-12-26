@@ -14,30 +14,32 @@
 - 当前开发环境为 Windows。其他平台的支持范围需明确后再实施，不假设已有跨平台兼容性。
 - 未经明确要求，不修改参考项目，不创建额外应用骨架，不搬运整套依赖和架构。
 
-### 当前产品状态（2026-12-12）
+### 当前产品状态（2026-12-26，`v0.3.0`）
 
-- 产品基线为 `feat/local-completion@702c4da`，其后可有纯文档提交。本机本轮仅在 `app/src-tauri/target/worktrees/local-completion` 工作；从主工作区调用工具须指定隔离树前缀，不覆盖或提交主树已有修改。其他克隆先核对自己的工作树根和分支，不照搬本机路径。
-- 当前实现和分层验证以 `specs/state.yaml`、`specs/verifications/e16-local-completion.md` 为准；文档导航见根 README。历史测试结果不得包装为本轮重跑。
-- 已实现账号组织/非敏感备份、历史、收藏、固定账号审批队列、随机失效预筛、代理池、协作逐成员确认投递、原任务只读恢复、视频画布、活动/草稿/pin 保护、双空白槽预热和签名加密工作数据迁移。
+- 正式版基线为 `main@70106bd`（标签 `v0.3.0`，版本号源码 `e79db66`），已同步至 `origin/main` 与 `origin/v0.3.0`。旧隔离工作树（`probe-creative-v2`、`license-mitnc`）、旧本地分支及旧版本构建缓存已清理；当前工作区仅保留 `main`。后续开发应从 `main` 新建功能分支并经 PR 合入。
+- 当前实现、自动化门禁与真实账号轮换实测以 `specs/state.yaml`、`specs/verifications/probe-creative-v2.md` 为准；历史阶段记录见 `specs/verifications/e16-local-completion.md` 与 `specs/verifications/quota-refresh-v020.md`；文档导航见根 README。历史测试结果不得包装为本轮重跑。
+- 已实现：独立账号资料/生命周期、活动/草稿/pin 保护、账号整理/非敏感备份、历史、收藏、固定账号审批队列、随机失效预筛、代理池与带账密本地代理中继、`.musecred` 口令加密凭证备份、三路额度与双层额度卡、定时巡检/低频保活、休眠组、视频冷却（7d/24h/地区）、Muse Video 2 / Image 2 快捷创意台升级、创意无限画布 v2、Chrome 书签式侧栏自由拖拽排序与文件夹式分组、双空白槽预热、签名加密工作数据迁移及历史图片跨进程只读恢复。
 - 队列最多 20 项、未来 30 天；授权绑定账号 UUID、完整内容、规格与时间，领取及审计同事务。定时器比本次预期触发晚超过 60 秒时标 missed 并清除批准；准时的已知 busy 重试保留授权。未知结果绝不重发。
-- 代理只在新视图创建时绑定，失效 fail-closed；隧道成功不证明最终出口。协作 dispatched 不等于服务端成功，原任务恢复只读、不重发。
-- 工作数据迁移只含所选组织信息、收藏和协作组，不含 Profile、Cookie/token 或登录存储。配对撤销只阻止本机后续导入，不能撤回已解密数据或注销服务端会话。
-- **未实现**：进程退出后任务执行、完整跨设备登录资料迁移。验证码、两步验证和第三方安全挑战手动；不以 Cookie-only 或同机复制替代完整迁移。未安装 Windows 调度任务或常驻服务。
+- 代理只在新视图创建时绑定，失效 fail-closed；隧道成功不证明最终出口。协作 dispatched 不等于服务端成功；原任务恢复只读、不重发（历史视频因惰性占位在零点击红线下维持 fail-closed）。
+- 工作数据迁移只含所选组织信息、收藏和协作组，不含 Profile、Cookie/token 或登录存储。`.musecred` 导出强制 `PBKDF2 + AES-256-GCM`。配对撤销只阻止本机后续导入，不能撤回已解密数据或注销服务端会话。
+- **未实现**：进程退出后任务执行、完整跨设备 Profile 登录资料迁移。验证码、两步验证和第三方安全挑战手动。未安装 Windows 调度任务或常驻服务。
 - 外部供应商、多供应商/A2A/外部 Agent 按用户决定暂缓，不计当前交付阻塞；只有用户重新要求后再规划。
-- `702c4da` 前端：267 Vitest，语句 87.26%、分支 80.58%，门槛各 80%；lint/build（含 typecheck）、46 站点、4 连接器、9 个具体 Edge 场景（含父测试计 10/10）通过。
-- `111ffef` 原生周期：fmt/Clippy/98 Rust、Debug、scratch 原生 23、同机双空档案工作数据 5、0/2/5/10 合成账号预热测量通过；后续 UI/队列修复未重跑这些原生检查。真实 Muse、物理双设备及 MSI 安装升级仍未验收。
+- `v0.3.0` 自动化门禁：前端 `typecheck`/`lint`/`build`、**390 Vitest**（语句 `86.9%`、分支 `80.4%`，门槛各 `80%`）、**84 站点**（含 `creative-recovery.test.cjs` 24 项）、Edge E2E（`ui-theme` + `ui-routes`）**10/10**；Rust `fmt`/`clippy --locked`/**137 测试**（沙盒内 136 + 沙盒外 `downloads` 1/1）通过。
+- `v0.3.0` 真实 6 账号轮换实测（零 CDP、脱敏）：6/6 会话有效、6/6 工作区已分配、6/6 双层额度可读、5/6 资料可用（`#3` 为 `profile=missing`）；`#2→#6→#2` 切换隔离、真实生图（`#5` 22.7s）、多参考（`#1` 26.7s）、冷却跳过与真实 MP4 视频（`#1` 74.8s `4.1MB`）、`#5`（`303506` B）与 `#1`（`10030` B）历史图片只读恢复通过。真实会话过期重登、真实代理出口、`.musecred` 物理双设备迁移与 MSI/NSIS 安装升级仍未验收。
 - 用户日常登录必须用 Release 与默认资料，不打开 Debug 或临时档案替代日常账号。只让用户在原页输入认证信息；不读取真实 Profile、截图认证内容或向真实账号启用 CDP。
-- 最近打开的缓存 Release 仅确认 `0.1.0`、窗口可用和 9224 未监听；来源提交未核对，不宣称包含最新修复。`111ffef` 旧 MSI 未签名、未安装，不含本轮 UI/队列修复；不覆盖旧包。
-- 并行报告、代理完成状态与代码交付分别记录。历史写入代理曾因权限失败零交付；后续 UI/队列/迁移只读报告由主代理整合，不夸称并行实现。
+- 当前本地唯一交付产物目录为 `app/src-tauri/target/release/0.3.0/`（基于 `e79db66` 独立 scratch 构建）：便携版 `muse-multiple.exe`（`14,470,656` B）、NSIS `Muse-multiple_0.3.0_x64-setup.exe`（`3,681,976` B）、MSI `Muse-multiple_0.3.0_x64_en-US.msi`（`5,210,112` B，COM 只读核验通过）及 `SHA256SUMS.txt`；三份产物均 `NotSigned`，未执行实机安装升级。
 
 ## 参考项目与源码边界
 
 | 本地源码目录 | 参考目的 |
 | --- | --- |
-| `muse-panel-main/muse-panel-main/` | 学习多账号工作台交互、分组与多列布局、独立持久化会话、切换、休眠与恢复；iOS 代码提供视图池和回收策略参考 |
-| `muse-switcher-main/muse-switcher-main/` | 学习 Muse 登录态的存储范围、账号快照切换与失败条件，理解 Cookie、Web Storage、IndexedDB 和认证来源域的关系 |
-| `muse2api-main/muse2api-main/` | 只读对照Muse API服务端的账号池、CDP BrowserContext隔离、代理/任务调度和会话诊断；不是可见桌面WebView工作台模板，不照搬服务器持有Cookie方案 |
-| `rust-anything-main/rust-anything-main/` | 参考Rust模块组织、所有权、错误处理、可复现测试、外部进程超时和工程检查；其迁移/FFI/代码生成能力不是工作台需求 |
+| `muse-launcher-main/` | 参考跨账号共享 `fetchSubscriptionAction` ID、双层额度与附加词元、休眠组、带账密本地代理中继与 `.musecred` 加密凭证库 |
+| `muse-panel-main/muse-panel-main/` | 学习多账号工作台交互、分组与多列布局、独立持久化会话、切换、休眠与恢复；三路额度读取与 iOS 视图池参考 |
+| `muse-switcher-main/muse-switcher-main/` | 学习 Muse 登录态的存储范围、账号快照切换与失败条件、视频上限探测与附件超限快速检测 |
+| `multi-agent-account-manager-main/` | 参考五态健康指示点、紧凑双层额度卡、1.2s 错峰定时巡检、同代理保活与脱敏页面报错日志 |
+| `muse2api-main/muse2api-main/` | 只读对照 Muse API 服务端的账号池、视频/图片查看器提取、独立冷却与换号重试、会话诊断；不照搬服务器持有 Cookie 方案 |
+| `museAPI-video-main/` | 参考项目分组栏、灵感模板库、镜头简报公式、多素材槽与无限画布交互 |
+| `rust-anything-main/rust-anything-main/` | 参考 Rust 模块组织、所有权、错误处理、可复现测试、外部进程超时和工程检查；其迁移/FFI/代码生成能力不是工作台需求 |
 
 参考代码均只作理解，不是必须照搬的模板。Muse2API是Python服务，不能把其服务端按任务隔离、Cookie导入和代理行为误作本工作台已实现能力；也不要因rust-anything具有迁移、FFI或代码生成模块而为工作台引入这些能力。
 

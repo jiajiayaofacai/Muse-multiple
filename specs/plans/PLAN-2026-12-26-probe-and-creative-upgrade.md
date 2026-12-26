@@ -1,9 +1,8 @@
 # 开发计划：账号探测增强 + 快捷创意工作台升级 + 创意无限画布升级（v2）
 
 - 日期：2026-12-26
-- 分支：`feat/probe-creative-v2`（基于 `main@9c4444a`）
-- 隔离工作树：`app/src-tauri/target/worktrees/probe-creative-v2`
-- 隔离构建目录：`app/src-tauri/target/scratch-v2`
+- 状态：**已完成并合入 `main@70106bd`（标签 `v0.3.0`，版本号源码 `e79db66`）**；原隔离工作树 `probe-creative-v2` 与临时缓存 `scratch-v2` 已于发版后清理，验证记录见 [`specs/verifications/probe-creative-v2.md`](../verifications/probe-creative-v2.md)
+- 原开发分支：`feat/probe-creative-v2`（基于 `main@9c4444a`）
 
 ## 一、六个参考项目 GitHub 最新版核对（2026-12-26）
 

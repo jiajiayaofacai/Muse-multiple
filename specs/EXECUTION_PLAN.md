@@ -1,12 +1,14 @@
 ---
 type: execution-plan
-status: approved-local-subset-implemented-full-objective-incomplete
-context: Windows Muse workspace; current product Release source 25e3f54; historical gates and real login acceptance recorded separately
+status: v0.3.0-released-on-main-partial-real-acceptance-remaining
+context: Windows Muse workspace; current release v0.3.0 (main@70106bd, source e79db66); historical gates and real acceptance recorded separately
 ---
 
 # Muse-multiple 正式应用执行计划
 
-状态（2026-12-14）：`25e3f54` 已恢复 Windows 同资料再次启动唤醒，并已推送回读。此前 `b78df9a` 的账号行纯值显示、完整邮箱换行和多WebView托盘恢复均保留；UUID、Profile路径和账号资料未改。唤醒只恢复仍在运行的窗口与内存页面，不提取或重放Cookie/token。完整退出后真实Muse会话是否仍有效，仍待用户在原页确认。
+状态（2026-12-26）：**`v0.3.0`**（版本号源码 `e79db66`，合并提交 `main@70106bd`，标签 `v0.3.0`）已推送到 GitHub，详见文末第 20 节与[`v0.3.0` 综合验证报告](verifications/probe-creative-v2.md)。下方 2026-12-14 及更早段落按历史保留。
+
+历史状态（2026-12-14）：`25e3f54` 已恢复 Windows 同资料再次启动唤醒，并已推送回读。此前 `b78df9a` 的账号行纯值显示、完整邮箱换行和多WebView托盘恢复均保留；UUID、Profile路径和账号资料未改。唤醒只恢复仍在运行的窗口与内存页面，不提取或重放Cookie/token。完整退出后真实Muse会话是否仍有效，仍待用户在原页确认。
 
 M0–M6 及四项扩展的旧计划与数字按历史保留。“先整合再统一测试”的阶段条件已完成，不再阻止已实现功能的缺陷复现与回归。当前文档更新不新增开发范围，不安装服务或迁移真实登录资料。
 
@@ -154,7 +156,7 @@ Pop-Location
 
 ## 9. Git提交与远程同步
 
-公开仓库：`https://github.com/jiajiayaofacai/Muse-multiple`；当前功能分支 `feat/local-completion`，最新产品 `702c4da`。主工作区 `feat/m0-desktop` 有既有修改，不能覆盖。`chore/project-bootstrap` 是历史准备阶段，不是当前分支。
+公开仓库：`https://github.com/jiajiayaofacai/Muse-multiple`；当前正式版基线为 `main@70106bd`（标签 `v0.3.0`，旧功能分支与旧隔离工作树已清理）。后续开发从 `main` 新建功能分支并经 PR 合入；历史 `feat/local-completion` / `feat/m0-desktop` / `chore/project-bootstrap` 均为已完成或归档阶段。
 
 1. 每轮明确范围改动结束：收敛子代理、检查diff和暂存清单、扫描敏感信息、运行相关检查。
 2. 使用Conventional Commits提交，立即 `git push -u origin <当前功能分支>`；这就是“每次改动完成同步”，不是等整个项目完成才推送。
@@ -354,3 +356,11 @@ Git历史确认 `04f0abf` 曾实现 `single_instance::claim/listen`：第二个�
 - `b78df9a` 源码构建的旧EXE在同一回归中第二次启动不交接（RED）；`976569f` 固定Windows PowerShell 5.1测试，严格检查原PID/HWND、可见、非最小化和重复进程退出码0。
 - 首次显示即最小化曾使窗口在唤醒前失效。现在先完成浏览模块、托盘和唤醒监听初始化，再显示shell。三轮Windows回归、两个WebView句柄保持、托盘菜单显示/退出、Rust115及专用WebView2 23项均通过。
 - 自动化只使用全新scratch和合成站点，不读取真实Profile或认证内容。真实Muse登录复用不能由窗口唤醒、目录存在或合成Cookie测试替代；完整跨设备登录迁移仍未实现。
+
+## 20. v0.3.0 升级交付与实测状态（2026-12-26）
+
+- **交付基线**：原 `feat/probe-creative-v2` 已于 `2026-12-26` 完成 Phase 0–8 并合并至 `main@70106bd`（版本号源码 `e79db66`），打标签 `v0.3.0` 并推送 GitHub。旧工作树 `probe-creative-v2`、`license-mitnc`、本地旧分支与旧版本构建缓存已全部清理。
+- **核心新增能力**：见 [v2 升级计划](plans/PLAN-2026-12-26-probe-and-creative-upgrade.md) 与 [侧栏拖拽分组与恢复修复方案](plans/PLAN-2026-12-26-sidebar-drag-groups-and-recovery-fix.md)——三路额度与双层额度卡、定时巡检/低频保活、休眠组、视频独立冷却、`.musecred` 加密凭证库、带账密本地代理中继、Muse Video 2 / Image 2 快捷创意台升级、创意无限画布 v2、Chrome 书签式侧栏自由拖拽排序与文件夹式分组、以及 `recovery.js` 新版 `hatch-chat-groupable-bubble` + 同源 `blob:https://muse.ai/` 适配。
+- **门禁与真实账号实测**：详见 [`specs/verifications/probe-creative-v2.md`](verifications/probe-creative-v2.md)——前端 `390` Vitest（`86.9%` / `80.4%`）、`84` 站点、`10` Edge、Rust `137` 测试全通过；6 个真实账号轮换探测（6/6 会话有效、6/6 双层额度可读、5/6 资料可用）、`#2↔#6` 切换隔离、生图/多参考/视频生成及 `#5`/`#1` 历史图片跨进程只读恢复通过。
+- **本地交付包（`app/src-tauri/target/release/0.3.0/`，均 `NotSigned`）**：便携版 `muse-multiple.exe`（`14,470,656` B）、NSIS `Muse-multiple_0.3.0_x64-setup.exe`（`3,681,976` B）、MSI `Muse-multiple_0.3.0_x64_en-US.msi`（`5,210,112` B，COM 只读核验通过）。
+- **剩余边界与待验收**：历史视频只读恢复因惰性占位 `[data-hatch-video-wrapper]` 在严格零点击红线下维持 fail-closed；真实会话过期重登、真实代理出口、`.musecred` 物理双设备迁移、MSI/NSIS 实机安装升级与代码签名尚未验收；进程退出后任务执行与完整跨设备 Profile 登录态迁移未实现；外部供应商/A2A 按用户决定暂缓。

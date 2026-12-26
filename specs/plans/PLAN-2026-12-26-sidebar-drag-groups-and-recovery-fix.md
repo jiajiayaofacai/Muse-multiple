@@ -1,9 +1,8 @@
 # 对话侧栏账号拖拽排序、分组方案与历史线程 `anyAtts=1` / `recovery.js` 排查修复方案
 
 - **日期**：2026-12-26
-- **隔离工作树**：`app/src-tauri/target/worktrees/probe-creative-v2`
-- **分支 / 基线提交**：`feat/probe-creative-v2` @ `def9d95`
-- **状态**：已实施并通过全量门禁与 `#5` / `#1` 历史图片只读恢复实测（历史视频因需点击惰性 wrapper 维持只读 fail-closed）
+- **原开发分支 / 基线**：`feat/probe-creative-v2` @ `def9d95` → 实现提交 `107d07d` → 发版 `e79db66` → **已合入 `main@70106bd`（标签 `v0.3.0`）**
+- **状态**：已实施、合入 `main` 并随 `v0.3.0` 发布（旧隔离工作树已清理）；历史图片 `#5`/`#1` 只读恢复已实测通过，历史视频因需点击惰性 wrapper 维持只读 fail-closed
 - **范围与安全约束**：
   - 所有后续实现均在隔离工作树内进行，不触碰主工作树已有修改。
   - 不改变账号稳定 UUID 与独立 WebView2 Profile 目录路径。

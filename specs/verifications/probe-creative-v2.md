@@ -1,7 +1,6 @@
 # `probe-creative-v2` 综合验证报告
 
-- **分支**：`feat/probe-creative-v2`（基于 `main@9c4444a`）
-- **隔离工作树**：`app/src-tauri/target/worktrees/probe-creative-v2`
+- **分支 / 合入状态**：原开发分支 `feat/probe-creative-v2`（基于 `main@9c4444a`），已于 `2026-12-26` 合入 **`main@70106bd`** 并打标签 **`v0.3.0`**（旧隔离工作树与旧构建缓存已清理）
 - **日期**：`2026-12-26`
 - **参考源码边界**：6 个参考项目（`muse-launcher-main`、`muse-panel-main`、`muse-switcher-main`、`multi-agent-account-manager-main`、`muse2api-main`、`museAPI-video-main`）仅作设计理解，未上传、未修改。
 
@@ -17,7 +16,8 @@
 | Phase 5 | `25022c6` | 创意无限画布 v2（`v1→v2` 无损迁移、多画布管理、Select `V`/Hand `H`、光标中心缩放、Shift 多选、内联文字编辑、SVG 小地图、50 步 Undo/Redo、图片+视频生成、DAG 上游聚合、只读恢复） |
 | Phase 6（文档） | `7338393` | 初始全量门禁与 1 号账号脱敏探测记录 |
 | Phase 7 | `def9d95` | `composer.js` 真实 Muse 发送/滚底修补、`recovery.js` 只读滚底、CLI-only 脱敏真机联调入口及 6 账号实测报告 |
-| Phase 8（本轮） | 当前提交 | Phase A/A2 零 PII 结构排查定位 `groupable-bubble` + 同源 `blob:`、`recovery.js` 定点修复并通过 `#5`/`#1` 历史图片只读恢复实测、Chrome 书签式侧栏自由拖拽排序与文件夹式分组 |
+| Phase 8 | `107d07d` | Phase A/A2 零 PII 结构排查定位 `groupable-bubble` + 同源 `blob:`、`recovery.js` 定点修复并通过 `#5`/`#1` 历史图片只读恢复实测、Chrome 书签式侧栏自由拖拽排序与文件夹式分组 |
+| Release `v0.3.0` | `e79db66` → `70106bd` | 版本号升级至 `0.3.0`、独立 scratch 构建并只读核验便携 EXE / NSIS Setup EXE / MSI、合入 `main` 并推送标签 `v0.3.0`、清理旧工作树/分支/缓存 |
 
 ## 2. 合成与本机自动化验证结果
 
@@ -32,13 +32,19 @@
 - `npm run test:connectors`（于 `25022c6` 沙盒外 Edge）：**4/4 passed**
 - Edge E2E（于 `25022c6` 沙盒外 `settings-menu`、`studio-composer`、`ui-routes`、`ui-theme`）：**12/12 passed**
 
-### Rust 与最终独立 Release 产物
+### Rust 与最终 `v0.3.0` 交付产物（基于干净提交 `e79db66`）
 - `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`：通过（零代码警告）
 - 最终 `cargo test --locked -j 1`（沙盒内）：**136/137 passed**（`downloads::tests::validates_staged_completion_and_never_clobbers` 沙盒外 **1/1 passed**，合计 **137/137 passed**）
-- 最终独立 Release 产物（`--locked --release`，`CARGO_TARGET_DIR=app/src-tauri/target/scratch-v2`）：
-  - 产物路径：`app/src-tauri/target/release/0.3.0-probe-creative/muse-multiple.exe`（未覆盖旧 `0.2.0` 候选）
-  - 大小：`13,933,568` bytes
-  - SHA-256：`5F38A1CC7836684D64762AE16E88E142660D6B7128D3EA690E1FBDB23907FFDF`
+- 独立 scratch 干净构建与打包（`npm.cmd run tauri -- build --ci --bundles msi,nsis -- --locked -j 2` 后复用本机 WiX/NSIS 缓存执行 `tauri bundle --ci --bundles msi,nsis`），交付目录 `app/src-tauri/target/release/0.3.0/`（旧包与构建缓存已清理）：
+
+| 文件 | 类型 | 大小（字节） | 签名状态 | SHA-256 |
+| --- | --- | ---: | --- | --- |
+| `muse-multiple.exe` | 独立便携版 EXE（`ProductVersion=0.3.0`） | `14,470,656` | `NotSigned` | `5C572EB62CF68EE40EFC5A122F5115083426792FC6453DD5A4BE60EEBFC3772E` |
+| `Muse-multiple_0.3.0_x64-setup.exe` | NSIS 安装版 EXE（`ProductVersion=0.3.0`） | `3,681,976` | `NotSigned` | `E35C884BD541316509E5352E460F408EDEC01BE6AB02F05F2C551941B639BBDE` |
+| `Muse-multiple_0.3.0_x64_en-US.msi` | Windows Installer MSI | `5,210,112` | `NotSigned` | `B58794ED8CD91D49E383C2D90BF314E74C3C1ABACCA9DFC4F0D08F95A8238839` |
+
+- **MSI Windows Installer COM 只读核验**：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.3.0`、`Manufacturer=github`、`File=muse-multiple.exe (14470656 B)`、`Media=#app.cab`。打包重试期间出现预期 `Warn Failed to add bundler type to the binary: __TAURI_BUNDLE_TYPE variable not found in binary`；三份产物均未签名且尚未执行实机安装升级验收。
+- *注*：较早 `def9d95` 阶段的临时候选 `0.3.0-probe-creative/muse-multiple.exe`（`13,933,568` B）已在 `v0.3.0` 正式清理中移除。
 
 ## 3. 真实 Muse 全链路轮换验证结果
 

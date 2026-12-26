@@ -14,9 +14,9 @@ bugs:
     commit_message: 'fix(release): require bundled UI for standalone Windows delivery'
   - id: BUG-2026-12-17T223712
     title: 账号长标识换行、收起侧栏仍显示操作按钮、额度刷新超时
-    status: partially-fixed
+    status: fixed
     report: BUG-2026-12-17T223712-sidebar-quota.md
-    approach: 账号标识单行省略、名称与额度顺序正确、收起只留图标。额度面板优先 2.5 秒；面板异常和迟到交互不阻止既有 RSC 回退；确认重新认证时撤销该账号 pending quota nonce。启用代理但端点为空时拒绝保存。真实 Muse 额度刷新仍待验收。
+    approach: 账号标识单行省略、名称与额度顺序正确、收起只留图标。额度面板优先 2.5 秒；面板异常和迟到交互不阻止既有 RSC 回退；确认重新认证时撤销该账号 pending quota nonce。启用代理但端点为空时拒绝保存。v0.3.0 已在 6 个真实 Muse 账号上轮换实测双层额度（余量 + 附加词元）6/6 可读，详见 specs/verifications/probe-creative-v2.md。
     risk_level: medium
     files_changed:
       - app/src/shell/workspace.css
@@ -31,5 +31,6 @@ bugs:
       - specs/bugs/registry.yaml
       - specs/state.yaml
       - specs/verifications/quota-refresh-v020.md
+      - specs/verifications/probe-creative-v2.md
     commit_message: 'fix(quota): keep fallback within probe deadline'
-    follow_up_commits: ['0ad0279', '2f12f8f', '902f69d', '8618f55', 'ae48965', '33ef9e9', 'd233bdb', 'a58ac88']
+    follow_up_commits: ['0ad0279', '2f12f8f', '902f69d', '8618f55', 'ae48965', '33ef9e9', 'd233bdb', 'a58ac88', '505d59f', 'e79db66', '70106bd']

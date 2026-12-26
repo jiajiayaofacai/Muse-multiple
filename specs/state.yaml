@@ -1,30 +1,32 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
 updated_at: "2026-12-26"
-active_flow: feature_upgrade
-active_bug_id: BUG-2026-12-17T223712
+active_flow: released_v0_3_0
+active_bug_id: null
 bug_cycle:
   current_step: 5
   completed_steps: [1, 2, 3, 4]
 active_epic_id: e17
 active_story_id: e17s01
 git:
-  branch: feat/probe-creative-v2
-  hash: 25022c6
-  hash_basis: latest_product_commit
-  remote_product_head: pending-current-branch-push
-  remote_verified_at: pending
-  remote_evidence: probe-creative-v2-full-gates-and-account-1-probe-passed
-  worktree: app/src-tauri/target/worktrees/probe-creative-v2
-  main_worktree: existing-dirty-changes-preserved
-  merge_or_publish: pending-pr-target-main
-  pr_ci_current_state: pending
+  branch: main
+  hash: 70106bd
+  release_source_commit: e79db66
+  tag: v0.3.0
+  hash_basis: merged_release_commit
+  remote_product_head: synced-origin-main-and-v0.3.0
+  remote_verified_at: "2026-12-26"
+  remote_evidence: v0.3.0-merged-tagged-built-readonly-verified-and-pushed
+  worktree: main-only-old-worktrees-cleaned
+  main_worktree: clean-except-ignored-local-tools
+  merge_or_publish: merged-to-main-and-tagged-v0.3.0
+  pr_ci_current_state: merged-local-gates-passed
 current:
-  status: probe-creative-v2-live-6accounts-switch-image-multiref-video-verified-recovery-pending-dom-adapt
+  status: v0.3.0-released-main-live-6accounts-image-recovery-verified-video-recovery-fail-closed
   background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
-  background_probe_real: 0.3.0-probe-creative-all-6-session-confirmed-workspace-assigned-quota-available-identityHook-true; profile-available-5-of-6-account-3-missing; switch-2-6-2-isolated-100-31B-vs-97-4B; live-image-5-22.7s-ok; live-multiref-1-26.7s-ok; live-cool-skip-2-video-4.1MB-74.8s-ok; recovery-1-and-5-fail-closed-anyAtts-1-imgAtts-0-pending-dom-adapt; reauth-not-destructively-triggered
+  background_probe_real: 0.3.0-all-6-session-confirmed-workspace-assigned-quota-available-identityHook-true; profile-available-5-of-6-account-3-missing; switch-2-6-2-isolated-100-31B-vs-97-4B; live-image-5-22.7s-ok; live-multiref-1-26.7s-ok; live-cool-skip-2-video-4.1MB-74.8s-ok; recovery-image-5-303506B-16.7s-ok; recovery-image-1-10030B-12.7s-ok; recovery-video-1-lazy-wrapper-fail-closed; reauth-not-destructively-triggered
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
-  feature_summary: probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit
+  feature_summary: probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit; chrome-bookmark-sidebar-drag-and-folders; image-recovery-groupable-bubble-same-origin-blob
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
   singleton_reuse: restored-live-window-only; second-launch-signals-still-running-owner; no-credential-capture-or-replay
@@ -126,54 +128,80 @@ current:
         tauri_production_build: true
       coverage_percent: {statements: 88.61, branches: 83.51}
       live_Muse_refresh: not-tested
+    v030_release:
+      merge_commit: 70106bd
+      source_commit: e79db66
+      tag: v0.3.0
+      product_version: 0.3.0
+      phase8_commit: 107d07d
+      passing:
+        vitest_files: 29
+        vitest: 390
+        site_tests: 84
+        creative_recovery_sites: 24
+        edge_e2e_ui: 10
+        rust_sandbox: 136
+        rust_downloads_unsandboxed: 1
+        rust_total: 137
+        clippy: true
+        fmt: true
+        clean_scratch_release_and_bundles: true
+      coverage_percent: {statements: 86.9, branches: 80.4, functions: 90.02, lines: 92.83}
+      live_Muse_6_accounts: "6/6 session confirmed, 6/6 workspace assigned, 6/6 dual quota, 5/6 profile (account #3 missing), switch #2<->#6 isolated, image #5, multi-ref #1, video #1 (4.1MB), image recovery #5 (303506B) & #1 (10030B)"
+      live_video_recovery: "lazy [data-hatch-video-wrapper] kept fail-closed under zero-click read-only rule"
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: 0.2.0-panel-fix-scratch-process-alive-13s; no-1420-or-9224; process-stopped; desktop-driver-unavailable
-    account_or_login_verified: false
-    existing_release_version: "0.2.0"
-    existing_release_source_commit: f835940d302c0d5f3d7753910078a6f56c1a09c1
-    existing_release_sha256: 2ACA51E8D64D7F5A2DC267CC390D41B495BDF94D0493FC77A1BF58564B9A1A7A
-    existing_release_bytes: 13364224
-    existing_release_path: app/src-tauri/target/release/0.2.0-production/muse-multiple.exe
-    candidate_release_version: "0.2.0"
-    candidate_release_source_commit: a58ac88269f777d6217d4e73389d8f76c30fae21
-    candidate_release_sha256: 5164D9A26F5E9569D123C7A0F7C22DC94D060595EB5DE97BEC9A0534DFDD26F2
-    candidate_release_bytes: 13358080
-    candidate_release_path: app/src-tauri/target/release/0.2.0-panel-fix/muse-multiple.exe
-    current_process: 0.2.0-panel-fix scratch process verified alive and closed; no real profile used
-    latest_source_release_msi: not-built
-    historical_msi_source: 111ffef5441dcfd324abb87a1ea9307661a3fa1c
-    historical_msi_install_upgrade: not-run-not-signed-warning-impact-unverified
+    last_open_observation: v0.3.0-clean-scratch-built-and-readonly-verified; not-installed
+    account_or_login_verified: true-via-redacted-cli-probe-not-destructive-reauth
+    existing_release_version: "0.3.0"
+    existing_release_source_commit: e79db66ad3859dcac1784e1bcbbfbfa98a6b7d22
+    existing_release_dir: app/src-tauri/target/release/0.3.0
+    portable_exe:
+      path: app/src-tauri/target/release/0.3.0/muse-multiple.exe
+      bytes: 14470656
+      sha256: 5C572EB62CF68EE40EFC5A122F5115083426792FC6453DD5A4BE60EEBFC3772E
+      signature: NotSigned
+    nsis_setup_exe:
+      path: app/src-tauri/target/release/0.3.0/Muse-multiple_0.3.0_x64-setup.exe
+      bytes: 3681976
+      sha256: E35C884BD541316509E5352E460F408EDEC01BE6AB02F05F2C551941B639BBDE
+      signature: NotSigned
+    msi_package:
+      path: app/src-tauri/target/release/0.3.0/Muse-multiple_0.3.0_x64_en-US.msi
+      bytes: 5210112
+      sha256: B58794ED8CD91D49E383C2D90BF314E74C3C1ABACCA9DFC4F0D08F95A8238839
+      signature: NotSigned
+      com_check: "Template=x64;0; ProductName=Muse-multiple; ProductVersion=0.3.0; File=muse-multiple.exe(14470656B); Media=#app.cab"
+    old_packages_and_caches: cleaned-only-release-0.3.0-kept
+    install_upgrade: not-run-not-signed
   remaining:
-    - verify-account-one-and-check-name-avatar-and-quota-separately
-    - real-Muse-session-cookie-reuse-switch-and-restart-verification
-    - real-Muse-A-B-switch-rebuild-restart-expiry-acceptance
-    - real-delivery-original-task-recovery-quota-and-proxy-exit
-    - physical-two-device-workdata-and-authentication-acceptance
-    - live-Muse-quota-refresh-on-home-and-app-route-manual-acceptance
-    - rollback-safe-MSI-install-upgrade
-  report: specs/verifications/e16-local-completion.md
+    - real-Muse-expired-session-manual-reauth-verification
+    - decide-whether-read-only-video-recovery-may-click-lazy-preview-wrapper
+    - real-proxy-exit-and-musecred-physical-two-device-acceptance
+    - rollback-safe-MSI-NSIS-install-upgrade-and-code-signing
+  report: specs/verifications/probe-creative-v2.md
   quota_report: specs/verifications/quota-refresh-v020.md
   security_review: specs/security/REVIEW.md
 handoff:
-  last_step_completed: reauth-race-hardening-v0.2.0-build-and-all-gates-verified
-  current_task: push-open-pr-and-integrate-v0.2.0-to-main
-  next_action: push-current-branch-update-existing-pr-7-check-new-head-ci-then-merge-only-after-gates
-  next_skill: release-branch
-  open_decisions: [live-Muse-account-refresh-remains-unverified, no-0.2.0-MSI-built, desktop-driver-unavailable]
+  last_step_completed: v0.3.0-built-merged-tagged-cleaned-and-docs-synced
+  current_task: ready-for-next-user-request
+  next_action: optional-upload-v0.3.0-github-release-assets-or-manual-install-verification
+  next_skill: verify-work
+  open_decisions: [video-recovery-lazy-wrapper-click-policy, optional-github-release-asset-upload, optional-code-signing]
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行
     session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
     singleton_scope: only-live-process-window-reuse; not-exited-process-credential-recovery-or-background-task-scheduling
+    sidebar_organization: chrome-bookmark-style-free-drag-no-pin-wall-and-folder-groups
+    release_cleanup: keep-only-main-and-0.3.0-artifacts-locally
   required_reading:
     - README.md
     - app/README.md
     - specs/EXECUTION_PLAN.md
-    - specs/epics/e16-local-completion/e16s01.md
+    - specs/verifications/probe-creative-v2.md
+    - specs/plans/PLAN-2026-12-26-probe-and-creative-upgrade.md
+    - specs/plans/PLAN-2026-12-26-sidebar-drag-groups-and-recovery-fix.md
     - specs/verifications/e16-local-completion.md
-    - specs/bugs/BUG-2026-12-17T220543-release-shell.md
-    - specs/verifications/background-probe-2026-12-16.md
-    - specs/bugs/BUG-2026-12-17T223712-sidebar-quota.md
     - specs/verifications/quota-refresh-v020.md
 
 # 历史 M0–M6 与后续轮次：不要用这些旧分支、数量和缺口覆盖 current。

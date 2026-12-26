@@ -12,9 +12,17 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 2026-12-12 已打开现有 Release，确认窗口响应、“添加 Muse 账号”控件可见、9224 未监听。未查看账号列表或验证码，未确认用户已登录。该缓存程序的 `0.1.0` 版本号尚未绑定到产品提交，不能当成 `702c4da` 的构建或登录验收。
 
-## 0.2.0 验证候选
+## 0.3.0 正式版本（2026-12-26）
 
-2026-12-18 使用 Tauri CLI 构建了未签名、未捆绑 MSI 的 `0.2.0` EXE。全新 scratch 资料下进程保持 13 秒，1420/9224 未监听；桌面驱动不可用，未声称窗口级 AX 检查。见 [产物 SHA-256 与额度回归证据](../specs/verifications/quota-refresh-v020.md)。未访问真实 Muse 账号，未进行 MSI 安装升级或 GitHub Release 上传。旧候选包未覆盖。
+基于干净提交 `e79db66`（已合入 `main@70106bd`，标签 `v0.3.0`）在独立 scratch 目录完成 Release 构建与打包。本地交付目录为 `app/src-tauri/target/release/0.3.0/`（已被 `.gitignore` 排除，旧工作树、旧分支、旧构建缓存与旧版本包均已清理）：
+
+| 文件 | 类型 | 大小（字节） | 签名状态 | SHA-256 |
+| --- | --- | ---: | --- | --- |
+| `muse-multiple.exe` | 独立便携版 EXE（`ProductVersion=0.3.0`） | `14,470,656` | `NotSigned` | `5C572EB62CF68EE40EFC5A122F5115083426792FC6453DD5A4BE60EEBFC3772E` |
+| `Muse-multiple_0.3.0_x64-setup.exe` | NSIS 安装版 EXE（`ProductVersion=0.3.0`） | `3,681,976` | `NotSigned` | `E35C884BD541316509E5352E460F408EDEC01BE6AB02F05F2C551941B639BBDE` |
+| `Muse-multiple_0.3.0_x64_en-US.msi` | Windows Installer MSI | `5,210,112` | `NotSigned` | `B58794ED8CD91D49E383C2D90BF314E74C3C1ABACCA9DFC4F0D08F95A8238839` |
+
+MSI 已通过 Windows Installer COM 只读核验：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.3.0`、`File=muse-multiple.exe (14470656 B)`、`Media=#app.cab`。三份产物均未签名、尚未执行实机安装升级验收。完整验证数据与 6 账号脱敏实测见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；历史 `0.2.0` 验证记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
 
 ## 开发启动（仅隔离测试）
 
@@ -58,16 +66,16 @@ Tauri CLI 会先构建前端，再启用 `custom-protocol` 内嵌 `dist`。不�
 
 ## Windows 安装包
 
-本项目只生成 Windows MSI 安装包。构建需在 Windows 上使用已配置 Rust/Cargo 工具链：
+支持同时生成 Windows MSI 与 NSIS Setup EXE 安装包。构建需在 Windows 上使用已配置 Rust/Cargo（MSVC）工具链：
 
 ```powershell
 npm --prefix app ci --include=dev
 Push-Location app
-npm run tauri -- build --bundles msi
+npm.cmd run tauri -- build --ci --bundles msi,nsis -- --locked -j 2
 Pop-Location
 ```
 
-仅从已核对的干净提交构建，并记录源码 SHA、Cargo 实际产物目录和文件 SHA-256；`CARGO_TARGET_DIR` 可改变路径。不要覆盖现有程序或自动安装。`111ffef` MSI 已构建、未签名、未安装升级验收；不含 `7295472` UI 与 `702c4da` 队列修复，包类型标记警告影响也未验收。
+仅从已核对的干净提交在独立 scratch `CARGO_TARGET_DIR` 构建，并用 Windows Installer COM 只读核对 MSI 版本、`File` 表与 `#app.cab` 及副本 SHA-256；不要覆盖日常运行程序或未经确认自动安装。`v0.3.0` 的 MSI 与 NSIS Setup EXE 均已构建并完成只读核验（未签名、未实机安装升级验收）。
 
 ## 当前功能
 
@@ -122,11 +130,15 @@ Pop-Location
 
 **UI 视觉统一**：共用亮/暗主题 token，覆盖卡片、表单、按钮、状态和两类弹窗。`ui-theme.test.cjs` 检查 9 个模块；`ui-routes.test.cjs` 操作生产构建的实际页面，验证对比度、内部窄屏溢出、焦点、取消及禁用状态。它们使用模拟 IPC，不访问真实 Muse。
 
-**尚未完成/验收**：完整 Cookie/CDP/Profile/登录存储跨设备迁移未实现，旧 Cookie-only 草稿未接入且已移除；验证码、两步验证仍由用户手动完成。真实 Muse A/B 登录、重启/原任务恢复、代理出口、物理双设备与 MSI 安装升级未验收。本轮分支为 `feat/local-completion`，不自动合并、发布或替换旧包。
+- **Chrome 书签式侧栏账号排序与分组（`v0.3.0`）**：支持 Pointer Events 自由拖拽排序（5px 防误触阈值、`Escape` 取消、`Alt + ↑/↓` 键盘排序，无置顶硬墙、跨边界自动切换 `pinned`）；支持文件夹式分组（未分组账号直接留在顶层，新建空文件夹、折叠/展开、重命名、上下移序、非破坏性解散、菜单“移至分组…”及跨文件夹拖入/拖出）。空文件夹、显示顺序与折叠态保存于本机 `localStorage`；账号 `groupName`/`pinned`/`sortOrder` 原子持久化在 Rust `accounts.json`，不改变稳定 UUID 与登录资料。
+- **探测增强、巡检与凭据/代理中继（`v0.3.0`）**：三路额度读取与双层额度卡（周额+重置日+附加词元 `xxxB`）、五态健康指示点、1.2s 错峰定时巡检与低频保活、休眠组、视频独立冷却（7d/24h/地区）、`.musecred` 口令加密凭证导入导出（PBKDF2 + AES-256-GCM）、带账密本地代理中继与 407 诊断。
+- **快捷创意台与无限画布 v2（`v0.3.0`）**：支持 Muse Video 2 / Image 2（4–30s、多参考图/视频/音频、冷却自动换号、快速失败检测、任务取消、7 MiB 大图预压缩、灵感模板与镜头简报）；无限画布支持 `v1→v2` 无损迁移、多画布、Select `V`/Hand `H`、光标中心缩放、Shift 多选、内联编辑、SVG 小地图、50 步 Undo/Redo 与 DAG 上游聚合。
+- **原任务只读恢复（`v0.3.0`）**：历史图片跨进程只读恢复已通过 `#5`（`303506` B）与 `#1`（`10030` B）实测（适配新版 `hatch-chat-groupable-bubble` 与同源 `blob:https://muse.ai/`）；历史视频因惰性占位 `[data-hatch-video-wrapper]` 在严格零点击红线下维持 fail-closed。
+- **尚未完成/验收**：完整 Cookie/CDP/Profile/登录存储跨设备迁移未实现；进程退出后任务执行不在当前范围；验证码、两步验证仍由用户手动完成。真实会话过期重登、真实代理出口、`.musecred` 物理双设备迁移及 MSI/NSIS 实机安装升级尚未验收。
 
 ## 合成站点与统一验证
 
-最新产品基线 `a58ac88`（`0.2.0`）：typecheck、lint、344 Vitest（语句 88.61%、分支 83.51%）、76 站点和 4 连接器通过。完整 12 项生产 Edge 门禁为较早轮次结果；最终设置菜单与 studio 回归各重跑 1 项通过。Rust fmt、Clippy、125 项测试和 Tauri CLI 生产构建通过；本次文档同步不重跑产品门禁。
+当前正式版基线 `v0.3.0`（`main@70106bd`，源码 `e79db66`）：前端 `typecheck`/`lint`/`build`、**390 Vitest**（语句 `86.9%`、分支 `80.4%`）、**84 站点**（含 `creative-recovery.test.cjs` 24 项）、Edge E2E（`ui-theme` + `ui-routes`）**10/10** 通过；Rust `fmt`/`clippy --locked`/**137 测试**（沙盒内 136 + 沙盒外 `downloads` 1）通过。真机 6 账号轮换实测与 `0.3.0` 三份安装包详情见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)。
 
 下面命令在仓库根目录执行。先构建再运行生产路由 Edge 测试；Windows Debug、原生探针、真实 Muse 和安装升级须分别记录，不能因命令列在这里就称其本轮通过。
 ```powershell
@@ -156,5 +168,5 @@ Pop-Location
 
 - Windows 是首发验证平台；macOS/Linux 尚未验证。
 - 窗口托盘、关闭策略、休眠、删除恢复及固定外链的实际桌面行为需在统一验收中验证。
-- 已构建 `a58ac88` 的未签名、未捆绑 0.2.0 独立 EXE，产物路径、SHA-256 和进程启动边界见额度验证记录；MSI 安装包尚未构建。本地历史 `111ffef` MSI 未签名，包类型标记警告影响未验收，也未安装升级。
+- 已构建 `v0.3.0`（`e79db66`）的未签名便携版 `muse-multiple.exe`、NSIS 安装版 `Muse-multiple_0.3.0_x64-setup.exe` 与 MSI 安装包 `Muse-multiple_0.3.0_x64_en-US.msi`（位于 `app/src-tauri/target/release/0.3.0/`，并已完成 MSI 只读 COM 核验与 SHA-256 校验）；三份产物均未签名且尚未执行实机安装升级验收。旧版本候选与临时缓存已清理。
 - 四个 Windows 同窗连接器依赖的固定版本本地 Cargo 补丁、许可证、来源哈希和回滚方式见 [vendor 维护说明](src-tauri/vendor/README.md)。

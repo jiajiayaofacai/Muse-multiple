@@ -2,11 +2,11 @@
 
 ## 当前结论
 
-**普通登录留在 Muse 原页，连接器新窗口归来源账号。** M1–M6 与 e16 本机子集已有合成验证；产品基线 `702c4da`，真实 A/B 隔离、重启恢复和第三方连接仍待验收。当前状态见[能力矩阵](../../../../specs/verifications/e16-local-completion.md)。
+**普通登录留在 Muse 原页，连接器新窗口归来源账号。** 当前正式版基线为 **`v0.3.0`**（`main@70106bd`，版本号源码 `e79db66`）。真机 6 账号轮换脱敏探测（6/6 会话有效、6/6 工作区已分配、6/6 双层额度可读）及 `#2↔#6` 同进程切换隔离均已实测通过；真实会话过期重登、第三方连接器与 MSI/NSIS 安装升级仍待验收。最新状态见[`v0.3.0` 验证报告](../../../../specs/verifications/probe-creative-v2.md)，历史阶段见[e16 能力矩阵](../../../../specs/verifications/e16-local-completion.md)。
 
 账号绑定稳定 UUID 和独立 WebView2 资料。自动/手动休眠均做两秒预算的活动检查，未知、草稿/附件、活动、认证、创意 lease 或手动 pin 受保护；释放视图不删除资料、不推断已登录。账号删除仍只按指定 UUID 暂存、恢复或清理。
 
-日常登录使用 Release 默认资料；Debug/CDP 仅限新空 scratch 合成探针。最近缓存 Release 只验证窗口可用、9224 未监听，来源提交未核对；不是最新构建或真实登录验收。
+日常登录使用 Release 默认资料；Debug/CDP 仅限新空 scratch 合成探针。当前本地 `v0.3.0` 产物位于 `app/src-tauri/target/release/0.3.0/`（便携 EXE、NSIS Setup EXE、MSI，均 `NotSigned`，未安装升级验收）。
 
 历史按钮提交固定 `history.back()` / `history.forward()` 页面请求；当前快照不提供可靠的引擎历史状态，按钮仅在有活动标签时启用，不承诺导航一定发生。页面加载就绪也不是网络成功或登录证明。
 
