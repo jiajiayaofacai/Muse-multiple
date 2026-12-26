@@ -12,7 +12,7 @@ const runtime = vi.hoisted(() => ({
   failActions: [] as string[],
   layoutError: null as unknown,
   connectError: null as unknown,
-  updates: '已是最新正式版（0.3.1）。',
+  updates: '已是最新正式版（0.3.2）。',
   checkLatestRelease: vi.fn(),
   generateImage: vi.fn(),
   generateVideo: vi.fn(),
@@ -175,7 +175,7 @@ beforeEach(() => {
   runtime.actionError = null;
   runtime.layoutError = null;
   runtime.connectError = null;
-  runtime.updates = '已是最新正式版（0.3.1）。';
+  runtime.updates = '已是最新正式版（0.3.2）。';
   runtime.checkLatestRelease.mockReset().mockImplementation(async () => runtime.updates);
   runtime.taskHistory.mockReset().mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [] });
   runtime.generateImage.mockReset().mockResolvedValue({ id: 'image-1', mode: 'image', status: 'completed', progress: 100, mediaUrl: 'http://127.0.0.1:18610/v1/media/result.png' });
