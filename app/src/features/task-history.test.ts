@@ -213,4 +213,35 @@ describe('本机下载与创意任务历史', () => {
     host.querySelector<HTMLButtonElement>('[data-recover-record="c1"]')!.click();
     expect(bridge.recoverCreativeTask).not.toHaveBeenCalled();
   });
+
+  it('恢复启动后若仍处于处理中，自动轮询历史直到完成并支持停止', async () => {
+    vi.useFakeTimers();
+    const recoveringSnapshot: TaskHistorySnapshot = {
+      ...snapshot,
+      creativeTasks: [{ ...snapshot.creativeTasks[0], status: 'unknown', threadId: 'original-thread' }],
+    };
+    const processingSnapshot: TaskHistorySnapshot = {
+      ...snapshot,
+      creativeTasks: [{ ...snapshot.creativeTasks[0], status: 'processing', threadId: 'original-thread' }],
+    };
+    const completedSnapshot: TaskHistorySnapshot = {
+      ...snapshot,
+      creativeTasks: [{ ...snapshot.creativeTasks[0], status: 'completed', threadId: 'original-thread' }],
+    };
+    bridge.taskHistory
+      .mockResolvedValueOnce(recoveringSnapshot)
+      .mockResolvedValueOnce(processingSnapshot)
+      .mockResolvedValueOnce(completedSnapshot);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await mount();
+    host.querySelector<HTMLButtonElement>('[data-recover-record="c1"]')!.click();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(bridge.recoverCreativeTask).toHaveBeenCalledOnce();
+    expect(bridge.taskHistory).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(bridge.taskHistory).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain('原任务已恢复完成');
+    expect(host.querySelector('[data-save-record="c1"]')).not.toBeNull();
+    vi.useRealTimers();
+  });
 });

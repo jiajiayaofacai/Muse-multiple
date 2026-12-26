@@ -9,6 +9,8 @@ let assetCalls: Array<[File, string]>;
 let createLibrary: typeof import('./creative-library').createCreativeLibrary;
 let exportLibraryForTransfer: typeof import('./creative-library').exportLibraryForTransfer;
 let importLibraryFromTransfer: typeof import('./creative-library').importLibraryFromTransfer;
+let savePromptToLibrary: typeof import('./creative-library').savePromptToLibrary;
+let saveMediaToLibrary: typeof import('./creative-library').saveMediaToLibrary;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -19,7 +21,7 @@ beforeEach(async () => {
   document.body.append(host);
   promptCalls = [];
   assetCalls = [];
-  ({ createCreativeLibrary: createLibrary, exportLibraryForTransfer, importLibraryFromTransfer } = await import('./creative-library'));
+  ({ createCreativeLibrary: createLibrary, exportLibraryForTransfer, importLibraryFromTransfer, savePromptToLibrary, saveMediaToLibrary } = await import('./creative-library'));
 });
 afterEach(() => {
   dispose?.();
@@ -211,4 +213,18 @@ describe('加密工作数据包中的本机收藏', () => {
     db.close();
     await expect(exportLibraryForTransfer()).rejects.toThrow('workdata-payload-too-large');
   }, 30_000);
+
+  it('savePromptToLibrary 与 saveMediaToLibrary 支持快捷收藏提示词和有效媒体', async () => {
+    const promptRec = await savePromptToLibrary('快捷收藏', '提示词内容', ['image', 'image', '']);
+    expect(promptRec.kind).toBe('prompt');
+    expect(promptRec.tags).toEqual(['image']);
+
+    const png = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0])], 'quick.png', { type: 'image/png' });
+    const mediaRec = await saveMediaToLibrary('图片收藏', '说明', png, ['海报']);
+    expect(mediaRec.kind).toBe('image');
+    expect(mediaRec.blobSize).toBe(png.size);
+
+    const bad = new File([new Uint8Array([1, 2, 3])], 'fake.png', { type: 'image/png' });
+    await expect(saveMediaToLibrary('坏文件', '', bad)).rejects.toThrow('无效');
+  });
 });

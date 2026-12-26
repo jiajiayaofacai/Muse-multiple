@@ -430,6 +430,58 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
   };
 }
 
+export async function savePromptToLibrary(title: string, prompt: string, tags: string[] = []): Promise<LibraryRecord> {
+  const cleanTitle = title.trim().slice(0, 120) || '未命名灵感';
+  const cleanPrompt = prompt.trim().slice(0, MAX_PROMPT);
+  const cleanTags = [...new Set(tags.map(t => t.trim()).filter(t => t && [...t].length <= 32))].slice(0, 20);
+  const db = await openDatabase();
+  const existing = (await listItems(db)).filter(validRecord);
+  if (existing.length >= MAX_ITEMS) throw new Error('素材库最多 500 项。');
+  const now = Date.now();
+  const record: LibraryRecord = {
+    id: crypto.randomUUID(),
+    kind: 'prompt',
+    title: cleanTitle,
+    prompt: cleanPrompt,
+    tags: cleanTags,
+    fileName: null,
+    mime: null,
+    blobSize: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await writeRecord(db, record);
+  return record;
+}
+
+export async function saveMediaToLibrary(title: string, prompt: string, file: File, tags: string[] = []): Promise<LibraryRecord> {
+  if (!(await validMedia(file))) throw new Error('文件类型或媒体签名无效；未收藏素材。');
+  const db = await openDatabase();
+  const existing = (await listItems(db)).filter(validRecord);
+  if (existing.length >= MAX_ITEMS) throw new Error('素材库最多 500 项。');
+  const totalBytes = existing.reduce((sum, item) => sum + item.blobSize, 0);
+  if (totalBytes + file.size > MAX_TOTAL_BYTES) throw new Error('素材库总容量不能超过 256 MiB。');
+  const cleanName = file.name.trim().replace(/[\\/:\u0000-\u001f\u007f]/g, '_').slice(0, 255) || 'muse-asset.bin';
+  const cleanTitle = title.trim().slice(0, 120) || cleanName.slice(0, 120);
+  const cleanTags = [...new Set(tags.map(t => t.trim()).filter(t => t && [...t].length <= 32))].slice(0, 20);
+  const now = Date.now();
+  const record: LibraryRecord = {
+    id: crypto.randomUUID(),
+    kind: file.type.startsWith('image/') ? 'image' : 'video',
+    title: cleanTitle,
+    prompt: prompt.trim().slice(0, MAX_PROMPT),
+    tags: cleanTags,
+    fileName: cleanName,
+    mime: file.type,
+    blobSize: file.size,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const bytes = await file.slice(0, file.size, file.type).arrayBuffer();
+  await writeRecord(db, record, bytes);
+  return record;
+}
+
 export interface CreativeLibraryTransferItem { record: LibraryRecord; blobBase64: string | null }
 const MAX_TRANSFER_LIBRARY_BYTES = MAX_WORKDATA_PAYLOAD_BYTES;
 

@@ -616,4 +616,44 @@ describe('本机一次性创意队列', () => {
     await vi.waitFor(() => expect(host.textContent).toContain('队列记录已变化'));
     expect(bridge.generateImage).not.toHaveBeenCalled();
   });
+
+  it('视频任务支持扩展比例与非默认时长，并向桥接透传 duration 选项', async () => {
+    await mount();
+    vi.useFakeTimers();
+    const target = Date.parse(localTime(Date.now() + 180_000));
+    fillForm('长视频测试', localTime(target), 'video', true);
+    host.querySelector<HTMLSelectElement>('[name="option"]')!.value = '21:9';
+    host.querySelector<HTMLSelectElement>('[name="duration"]')!.value = '15';
+    host.querySelector<HTMLFormElement>('[data-queue-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitForQueue(1);
+    expect(host.querySelector('[data-queue-item]')?.textContent).toContain('15s');
+    await vi.advanceTimersByTimeAsync(Math.max(1, target - Date.now() + 1));
+    await vi.waitFor(() => expect(bridge.generateVideo).toHaveBeenCalledExactlyOnceWith(accountA, '长视频测试', '21:9', undefined, { duration: 15 }));
+  });
+
+  it('查询某条记录时使用单条锁，不禁用其他待审批记录的拒绝按钮', async () => {
+    (await mount()).dispose();
+    await seedQueue(['unknown', 'pending'], Date.now() + 600_000, { accountId: accountA, taskId: queued.id });
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('muse-multiple-local-task-queue');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('queue', 'readwrite');
+        tx.objectStore('queue').put({ id: 'row-1', accountId: accountA, approval: null, mode: 'image', prompt: '待审批', option: '1024x1024', runAt: Date.now() + 600_000, status: 'pending', taskId: null, createdAt: 1, updatedAt: 1, safeMessage: null });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+    let release!: (task: CreativeTask) => void;
+    bridge.creativeTask.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    await mount();
+    host.querySelector<HTMLButtonElement>('[data-queue-query="row-0"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector<HTMLButtonElement>('[data-queue-query="row-0"]')?.disabled).toBe(true));
+    expect(host.querySelector<HTMLButtonElement>('[data-queue-reject="row-1"]')?.disabled).toBe(false);
+    release({ ...queued, status: 'completed' });
+    await vi.waitFor(() => expect(host.querySelector('[data-queue-item="row-0"]')?.textContent).toContain('已完成'));
+  });
 });

@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { CreativeMode, CreativeTask } from '../../contracts/creative';
+import type { CreativeGenerateOptions, CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { CommandError, ContentBounds, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import type { AccountOrganizationSnapshot } from '../../contracts/account-organization';
 import type { CollaborationGroup, GroupMessagePreview, GroupDeliveryPreview, GroupDeliveryResult, ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
@@ -94,19 +94,30 @@ export class NativeBridge {
     return invoke<T>(command, args);
   }
 
-  generateImage(prompt: string, size: string, referenceImage?: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-image-generate', 'creative_generate_image', { prompt, size, referenceImage: referenceImage ?? null });
+  generateImage(prompt: string, size: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { prompt, size, referenceImage: referenceImage ?? null };
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-image-generate', 'creative_generate_image', args);
   }
-  generateVideo(prompt: string, aspectRatio: string, referenceImage?: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-video-generate', 'creative_generate_video', { prompt, aspectRatio, referenceImage: referenceImage ?? null });
+  generateVideo(prompt: string, aspectRatio: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { prompt, aspectRatio, referenceImage: referenceImage ?? null };
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-video-generate', 'creative_generate_video', args);
   }
-  generateImageForAccount(accountId: string, prompt: string, size: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-image-account-generate', 'creative_generate_image_for_account', { accountId, prompt, size });
+  generateImageForAccount(accountId: string, prompt: string, size: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { accountId, prompt, size };
+    if (referenceImage !== undefined) args.referenceImage = referenceImage;
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-image-account-generate', 'creative_generate_image_for_account', args);
   }
-  generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-video-account-generate', 'creative_generate_video_for_account', { accountId, prompt, aspectRatio });
+  generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { accountId, prompt, aspectRatio };
+    if (referenceImage !== undefined) args.referenceImage = referenceImage;
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-video-account-generate', 'creative_generate_video_for_account', args);
   }
   creativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.creativeInvoke('creative_get_task', { mode, taskId }); }
+  cancelCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.auditedInvoke('feature:creative-task-cancel', 'creative_cancel_task', { mode, taskId }); }
   recoverCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.auditedInvoke('feature:creative-task-recover', 'creative_recover_task', { mode, taskId }); }
   saveCreativeResult(mode: CreativeMode, taskId: string): Promise<string> { return this.auditedInvoke('feature:creative-result-save', 'creative_save_result', { mode, taskId }); }
   proxyPools(): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_snapshot'); }

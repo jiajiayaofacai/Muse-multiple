@@ -13,6 +13,7 @@ export interface QueueEntry {
   mode: CreativeMode;
   prompt: string;
   option: string;
+  duration?: number;
   runAt: number;
   status: QueueState;
   taskId: string | null;
@@ -21,8 +22,8 @@ export interface QueueEntry {
   safeMessage: string | null;
 }
 export interface LocalQueueBridge {
-  generateImageForAccount(accountId: string, prompt: string, size: string): Promise<CreativeTask>;
-  generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string): Promise<CreativeTask>;
+  generateImageForAccount(accountId: string, prompt: string, size: string, referenceImage?: string, options?: { duration?: number }): Promise<CreativeTask>;
+  generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string, referenceImage?: string, options?: { duration?: number }): Promise<CreativeTask>;
   creativeTask(mode: CreativeMode, id: string): Promise<CreativeTask>;
   taskHistory(): Promise<TaskHistorySnapshot>;
   recoverCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask>;
@@ -89,14 +90,17 @@ function readAll(db: IDBDatabase, name = STORE): Promise<unknown[]> {
 }
 function sameEntry(a: QueueEntry, b: QueueEntry): boolean {
   return a.id === b.id && a.accountId === b.accountId && a.approval === b.approval
-    && a.mode === b.mode && a.option === b.option && a.prompt === b.prompt && a.runAt === b.runAt
+    && a.mode === b.mode && a.option === b.option && (a.duration ?? null) === (b.duration ?? null) && a.prompt === b.prompt && a.runAt === b.runAt
     && a.status === b.status && a.taskId === b.taskId && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt
     && a.safeMessage === b.safeMessage;
 }
 
 // Detect changes to an approved local plan, not tampering by code with full shell access.
 async function approvalScope(entry: QueueEntry): Promise<string> {
-  const scope = JSON.stringify([entry.id, entry.accountId, entry.mode, entry.option, entry.prompt, entry.runAt]);
+  const parts = entry.duration === undefined
+    ? [entry.id, entry.accountId, entry.mode, entry.option, entry.prompt, entry.runAt]
+    : [entry.id, entry.accountId, entry.mode, entry.option, entry.duration, entry.prompt, entry.runAt];
+  const scope = JSON.stringify(parts);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -143,15 +147,17 @@ function changeEntry(db: IDBDatabase, before: QueueEntry | null, after: QueueEnt
 }
 function allowedOption(mode: CreativeMode, option: string): boolean {
   return mode === 'image'
-    ? ['1024x1024', '1536x1024', '1024x1536'].includes(option)
-    : mode === 'video' && ['16:9', '1:1', '9:16'].includes(option);
+    ? ['1024x1024', '1536x1024', '1024x1536', '1:1', '16:9', '9:16', '4:3', '3:4', '21:9', '3:2', '2:3'].includes(option)
+    : mode === 'video' && ['16:9', '1:1', '9:16', '21:9', '4:3', '3:4'].includes(option);
 }
 function parseEntry(value: unknown): QueueEntry | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const item = value as Record<string, unknown>;
   const keys = Object.keys(item).sort().join(',');
   const legacy = keys === 'createdAt,id,mode,option,prompt,runAt,safeMessage,status,taskId,updatedAt';
-  if ((!legacy && keys !== 'accountId,approval,createdAt,id,mode,option,prompt,runAt,safeMessage,status,taskId,updatedAt')
+  const currentKeys = keys === 'accountId,approval,createdAt,id,mode,option,prompt,runAt,safeMessage,status,taskId,updatedAt';
+  const withDurationKeys = keys === 'accountId,approval,createdAt,duration,id,mode,option,prompt,runAt,safeMessage,status,taskId,updatedAt';
+  if ((!legacy && !currentKeys && !withDurationKeys)
     || typeof item.id !== 'string' || !item.id || item.id.length > 64
     || (item.mode !== 'image' && item.mode !== 'video')
     || typeof item.prompt !== 'string' || !item.prompt.trim() || item.prompt.length > MAX_PROMPT
@@ -160,6 +166,7 @@ function parseEntry(value: unknown): QueueEntry | null {
     || typeof item.status !== 'string' || !Object.hasOwn(stateLabel, item.status)
     || (item.taskId !== null && (typeof item.taskId !== 'string' || item.taskId.length > 64))
     || (item.safeMessage !== null && (typeof item.safeMessage !== 'string' || item.safeMessage.length > 200))) return null;
+  if (withDurationKeys && (item.mode !== 'video' || typeof item.duration !== 'number' || !Number.isInteger(item.duration) || item.duration < 4 || item.duration > 30)) return null;
   if (!legacy && ((item.accountId !== null && (typeof item.accountId !== 'string' || !UUID.test(item.accountId)))
     || (item.approval !== null && (typeof item.approval !== 'string' || !/^[a-f0-9]{64}$/.test(item.approval))))) return null;
   const entry = item as unknown as QueueEntry;
@@ -199,7 +206,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
   const element = document.createElement('section');
   element.className = 'local-task-queue';
   element.innerHTML = `<header><div><span class="eyebrow">LOCAL SCHEDULER</span><h1>本机定时队列</h1><p>只在工作台运行期间触发。重启不会补跑或重发未知任务。</p></div><span data-queue-status role="status" aria-live="polite"></span></header>
-    <form data-queue-form><label>类型<select name="mode"><option value="image">图片</option><option value="video">视频</option></select></label><label>目标账号<select name="accountId" required><option value="">选择固定目标账号</option></select></label><label>提示词<textarea name="prompt" maxlength="4000" required></textarea></label><label>规格<select name="option"><option value="1024x1024">图片 1:1</option><option value="1536x1024">图片 3:2</option><option value="1024x1536">图片 2:3</option><option value="16:9">视频 16:9</option><option value="1:1">视频 1:1</option><option value="9:16">视频 9:16</option></select></label><label>执行时间（本地）<input type="datetime-local" name="runAt" required></label><label class="queue-preauthorization"><input type="checkbox" name="authorized">明确预授权：到期时仅向所选账号提交此提示词一次</label><button type="submit" class="primary" data-queue-add>加入一次性队列</button></form>
+    <form data-queue-form><label>类型<select name="mode"><option value="image">图片</option><option value="video">视频</option></select></label><label>目标账号<select name="accountId" required><option value="">选择固定目标账号</option></select></label><label>提示词<textarea name="prompt" maxlength="4000" required></textarea></label><label>规格<select name="option"><option value="1024x1024">图片 1:1</option><option value="1536x1024">图片 3:2</option><option value="1024x1536">图片 2:3</option><option value="16:9">视频/图 16:9</option><option value="1:1">视频/图 1:1</option><option value="9:16">视频/图 9:16</option><option value="21:9">视频/图 21:9</option><option value="4:3">视频/图 4:3</option><option value="3:4">视频/图 3:4</option></select></label><label>视频时长（秒，仅视频）<select name="duration"><option value="8" selected>8 秒（默认）</option><option value="4">4 秒</option><option value="6">6 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="20">20 秒</option><option value="30">30 秒</option></select></label><label>执行时间（本地）<input type="datetime-local" name="runAt" required></label><label class="queue-preauthorization"><input type="checkbox" name="authorized">明确预授权：到期时仅向所选账号提交此提示词一次</label><button type="submit" class="primary" data-queue-add>加入一次性队列</button></form>
     <div class="queue-list" data-queue-list></div><details><summary>本机授权审计（最近 100 条）</summary><ol data-queue-audit></ol></details>`;
   const status = element.querySelector<HTMLElement>('[data-queue-status]')!;
   const listNode = element.querySelector<HTMLElement>('[data-queue-list]')!;
@@ -210,8 +217,9 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
   let entries: QueueEntry[] = [];
   let ready = false;
   let busy = false;
+  const busyIds = new Set<string>();
   let shown = false;
-  let activeQuery: { accountId: string } | null = null;
+  let activeQuery: { id: string; accountId: string } | null = null;
   let disposed = false;
   let loaded = false;
   let initialization: Promise<void> | null = null;
@@ -230,7 +238,8 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       const pending = item.status === 'pending' || item.status === 'scheduled' || item.status === 'missed';
       const canRun = pending && !!target;
       const id = esc(item.id);
-      const disabled = busy ? 'disabled' : '';
+      const disabled = busy || busyIds.has(item.id) ? 'disabled' : '';
+      const durationBadge = item.mode === 'video' && item.duration ? ` · ${item.duration}s` : '';
       const targetLabel = target ? `${accountLabel(target)} (${target.id})` : item.accountId ? `账号不存在 (${item.accountId})` : '旧计划无固定目标账号';
       const actions = [
         canRun ? `<button type="button" data-queue-run="${id}" ${disabled}>现在执行</button>` : '',
@@ -241,7 +250,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
         needsCheck ? `<button type="button" data-queue-query="${id}" ${disabled}>手动查询</button>` : '',
         !pending && item.status !== 'submitting' && item.status !== 'processing' ? `<button type="button" data-queue-remove="${id}" ${disabled}>移除本机记录</button>` : '',
       ].join('');
-      return `<article data-queue-item="${id}"><div><strong>${esc(targetLabel)} · ${item.mode === 'image' ? '图片' : '视频'} · ${stateLabel[item.status]}</strong><p>${esc(item.prompt)}</p><small>${esc(new Date(item.runAt).toLocaleString('zh-CN'))} · ${esc(item.option)}${item.safeMessage ? ` · ${esc(item.safeMessage)}` : ''}</small></div><div class="queue-actions">${actions}</div></article>`;
+      return `<article data-queue-item="${id}"><div><strong>${esc(targetLabel)} · ${item.mode === 'image' ? '图片' : '视频'} · ${stateLabel[item.status]}</strong><p>${esc(item.prompt)}</p><small>${esc(new Date(item.runAt).toLocaleString('zh-CN'))} · ${esc(item.option)}${durationBadge}${item.safeMessage ? ` · ${esc(item.safeMessage)}` : ''}</small></div><div class="queue-actions">${actions}</div></article>`;
     }).join('') || '<p class="queue-empty">本机队列为空。</p>';
     addButton.disabled = !ready || busy || entries.length >= MAX_ITEMS || !snapshot?.accounts.length;
   }
@@ -412,7 +421,9 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     try {
       request = entry.mode === 'image'
         ? bridge.generateImageForAccount(target.id, entry.prompt, entry.option)
-        : bridge.generateVideoForAccount(target.id, entry.prompt, entry.option);
+        : entry.duration !== undefined
+          ? bridge.generateVideoForAccount(target.id, entry.prompt, entry.option, undefined, { duration: entry.duration })
+          : bridge.generateVideoForAccount(target.id, entry.prompt, entry.option);
     } catch {
       await setUnknown(submitting, '提交请求无法启动；请在对应账号检查，不会自动重发。');
       busy = false;
@@ -476,12 +487,12 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
 
   async function decide(id: string, decision: 'approved' | 'rejected' | 'revoked'): Promise<void> {
     const entry = entries.find(item => item.id === id);
-    if (!entry || busy || disposed || entry.taskId || entry.status !== (decision === 'revoked' ? 'scheduled' : 'pending')) return;
+    if (!entry || busyIds.has(id) || disposed || entry.taskId || entry.status !== (decision === 'revoked' ? 'scheduled' : 'pending')) return;
     const target = snapshot?.accounts.find(account => account.id === entry.accountId);
     if (decision === 'approved') {
       if (!target || entry.runAt <= Date.now() || !window.confirm(`批准到期时仅提交一次？\n${planPreview(entry, accountLabel(target))}`)) return;
     } else if (!window.confirm(decision === 'revoked' ? '撤销这项尚未领取的授权？不会取消已发出的任务。' : '拒绝这项尚未提交的计划？')) return;
-    busy = true;
+    busyIds.add(id);
     render();
     try {
       const next: QueueEntry = { ...entry, status: decision === 'approved' ? 'scheduled' : decision, approval: decision === 'approved' ? await approvalScope(entry) : null, updatedAt: Date.now(), safeMessage: null };
@@ -490,7 +501,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
         status.textContent = auditLabels[decision];
       }
     } catch { if (!disposed) status.textContent = '未能保存授权决定；原计划保持不变。'; }
-    finally { busy = false; render(); }
+    finally { busyIds.delete(id); render(); }
   }
 
   function queryOwner(accountId: string | null) {
@@ -500,23 +511,24 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
 
   function finishQuery(cancelled: boolean): void {
     if (!activeQuery) return;
+    const prevId = activeQuery.id;
     activeQuery = null;
-    busy = false;
+    busyIds.delete(prevId);
     if (cancelled && !disposed) status.textContent = '原查询已结束；没有重新提交。';
     render();
   }
 
   async function query(id: string): Promise<void> {
     const entry = entries.find(item => item.id === id);
-    if (!entry || busy || !entry.taskId || !(entry.status === 'processing' || entry.status === 'unknown')) return;
+    if (!entry || busyIds.has(id) || !entry.taskId || !(entry.status === 'processing' || entry.status === 'unknown')) return;
     const target = queryOwner(entry.accountId);
     if (!target) return;
     // A later query can target the same task after leaving and returning to this page.
-    const request = { accountId: target.id };
+    const request = { id, accountId: target.id };
     activeQuery = request;
     const currentOwner = () => activeQuery === request ? queryOwner(request.accountId) : undefined;
     const isCurrent = () => !!currentOwner();
-    busy = true;
+    busyIds.add(id);
     status.textContent = '正在查询已有任务状态；不会重新提交。';
     render();
     try {
@@ -565,6 +577,8 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     const authorized = (form.elements.namedItem('authorized') as HTMLInputElement).checked;
     const prompt = (form.elements.namedItem('prompt') as HTMLTextAreaElement).value.trim();
     const option = (form.elements.namedItem('option') as HTMLSelectElement).value;
+    const durationRaw = Number((form.elements.namedItem('duration') as HTMLSelectElement | null)?.value ?? 8);
+    const duration = mode === 'video' && Number.isInteger(durationRaw) && durationRaw !== 8 && durationRaw >= 4 && durationRaw <= 30 ? durationRaw : undefined;
     const runAtText = (form.elements.namedItem('runAt') as HTMLInputElement).value;
     const runAt = Date.parse(runAtText);
     if (!target) { status.textContent = '请选择仍存在的固定目标账号。'; return; }
@@ -581,7 +595,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     render();
     const timestamp = Date.now();
     const entry: QueueEntry = {
-      id: crypto.randomUUID(), accountId, approval: null, mode, prompt, option, runAt, status: authorized ? 'scheduled' : 'pending', taskId: null,
+      id: crypto.randomUUID(), accountId, approval: null, mode, prompt, option, ...(duration !== undefined ? { duration } : {}), runAt, status: authorized ? 'scheduled' : 'pending', taskId: null,
       createdAt: timestamp, updatedAt: timestamp, safeMessage: null,
     };
     try {
@@ -608,10 +622,10 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
 
   async function remove(id: string): Promise<void> {
     const item = entries.find(entry => entry.id === id);
-    if (!item || busy || disposed || item.status === 'submitting' || item.status === 'processing') return;
+    if (!item || busyIds.has(id) || disposed || item.status === 'submitting' || item.status === 'processing') return;
     const pending = item.status === 'pending' || item.status === 'scheduled' || item.status === 'missed';
     if (!window.confirm(pending ? '取消这项尚未提交的本机计划？' : '只移除这条本机队列记录？不会取消远端任务，也不会删除作品或任务历史。')) return;
-    busy = true;
+    busyIds.add(id);
     render();
     try {
       if (!await persist(item, null, 'removed') || disposed) return;
@@ -620,7 +634,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     } catch {
       if (!disposed) status.textContent = '未能移除本机记录，原队列项已保留。';
     } finally {
-      busy = false;
+      busyIds.delete(id);
       render();
     }
   }

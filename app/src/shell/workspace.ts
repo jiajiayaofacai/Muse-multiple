@@ -342,9 +342,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     page.hidden = route === 'account';
     browser.hidden = route !== 'account';
     if (route === 'creative-image' || route === 'creative-video') {
-      studio.show(route === 'creative-image' ? 'image' : 'video', ready, snapshot?.accounts.length ?? 0);
+      studio.show(route === 'creative-image' ? 'image' : 'video', ready, snapshot?.accounts.length ?? 0, snapshot);
     } else {
-      studio.show(null, ready, snapshot?.accounts.length ?? 0);
+      studio.show(null, ready, snapshot?.accounts.length ?? 0, snapshot);
       if (route === 'video-canvas') videoCanvas.show(ready);
       else if (route === 'groups') groupsPage.show(snapshot?.accounts ?? []);
       else if (route === 'device-transfer') {
