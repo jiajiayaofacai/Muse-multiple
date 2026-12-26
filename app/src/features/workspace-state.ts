@@ -1,4 +1,4 @@
-import type { AccountQuotaDto, DiagnosticDto, TabDto, WorkspaceSnapshot } from '../../contracts/workspace';
+import type { AccountDto, AccountQuotaDto, DiagnosticDto, RuntimeDto, TabDto, WorkspaceSnapshot } from '../../contracts/workspace';
 
 type InputResult = { ok: true; value: string } | { ok: false; message: string };
 
@@ -115,10 +115,126 @@ export const sessionLabels = { unknown: '登录状态未检查', authenticating:
 export function quotaBalance(quota: AccountQuotaDto | null | undefined, now = Date.now()): string {
   if (!quota) return '尚未查询';
   if (quota.state === 'checking') return '查询中';
+  if (quota.stale) return '已过期';
   if (quota.checkedAt == null || quota.checkedAt > now || now - quota.checkedAt > 5 * 60_000) return '已过期';
   if (quota.state === 'unlimited') return '无限';
   if (quota.state === 'depleted') return '0%';
-  return quota.remainingPercent == null ? '未知' : `${quota.remainingPercent}%`;
+  if (quota.remainingPercent == null) {
+    if (quota.quotaTier === 'low') return '低余量';
+    if (quota.quotaTier === 'normal') return '正常';
+    return '未知';
+  }
+  return `${quota.remainingPercent}%`;
+}
+
+export type AccountPresenceKind = 'active' | 'ready' | 'checking' | 'warning' | 'reauth' | 'hibernated';
+
+export function videoCooldownActive(runtime: RuntimeDto | null | undefined, now = Date.now()): boolean {
+  const vc = runtime?.videoCooldown;
+  return Boolean(vc?.active && (vc.until == null || vc.until > now));
+}
+
+export function videoCooldownLabel(runtime: RuntimeDto | null | undefined, now = Date.now()): string {
+  if (!videoCooldownActive(runtime, now)) return '';
+  const vc = runtime!.videoCooldown!;
+  const kindLabel = vc.kind === 'weekly' ? '周限冷却' : vc.kind === 'region' ? '地区冷却' : '24h 冷却';
+  if (vc.until == null) return kindLabel;
+  const mins = Math.max(1, Math.ceil((vc.until - now) / 60_000));
+  if (mins >= 1440) return `${kindLabel} ${Math.ceil(mins / 1440)}天`;
+  if (mins >= 60) return `${kindLabel} ${Math.ceil(mins / 60)}时`;
+  return `${kindLabel} ${mins}分`;
+}
+
+export function accountPresence(
+  account: AccountDto,
+  runtime: RuntimeDto | undefined,
+  activeAccountId: string | null,
+  now = Date.now(),
+): { kind: AccountPresenceKind; label: string } {
+  if (account.hibernated) return { kind: 'hibernated', label: '已休眠' };
+  if (runtime?.sessionStatus === 'reauthRequired') return { kind: 'reauth', label: '需重新登录' };
+  if (runtime?.sessionStatus === 'checking' || runtime?.profileStatus === 'checking' || runtime?.quota?.state === 'checking') {
+    return { kind: 'checking', label: '巡检中' };
+  }
+  if (runtime?.pageHealth === 'blocked' || runtime?.pageHealth === 'error' || videoCooldownActive(runtime, now)) {
+    const label = runtime?.pageHealth === 'blocked' ? '页面被拦截' : runtime?.pageHealth === 'error' ? '页面异常' : videoCooldownLabel(runtime, now);
+    return { kind: 'warning', label };
+  }
+  if (activeAccountId === account.id && runtime?.lifecycle === 'active') return { kind: 'active', label: '当前活跃' };
+  if (runtime?.sessionStatus === 'confirmed' || runtime?.lifecycle === 'background') return { kind: 'ready', label: '已就绪' };
+  return { kind: 'hibernated', label: '未打开' };
+}
+
+export interface QuotaCardSummary {
+  primary: string;
+  secondary: string;
+  tier: string;
+  stale: boolean;
+  remainingPercent: number | null;
+  extraLabel: string | null;
+  extraRemainingPercent: number | null;
+  weeklyReset: string | null;
+  planLabel: string | null;
+}
+
+export function quotaCardSummary(quota: AccountQuotaDto | null | undefined, now = Date.now()): QuotaCardSummary {
+  if (!quota) {
+    return { primary: '尚未查询', secondary: '', tier: 'unknown', stale: false, remainingPercent: null, extraLabel: null, extraRemainingPercent: null, weeklyReset: null, planLabel: null };
+  }
+  const stale = Boolean(quota.stale || quota.checkedAt == null || quota.checkedAt > now || now - quota.checkedAt > 5 * 60_000);
+  const primary = quota.state === 'checking' ? '查询中'
+    : quota.state === 'unlimited' ? '无限'
+    : quota.state === 'depleted' ? '0%'
+    : quota.remainingPercent != null ? `${quota.remainingPercent}%`
+    : quota.quotaTier === 'low' ? '低余量'
+    : quota.quotaTier === 'normal' ? '正常'
+    : '未知';
+  const secondaryParts: string[] = [];
+  if (quota.extraLabel) secondaryParts.push(`+${quota.extraLabel}`);
+  if (quota.weeklyReset) secondaryParts.push(`${quota.weeklyReset}重置`);
+  if (stale && quota.state !== 'checking') secondaryParts.push('缓存');
+  return {
+    primary,
+    secondary: secondaryParts.join(' · '),
+    tier: quota.quotaTier ?? 'unknown',
+    stale,
+    remainingPercent: quota.remainingPercent,
+    extraLabel: quota.extraLabel ?? null,
+    extraRemainingPercent: quota.extraRemainingPercent ?? null,
+    weeklyReset: quota.weeklyReset ?? null,
+    planLabel: quota.planLabel ?? null,
+  };
+}
+
+export function videoReadyAccounts(snapshot: WorkspaceSnapshot | null, now = Date.now()): AccountDto[] {
+  if (!snapshot) return [];
+  return snapshot.accounts.filter(account => {
+    if (account.hibernated) return false;
+    const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
+    if (!runtime) return true;
+    if (runtime.sessionStatus === 'reauthRequired') return false;
+    return !videoCooldownActive(runtime, now);
+  });
+}
+
+export function poolQuotaSummary(snapshot: WorkspaceSnapshot | null, now = Date.now()): { total: number; ready: number; cooling: number; hibernated: number; avgRemaining: number | null } {
+  if (!snapshot) return { total: 0, ready: 0, cooling: 0, hibernated: 0, avgRemaining: null };
+  let cooling = 0;
+  let hibernated = 0;
+  let sum = 0;
+  let count = 0;
+  for (const account of snapshot.accounts) {
+    if (account.hibernated) { hibernated += 1; continue; }
+    const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
+    if (videoCooldownActive(runtime, now)) cooling += 1;
+    const q = runtime?.quota;
+    if (q && !q.stale && (q.state === 'available' || q.state === 'depleted') && q.remainingPercent != null) {
+      sum += q.remainingPercent;
+      count += 1;
+    }
+  }
+  const ready = videoReadyAccounts(snapshot, now).length;
+  return { total: snapshot.accounts.length, ready, cooling, hibernated, avgRemaining: count ? Math.round(sum / count) : null };
 }
 
 export function isMuseTab(tab: TabDto | null | undefined): boolean {
@@ -137,6 +253,7 @@ export type QuotaRefreshTarget = { accountId: string; tabId: string };
 export function quotaRefreshTargets(snapshot: WorkspaceSnapshot | null): QuotaRefreshTarget[] {
   if (!snapshot) return [];
   return snapshot.accounts.flatMap(account => {
+    if (account.hibernated) return [];
     const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
     const tab = snapshot.tabs.find(item => item.accountId === account.id && item.id === runtime?.activeTabId);
     if (!tab || !isReadyMuseTab(tab) || runtime?.quota?.state === 'checking') return [];

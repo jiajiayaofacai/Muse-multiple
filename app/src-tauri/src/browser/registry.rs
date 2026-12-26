@@ -21,6 +21,8 @@ pub(super) struct BrowserState {
     pub feature_store: Mutex<()>,
     pub api_diagnostic: Mutex<ApiDiagnostic>,
     pub(super) audit: Mutex<Option<super::audit::AuditLog>>,
+    pub(super) video_cooldown: Mutex<super::video_cooldown::VideoCooldownStore>,
+    pub(super) proxy_relay: Mutex<Option<super::proxy_relay::RelayHandle>>,
 }
 
 struct PendingAgentProfile {
@@ -43,6 +45,7 @@ pub(super) struct Registry {
     closing: HashSet<String>,
     diagnostic_seq: u64,
     background_since: HashMap<String, u64>,
+    pub shared_subscription_action_id: Option<String>,
 }
 
 pub(super) fn now() -> u64 {
@@ -84,10 +87,16 @@ impl Registry {
                 vm_state: "unknown",
                 active_tab_id: None,
                 protection_reasons: Vec::new(),
-                quota: None,
+                quota: a
+                    .last_quota_summary
+                    .as_ref()
+                    .map(AccountQuota::from_summary),
                 muse_profile: None,
                 profile_status: "unknown",
                 profile_message: None,
+                page_health: None,
+                health_message: None,
+                video_cooldown: None,
             })
             .collect();
         let mut registry = Self {
@@ -112,6 +121,7 @@ impl Registry {
             closing: HashSet::new(),
             diagnostic_seq: 0,
             background_since: HashMap::new(),
+            shared_subscription_action_id: None,
         };
         registry.diagnostic(
             None,
@@ -228,6 +238,8 @@ impl Registry {
             runtime.workspace_status = result.workspace_status;
             runtime.vm_state = result.vm_state;
             runtime.probe_message = result.probe_message;
+            runtime.page_health = result.page_health;
+            runtime.health_message = result.health_message;
             // Only a confirmed logout invalidates a known quota reading; every other outcome leaves quota and profile untouched.
             if result.session_status == "reauthRequired" {
                 runtime.quota = Some(super::quota::unknown("reauth"));
@@ -450,16 +462,38 @@ impl Registry {
             return false;
         }
         self.pending_quota_probes.remove(&result.nonce);
+        if let Some(action_id) = result.discovered_action_id.as_ref() {
+            self.shared_subscription_action_id = Some(action_id.clone());
+        }
+        let next = AccountQuota {
+            state: result.state,
+            remaining_percent: result.remaining_percent,
+            checked_at: Some(now()),
+            safe_message: result.safe_message,
+            plan_label: result.plan_label,
+            used_percent: result.used_percent,
+            weekly_reset: result.weekly_reset,
+            weekly_reset_at: None,
+            extra_state: result.extra_state,
+            extra_remaining_percent: result.extra_remaining_percent,
+            extra_label: result.extra_label,
+            extra_balance: result.extra_balance,
+            extra_total: result.extra_total,
+            quota_tier: result.quota_tier,
+            stale: false,
+        };
+        let mut summary_to_store = None;
         if let Ok(runtime) = self.runtime_mut(account) {
-            runtime.quota = Some(Self::settle_quota(
-                previous,
-                AccountQuota {
-                    state: result.state,
-                    remaining_percent: result.remaining_percent,
-                    checked_at: Some(now()),
-                    safe_message: result.safe_message,
-                },
-            ));
+            let settled = Self::settle_quota(previous, next);
+            if !settled.stale && matches!(settled.state, "available" | "unlimited" | "depleted") {
+                summary_to_store = Some(settled.to_summary());
+            }
+            runtime.quota = Some(settled);
+            if let Some(summary) = summary_to_store
+                && let Ok(index) = self.account(account)
+            {
+                self.snapshot.accounts[index].last_quota_summary = Some(summary);
+            }
             self.changed();
             true
         } else {
@@ -532,6 +566,43 @@ impl Registry {
         }
         self.changed();
         Ok(())
+    }
+
+    pub fn set_hibernated(
+        &mut self,
+        account: &str,
+        hibernated: bool,
+    ) -> Result<Vec<Account>, AppError> {
+        let index = self.account(account)?;
+        self.snapshot.accounts[index].hibernated = hibernated;
+        if hibernated {
+            self.opened.remove(account);
+            self.background_since.remove(account);
+            if self.snapshot.active_account_id.as_deref() == Some(account) {
+                self.snapshot.active_account_id = None;
+            }
+            if let Ok(runtime) = self.runtime_mut(account) {
+                runtime.lifecycle = "sleeping";
+                runtime.active_tab_id = None;
+                runtime.protection_reasons.clear();
+            }
+        }
+        self.changed();
+        Ok(self.snapshot.accounts.clone())
+    }
+
+    pub fn hydrate_video_cooldowns(&mut self, store: &super::video_cooldown::VideoCooldownStore) {
+        let now = now();
+        for runtime in &mut self.snapshot.runtimes {
+            runtime.video_cooldown = Some(store.view(&runtime.account_id, now));
+        }
+    }
+
+    pub fn set_video_cooldown_view(&mut self, account: &str, view: VideoCooldown) {
+        if let Ok(runtime) = self.runtime_mut(account) {
+            runtime.video_cooldown = Some(view);
+            self.changed();
+        }
     }
 
     pub fn can_auto_sleep(&self, account: &str, now: u64) -> bool {
@@ -860,6 +931,18 @@ impl BrowserState {
         r.changed();
         Ok(())
     }
+
+    pub(super) fn persist_accounts_quota_summary(&self, account: &str) -> Result<(), AppError> {
+        let _writer = self.operation.lock().map_err(|_| super::busy())?;
+        let accounts = {
+            let r = self.registry.lock().map_err(|_| super::busy())?;
+            if r.account(account).is_err() {
+                return Ok(());
+            }
+            r.snapshot.accounts.clone()
+        };
+        super::storage::save(&self.root, &accounts)
+    }
 }
 
 #[cfg(test)]
@@ -885,6 +968,8 @@ mod tests {
                     group_name: None,
                     pinned: false,
                     sort_order: 0,
+                    hibernated: false,
+                    last_quota_summary: None,
                 })
                 .collect(),
         );
@@ -920,6 +1005,8 @@ mod tests {
             feature_store: Mutex::new(()),
             api_diagnostic: Mutex::new(ApiDiagnostic::default()),
             audit: Mutex::new(None),
+            video_cooldown: Mutex::new(super::super::video_cooldown::VideoCooldownStore::default()),
+            proxy_relay: Mutex::new(None),
         }
     }
 
@@ -967,6 +1054,17 @@ mod tests {
             remaining_percent: Some(37),
             checked_at: Some(now()),
             safe_message: None,
+            plan_label: None,
+            used_percent: Some(63),
+            weekly_reset: None,
+            weekly_reset_at: None,
+            extra_state: None,
+            extra_remaining_percent: None,
+            extra_label: None,
+            extra_balance: None,
+            extra_total: None,
+            quota_tier: Some("normal"),
+            stale: false,
         }
     }
 
@@ -975,7 +1073,17 @@ mod tests {
             nonce: nonce.into(),
             state: "unknown",
             remaining_percent: None,
+            used_percent: None,
             safe_message: Some("额度查询超时；不会据此判断账号已退出".into()),
+            plan_label: None,
+            weekly_reset: None,
+            extra_state: None,
+            extra_remaining_percent: None,
+            extra_label: None,
+            extra_balance: None,
+            extra_total: None,
+            quota_tier: Some("unknown"),
+            discovered_action_id: None,
         }
     }
 
@@ -1155,7 +1263,17 @@ mod tests {
             nonce: U.into(),
             state: "available",
             remaining_percent: Some(37),
+            used_percent: Some(63),
             safe_message: None,
+            plan_label: None,
+            weekly_reset: None,
+            extra_state: None,
+            extra_remaining_percent: None,
+            extra_label: None,
+            extra_balance: None,
+            extra_total: None,
+            quota_tier: Some("normal"),
+            discovered_action_id: None,
         };
         assert!(!registry.complete_quota_probe(B, U, result()));
         assert!(registry.complete_quota_probe(A, T, result()));
@@ -1316,7 +1434,17 @@ mod tests {
                 nonce: B.into(),
                 state: "available",
                 remaining_percent: Some(37),
+                used_percent: Some(63),
                 safe_message: None,
+                plan_label: None,
+                weekly_reset: None,
+                extra_state: None,
+                extra_remaining_percent: None,
+                extra_label: None,
+                extra_balance: None,
+                extra_total: None,
+                quota_tier: Some("normal"),
+                discovered_action_id: None,
             }
         ));
         let state = runtime(&registry, A);
@@ -1410,6 +1538,8 @@ mod tests {
             group_name: None,
             pinned: false,
             sort_order: 0,
+            hibernated: false,
+            last_quota_summary: None,
         }]);
         assert_eq!(r.snapshot.runtimes[0].session_status, "unknown");
         assert!(r.snapshot.active_account_id.is_none());
@@ -1770,6 +1900,8 @@ mod tests {
             group_name: None,
             pinned: false,
             sort_order: 0,
+            hibernated: false,
+            last_quota_summary: None,
         }]);
         assert!(r.snapshot.tabs.is_empty());
         assert!(r.snapshot.active_account_id.is_none());
@@ -1810,6 +1942,8 @@ mod tests {
                     group_name: None,
                     pinned: false,
                     sort_order: 0,
+                    hibernated: false,
+                    last_quota_summary: None,
                 })
                 .collect(),
         );

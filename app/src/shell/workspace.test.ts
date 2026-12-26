@@ -12,7 +12,7 @@ const runtime = vi.hoisted(() => ({
   failActions: [] as string[],
   layoutError: null as unknown,
   connectError: null as unknown,
-  updates: '已是最新正式版（0.2.0）。',
+  updates: '已是最新正式版（0.3.0）。',
   checkLatestRelease: vi.fn(),
   generateImage: vi.fn(),
   generateVideo: vi.fn(),
@@ -77,6 +77,21 @@ vi.mock('../bridge/native', () => ({
       return runtime.auditSnapshot;
     };
     taskHistory = runtime.taskHistory;
+    updateAccountOrganization = vi.fn(async (entries: Array<{ accountId: string; tags: string[]; groupName: string | null; pinned: boolean; sortOrder: number }>) => {
+      if (runtime.failActions.includes('updateAccountOrganization')) {
+        throw { code: 'invalid_account_organization', safeMessage: '组织保存失败' };
+      }
+      const next: WorkspaceSnapshot = {
+        ...runtime.snapshot!,
+        revision: runtime.snapshot!.revision + 1,
+        accounts: runtime.snapshot!.accounts.map(account => {
+          const patch = entries.find(entry => entry.accountId === account.id);
+          return patch ? { ...account, tags: patch.tags, groupName: patch.groupName, pinned: patch.pinned, sortOrder: patch.sortOrder } : account;
+        }),
+      };
+      runtime.snapshot = next;
+      return next;
+    });
     generateImage = runtime.generateImage;
     generateVideo = runtime.generateVideo;
     saveCreativeResult = runtime.saveCreativeResult;
@@ -160,7 +175,7 @@ beforeEach(() => {
   runtime.actionError = null;
   runtime.layoutError = null;
   runtime.connectError = null;
-  runtime.updates = '已是最新正式版（0.2.0）。';
+  runtime.updates = '已是最新正式版（0.3.0）。';
   runtime.checkLatestRelease.mockReset().mockImplementation(async () => runtime.updates);
   runtime.taskHistory.mockReset().mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [] });
   runtime.generateImage.mockReset().mockResolvedValue({ id: 'image-1', mode: 'image', status: 'completed', progress: 100, mediaUrl: 'http://127.0.0.1:18610/v1/media/result.png' });
@@ -591,9 +606,12 @@ describe('工作台活动标签与账号菜单', () => {
     expect(root.querySelector('.account-feedback')?.textContent).toContain('37%');
     const otherRow = root.querySelector('.account-row[data-id="b"]')!;
     const list = root.querySelector('#account-list')!;
-    const extraDetails = /合成备注|合成分组|合成标签|Muse <蓝>|合成网络错误|置顶|当前|活跃|休眠/;
-    expect(list.textContent).not.toMatch(extraDetails);
-    expect([...list.querySelectorAll('[title]')].map(element => element.getAttribute('title')).join(' ')).not.toMatch(extraDetails);
+    const rowDetails = /合成备注|合成分组|合成标签|Muse <蓝>|合成网络错误|置顶|当前|活跃|休眠/;
+    const listDetails = /合成备注|合成标签|Muse <蓝>|合成网络错误|置顶|当前|活跃|休眠/;
+    expect(list.textContent).not.toMatch(listDetails);
+    expect([...list.querySelectorAll('.account-row')].map(element => element.textContent ?? '').join(' ')).not.toMatch(rowDetails);
+    expect([...list.querySelectorAll('.account-row[title]')].map(element => element.getAttribute('title')).join(' ')).not.toMatch(rowDetails);
+    expect(list.querySelector('.sidebar-folder-name')?.textContent).toBe('合成分组');
     expect(otherRow?.textContent).not.toContain('37%');
     expect(otherRow?.querySelector('img')).toBeNull();
     expect(otherRow?.textContent).not.toContain('智能体甲');
@@ -1158,5 +1176,110 @@ describe('累计本机功能导航', () => {
       expect(root.querySelector('.page-view h1')?.textContent).toBe(heading);
       expect(root.querySelector(`.sidebar [data-action="${action}"]`)?.classList.contains('active')).toBe(true);
     }
+  });
+
+  it('侧栏支持 Chrome 书签式新建、折叠、重命名、排序、移组、解散分组与失败回滚', async () => {
+    localStorage.clear();
+    await mount(true);
+    const submitDialog = () => root.querySelector<HTMLFormElement>('.dialog-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    // 新建空分组（校验空名与成功创建）
+    click(root, '[data-action="create-group"]');
+    await settle();
+    const createInput = root.querySelector<HTMLInputElement>('#dialog-input')!;
+    createInput.value = '   ';
+    submitDialog();
+    await settle();
+    expect(root.querySelector('#dialog-error')?.textContent).toContain('不能为空');
+    createInput.value = '生图组';
+    submitDialog();
+    await settle();
+    expect(root.querySelector('.sidebar-folder[data-folder="生图组"]')).not.toBeNull();
+    expect(root.querySelector('.sidebar-folder-empty')?.textContent).toContain('拖入账号');
+
+    // 再建第二个分组用于上下移动
+    click(root, '[data-action="create-group"]');
+    await settle();
+    root.querySelector<HTMLInputElement>('#dialog-input')!.value = '视频组';
+    submitDialog();
+    await settle();
+    expect([...root.querySelectorAll('.sidebar-folder-name')].map(el => el.textContent)).toEqual(['生图组', '视频组']);
+
+    // 打开分组菜单并下移/上移
+    click(root, '[data-action="folder-menu"][data-folder="生图组"]');
+    await settle();
+    click(root, '#folder-menu [data-action="move-folder-down"]');
+    await settle();
+    expect([...root.querySelectorAll('.sidebar-folder-name')].map(el => el.textContent)).toEqual(['视频组', '生图组']);
+
+    // 折叠分组再展开
+    click(root, '[data-action="toggle-sidebar-folder"][data-folder="生图组"]');
+    expect(root.querySelector('.sidebar-folder[data-folder="生图组"]')?.getAttribute('data-collapsed')).toBe('true');
+    click(root, '[data-action="toggle-sidebar-folder"][data-folder="生图组"]');
+    expect(root.querySelector('.sidebar-folder[data-folder="生图组"]')?.getAttribute('data-collapsed')).toBe('false');
+
+    // 通过账号菜单「移至分组…」把账号 a 移入生图组
+    click(root, '.account-menu-trigger[data-id="a"]');
+    await settle();
+    click(root, '#account-menu [data-action="move-account-group"]');
+    await settle();
+    const radio = root.querySelector<HTMLInputElement>('input[name="targetFolder"][value="生图组"]')!;
+    radio.checked = true;
+    submitDialog();
+    await settle();
+    expect(root.querySelector('.sidebar-folder[data-folder="生图组"] .account-row[data-id="a"]')).not.toBeNull();
+
+    // 键盘 Alt+ArrowUp/Down 排序
+    const rowB = root.querySelector<HTMLElement>('.account-row[data-id="b"]')!;
+    rowB.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(root.querySelector('.sidebar-folder[data-folder="生图组"] .account-row[data-id="b"]')).not.toBeNull();
+
+    // 重命名分组（同步更新账号归属）
+    click(root, '[data-action="folder-menu"][data-folder="生图组"]');
+    await settle();
+    click(root, '#folder-menu [data-action="rename-group"]');
+    await settle();
+    root.querySelector<HTMLInputElement>('#dialog-input')!.value = '精选组';
+    submitDialog();
+    await settle();
+    expect(root.querySelector('.sidebar-folder[data-folder="精选组"] .account-row[data-id="a"]')).not.toBeNull();
+
+    // 右键文件夹头打开菜单，模拟解散失败回滚
+    const header = root.querySelector<HTMLElement>('.sidebar-folder-header[data-folder="精选组"]')!;
+    header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(root.querySelector<HTMLElement>('#folder-menu')!.hidden).toBe(false);
+    runtime.failActions = ['updateAccountOrganization'];
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    click(root, '#folder-menu [data-action="dissolve-group"]');
+    await settle();
+    expect(root.querySelector('.sidebar-folder[data-folder="精选组"]')).not.toBeNull();
+    expect(root.querySelector('.error-banner')?.textContent).toContain('组织保存失败');
+
+    // 解除故障后解散分组：账号退回顶层，不删除账号
+    runtime.failActions = [];
+    click(root, '[data-action="folder-menu"][data-folder="精选组"]');
+    await settle();
+    click(root, '#folder-menu [data-action="dissolve-group"]');
+    await settle();
+    expect(root.querySelector('.sidebar-folder[data-folder="精选组"]')).toBeNull();
+    expect(root.querySelector('.account-row[data-id="a"]')).not.toBeNull();
+    expect(root.querySelector('.account-row[data-id="b"]')).not.toBeNull();
+
+    // Escape 关闭分组菜单
+    click(root, '[data-action="folder-menu"][data-folder="视频组"]');
+    await settle();
+    root.querySelector('.sidebar')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(root.querySelector<HTMLElement>('#folder-menu')!.hidden).toBe(true);
+    // 收尾通过新建并移入测试 move-group 文本输入分支
+    click(root, '.account-menu-trigger[data-id="a"]');
+    await settle();
+    click(root, '#account-menu [data-action="move-account-group"]');
+    await settle();
+    root.querySelector<HTMLInputElement>('#dialog-input')!.value = '新速组';
+    submitDialog();
+    await settle();
+    expect(root.querySelector('.sidebar-folder[data-folder="新速组"] .account-row[data-id="a"]')).not.toBeNull();
   });
 });

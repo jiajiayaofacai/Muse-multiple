@@ -309,12 +309,8 @@ fn build_with_features(
         .data_directory(directory)
         .focused(false)
         .disable_drag_drop_handler();
-    // A background probe view records the account identity from the page's own API answers from the start.
-    let builder = if background {
-        builder.initialization_script(include_str!("account-identity.js"))
-    } else {
-        builder
-    };
+    // Record account identity and the Turbopack subscription Server Action ID on all views.
+    let builder = builder.initialization_script(include_str!("account-identity.js"));
     let account_proxy = crate::feature_store::proxy_url_for_account(app, account, Some(tab))?;
     let has_account_proxy = account_proxy.is_some();
     let builder = match account_proxy {
@@ -333,6 +329,16 @@ fn build_with_features(
             if target.scheme() == "muse-status" {
                 let completed =
                     logic::parse_session_probe_url(target.as_str()).is_some_and(|result| {
+                        if let Some(health) = result.page_health
+                            && matches!(health, "blocked" | "error")
+                        {
+                            let diag_root = navigation_app.state::<BrowserState>().root.clone();
+                            super::append_page_error_diag(
+                                &diag_root,
+                                health,
+                                result.session_status,
+                            );
+                        }
                         registry::lock(&navigation_app).is_ok_and(|mut r| {
                             r.complete_session_probe(&navigation_account, &navigation_tab, result)
                         })
@@ -363,6 +369,12 @@ fn build_with_features(
                 });
                 if completed {
                     let _ = emit(&navigation_app);
+                    let app_save = navigation_app.clone();
+                    let account_save = navigation_account.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let state = app_save.state::<BrowserState>();
+                        let _ = state.persist_accounts_quota_summary(&account_save);
+                    });
                 }
                 return false;
             }
@@ -437,6 +449,19 @@ fn build_with_features(
                 };
                 // No inference about session validity or HTTP/network success.
             });
+            if matches!(payload.event(), PageLoadEvent::Finished)
+                && payload.url().origin().ascii_serialization() == "https://muse.ai"
+            {
+                let level = super::auto_approve_level(view.app_handle());
+                if level > 0 {
+                    super::probe::apply_auto_approve(
+                        view.app_handle(),
+                        &load_account,
+                        &load_tab,
+                        level,
+                    );
+                }
+            }
         });
     #[cfg(windows)]
     let builder = {
@@ -444,6 +469,20 @@ fn build_with_features(
             cfg!(debug_assertions) && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1");
         let base = if has_account_proxy {
             None
+        } else if let Some(relay_url) = state
+            .proxy_relay
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|h| h.local_url()))
+        {
+            let mut relay_args = String::from(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=",
+            );
+            relay_args.push_str(&relay_url);
+            if debug {
+                relay_args.push_str(" --remote-debugging-port=0");
+            }
+            Some(relay_args)
         } else {
             logic::browser_args(&state.startup_proxy, debug)
         };

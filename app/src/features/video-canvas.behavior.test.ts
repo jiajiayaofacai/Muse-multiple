@@ -15,7 +15,7 @@ const task = (status = 'completed', mediaUrl: string | null = 'data:video/mp4;ba
 let db: IDBDatabase;
 let host: HTMLDivElement;
 let page: ReturnType<typeof import('./video-canvas')['createVideoCanvas']> | undefined;
-const bridge = { generateVideo: vi.fn(), creativeTask: vi.fn(), saveCreativeResult: vi.fn(), saveVideoBlob: vi.fn() };
+const bridge = { generateImage: vi.fn(), generateVideo: vi.fn(), creativeTask: vi.fn(), recoverCreativeTask: vi.fn(), saveCreativeResult: vi.fn(), saveVideoBlob: vi.fn() };
 const originalClone = globalThis.structuredClone;
 
 async function transaction(store: string, action: (store: IDBObjectStore) => void) {
@@ -59,7 +59,9 @@ beforeEach(async () => {
   vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test-${crypto.randomUUID()}`);
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  bridge.generateImage.mockResolvedValue({ id: uid(91), mode: 'image', status: 'completed', mediaUrl: 'data:image/png;base64,iVBORw0KGgo=' });
   bridge.generateVideo.mockResolvedValue(task()); bridge.creativeTask.mockResolvedValue(task());
+  bridge.recoverCreativeTask.mockResolvedValue(task('processing', null));
   bridge.saveVideoBlob.mockResolvedValue('缓存视频.mp4'); bridge.saveCreativeResult.mockResolvedValue('任务视频.mp4');
   db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('muse-multiple-video-canvas', 1);
@@ -85,10 +87,15 @@ describe('视频画布本机编辑', () => {
     host.querySelector('[data-node-handle]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     button('zoom-in').click(); button('zoom-out').click(); button('fit').click();
     await saved(doc => { expect(doc.nodes[0]).toMatchObject({ id, text: '本机镜头脚本', x: -111, y: -70 }); expect(doc.viewport).toEqual({ x: 0, y: 0, scale: 1 }); });
-    vi.stubGlobal('prompt', vi.fn().mockReturnValueOnce(null).mockReturnValueOnce('编辑后'));
+    const promptSpy = vi.fn();
+    vi.stubGlobal('prompt', promptSpy);
     host.querySelector('[data-node-id]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-    host.querySelector('[data-node-id]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-    await saved(doc => expect(doc.nodes[0].text).toBe('编辑后'));
+    expect(promptSpy).not.toHaveBeenCalled();
+    const inlineEditor = host.querySelector<HTMLTextAreaElement>('[data-edit-node]')!;
+    expect(document.activeElement).toBe(inlineEditor);
+    inlineEditor.value = '原地编辑后';
+    inlineEditor.dispatchEvent(new Event('input', { bubbles: true }));
+    await saved(doc => expect(doc.nodes[0].text).toBe('原地编辑后'));
   });
 
   it('创建连线、拒绝自连、取消连线、去重及解除/删除节点', async () => {
@@ -121,7 +128,114 @@ describe('视频画布本机编辑', () => {
     Object.defineProperty(zoomIn, 'ctrlKey', { value: true }); viewport.dispatchEvent(zoomIn);
     const zoomOut = new WheelEvent('wheel', { deltaY: 10, bubbles: true, cancelable: true });
     Object.defineProperty(zoomOut, 'metaKey', { value: true }); viewport.dispatchEvent(zoomOut);
-    await saved(doc => { expect(doc.nodes[0]).toMatchObject({ x: 30, y: 20 }); expect(doc.viewport).toMatchObject({ x: 15, y: 20 }); expect(doc.viewport.scale).toBeCloseTo(.9936); });
+    await saved(doc => {
+      expect(doc.nodes[0]).toMatchObject({ x: 30, y: 20 });
+      expect(doc.viewport.scale).toBeCloseTo(.9936);
+      expect(doc.viewport.x).toBeCloseTo(15 * .9936, 2);
+      expect(doc.viewport.y).toBeCloseTo(20 * .9936, 2);
+    });
+  });
+
+  it('支持 V/H 工具切换、Shift 多选批量移动与 Undo/Redo、小地图渲染', async () => {
+    await start(makeDoc([makeNode(2), makeNode(3, 'text', { x: 100, y: 0 })]));
+    const vp = host.querySelector<HTMLElement>('.canvas-viewport')!;
+    vp.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));
+    expect(vp.classList.contains('hand-tool')).toBe(true);
+    vp.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
+    expect(vp.classList.contains('hand-tool')).toBe(false);
+
+    clickNode(uid(2));
+    host.querySelector<HTMLElement>(`[data-node-id="${uid(3)}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+    expect(host.querySelectorAll('.canvas-node.selected')).toHaveLength(2);
+    button('nudge-right').click();
+    await saved(doc => { expect(doc.nodes[0].x).toBe(15); expect(doc.nodes[1].x).toBe(115); });
+
+    button('text').click();
+    expect(host.querySelectorAll('[data-node-id]')).toHaveLength(3);
+    button('undo').click();
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(2));
+    button('redo').click();
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(3));
+    expect(host.querySelector('.canvas-minimap-svg rect.mini-node')).not.toBeNull();
+  });
+
+  it('支持图片模式生成与多画布新建/切换', async () => {
+    await start();
+    const modeEl = host.querySelector<HTMLSelectElement>('#canvas-mode')!;
+    modeEl.value = 'image';
+    modeEl.dispatchEvent(new Event('change'));
+    input('#canvas-prompt', '合成海边图');
+    button('generate').click();
+    await vi.waitFor(() => expect(bridge.generateImage).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(host.querySelector('img')).not.toBeNull());
+
+    vi.stubGlobal('prompt', vi.fn().mockReturnValueOnce('第二画布'));
+    button('new-canvas').click();
+    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>('[data-canvas-select]')?.textContent).toContain('第二画布'));
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(0));
+  });
+
+  it('unknown 节点遇 creative_task_unknown 经确认调用只读 recoverCreativeTask', async () => {
+    await start(makeDoc([makeNode(2, 'video', { taskId: uid(90), taskState: 'unknown' })]));
+    bridge.creativeTask.mockRejectedValueOnce({ code: 'creative_task_unknown' });
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    host.querySelector<HTMLButtonElement>('[data-query-video]')!.click();
+    await vi.waitFor(() => expect(bridge.recoverCreativeTask).toHaveBeenCalledExactlyOnceWith('video', uid(90)));
+  });
+
+  it('支持多画布重命名、切换、删除与小地图点击跳转及快捷键撤销重做', async () => {
+    await start(makeDoc([makeNode(2)]));
+    const vp = host.querySelector<HTMLElement>('.canvas-viewport')!;
+    const miniSvg = host.querySelector<SVGSVGElement>('.canvas-minimap-svg')!;
+    miniSvg.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 40 }));
+
+    vi.stubGlobal('prompt', vi.fn().mockReturnValueOnce('主画布改名').mockReturnValueOnce('第二画布'));
+    button('rename-canvas').click();
+    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>('[data-canvas-select]')?.textContent).toContain('主画布改名'));
+
+    button('new-canvas').click();
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(0));
+    const switcher = host.querySelector<HTMLSelectElement>('[data-canvas-select]')!;
+    expect(switcher.options).toHaveLength(2);
+    switcher.value = uid(1);
+    switcher.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(1));
+
+    const secondOption = [...switcher.options].find(opt => opt.value !== uid(1))!;
+    switcher.value = secondOption.value;
+    switcher.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(0));
+
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    button('delete-canvas').click();
+    await vi.waitFor(() => expect(switcher.options).toHaveLength(1));
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(1));
+
+    vp.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    vp.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true }));
+    clickNode(uid(2));
+    vp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-node-id]')).toHaveLength(0));
+  });
+
+  it('DAG 上游文字+图片聚合生成，并支持已完成节点收藏按钮', async () => {
+    const txt = makeNode(2, 'text', { text: '晨雾光线' });
+    const img1 = makeNode(3, 'image', { assetId: uid(10), fileName: 'a.png' });
+    const img2 = makeNode(4, 'image', { assetId: uid(11), fileName: 'b.png' });
+    await start(
+      makeDoc([txt, img1, img2], { links: [{ from: txt.id, to: img2.id }, { from: img1.id, to: img2.id }] }),
+      [[uid(10), new Blob(['png1'], { type: 'image/png' })], [uid(11), new Blob(['png2'], { type: 'image/png' })]],
+    );
+    clickNode(img2.id);
+    expect(button('generate').textContent).toContain('结合 1 文/2 素材');
+    input('#canvas-prompt', '缓慢推近');
+    button('generate').click();
+    await vi.waitFor(() => expect(bridge.generateVideo).toHaveBeenCalledOnce());
+    expect(bridge.generateVideo.mock.calls[0]?.[0]).toContain('晨雾光线');
+    expect(bridge.generateVideo.mock.calls[0]?.[3]?.references).toHaveLength(2);
+    await vi.waitFor(() => expect(host.querySelector('[data-fav-node]')).not.toBeNull());
+    host.querySelector<HTMLButtonElement>('[data-fav-node]')!.click();
+    await vi.waitFor(() => expect(host.textContent).toMatch(/已收藏到素材库|收藏失败/));
   });
 
   it('到达节点容量时拒绝新增和生成，到达连线容量拒绝新连线', async () => {

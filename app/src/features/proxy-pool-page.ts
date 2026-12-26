@@ -3,6 +3,7 @@ import type { ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '.
 import type { NativeBridge } from '../bridge/native';
 import { safeError } from '../bridge/native';
 import { escapeHtml as esc } from '../ui/markup';
+import { accountLabel } from './workspace-state';
 
 const id = () => crypto.randomUUID();
 function parseNodes(text: string, scheme: ProxyNode['scheme'], previous: ProxyNode[]): ProxyNode[] {
@@ -55,7 +56,8 @@ export function createProxyPoolPage(host: HTMLElement, bridge: NativeBridge) {
       const node = boundPool?.nodes.find(item => item.id === route?.selectedNodeId);
       const routeStatus = !route ? '使用工作台默认代理' : expired ? '检查已过期；新网页会阻止直连' : route.state === 'ready' ? `已选线路：${node?.label ?? '线路已选'}` : route.state === 'unavailable' ? '线路不可用；新网页会阻止直连' : '尚未选定线路；新网页会阻止直连';
       const routeNote = route?.safeMessage ?? '';
-      return `<div class="proxy-account-row"><span>${esc(account.name)}</span><select data-proxy-account="${esc(account.id)}" aria-label="${esc(account.name)} 的代理池" ${loading ? 'disabled' : ''}><option value="">不使用代理池</option>${snapshot.pools.map(item => `<option value="${esc(item.id)}" ${route?.poolId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}</select><small>${esc(routeStatus)}${routeNote ? ` · ${esc(routeNote)}` : ''}</small>${route?.poolId ? `<button type="button" data-proxy-check="${esc(account.id)}" ${loading ? 'disabled' : ''}>检查并自动选路</button>` : ''}</div>`;
+      const display = accountLabel(account);
+      return `<div class="proxy-account-row"><span>${esc(display)}</span><select data-proxy-account="${esc(account.id)}" aria-label="${esc(display)} 的代理池" ${loading ? 'disabled' : ''}><option value="">不使用代理池</option>${snapshot.pools.map(item => `<option value="${esc(item.id)}" ${route?.poolId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}</select><small>${esc(routeStatus)}${routeNote ? ` · ${esc(routeNote)}` : ''}</small>${route?.poolId ? `<button type="button" data-proxy-check="${esc(account.id)}" ${loading ? 'disabled' : ''}>检查并自动选路</button>` : ''}</div>`;
     }).join('');
     const draftLabels = draftNodes.split(/\r?\n/).map(line => line.split('|')[0]?.trim()).filter(Boolean);
     const testRows = results.map((result, index) => `<li class="${result.reachable ? 'available' : 'unavailable'}">${esc(draftLabels[index] ?? result.nodeId)}：${esc(result.message)}${result.latencyMs === null ? '' : `（${result.latencyMs} ms）`}</li>`).join('');

@@ -184,7 +184,7 @@ test('only 401 is a session failure; 403, 429, 5xx, non-JSON, unassigned, networ
   const invalid = await probe({ mode: 'session', session: 'invalid' });
   assert.deepEqual(invalid.wire, { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unavailable' });
   const unassigned = await probe({ mode: 'session', session: { status: 'pending' } });
-  assert.deepEqual(unassigned.wire, { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unassigned' });
+  assert.deepEqual(unassigned.wire, { auth: 'unavailable', workspace: 'notAssigned', vm: 'unknown', detail: 'session-unassigned' });
   const offline = await probe({ mode: 'session', sessionError: true });
   assert.deepEqual(offline.wire, { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-network' });
   const hung = await probe({ mode: 'session', sessionHang: true, timeout: true });
@@ -374,7 +374,7 @@ test('quota probe reads the settings panel usage bar and closes only a panel it 
   const panel = settingsPage(t);
   const { wire, protocol, requests } = await probe({ mode: 'quota', doc: panel.doc });
   assert.equal(protocol, 'muse-quota:');
-  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '', used: '63' });
   assert.equal(panel.dialog.hidden, true, 'a panel opened by the probe is closed again');
   assert.equal(panel.menu.hidden, true, 'the settings menu is closed again');
   assert.deepEqual(panel.panel, { opens: 1, closes: 1 }, 'the probe opened and closed the panel exactly once');
@@ -383,34 +383,34 @@ test('quota probe reads the settings panel usage bar and closes only a panel it 
 
   const open = settingsPage(t, { alreadyOpen: true });
   const kept = await probe({ mode: 'quota', doc: open.doc });
-  assert.deepEqual(kept.wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(kept.wire, { state: 'available', remaining: '37', code: '', used: '63' });
   assert.equal(open.dialog.hidden, false, 'a panel the user already opened is left open');
   assert.deepEqual(open.panel, { opens: 0, closes: 0 }, 'a panel the user opened is neither opened nor closed by the probe');
   assert.ok(!kept.requests.some(request => request.url.pathname === '/'));
 
   const labelled = settingsPage(t, { entry: 'label' });
-  assert.deepEqual((await probe({ mode: 'quota', doc: labelled.doc })).wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: labelled.doc })).wire, { state: 'available', remaining: '37', code: '', used: '63' });
   assert.equal(labelled.dialog.hidden, true);
   assert.deepEqual(labelled.panel, { opens: 1, closes: 1 });
 
   const escaped = settingsPage(t, { withClose: false });
-  assert.deepEqual((await probe({ mode: 'quota', doc: escaped.doc })).wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: escaped.doc })).wire, { state: 'available', remaining: '37', code: '', used: '63' });
   assert.equal(escaped.dialog.hidden, true, 'Escape closes a panel that has no close button');
   assert.deepEqual(escaped.panel, { opens: 1, closes: 1 });
 });
 
 test('quota probe falls back to visible text, then to the RSC action, and reports unknown when neither is readable', async t => {
   const text = settingsPage(t, { used: null, label: '每周上限将于 10月22日重置 已使用 12.5%' });
-  assert.deepEqual((await probe({ mode: 'quota', doc: text.doc })).wire, { state: 'available', remaining: '88', code: '' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: text.doc })).wire, { state: 'available', remaining: '88', code: '', used: '13', reset: '10月22日' });
   const full = settingsPage(t, { used: '100', label: '已使用 100%' });
-  assert.deepEqual((await probe({ mode: 'quota', doc: full.doc })).wire, { state: 'depleted', remaining: '0', code: '' });
+  assert.deepEqual((await probe({ mode: 'quota', doc: full.doc })).wire, { state: 'depleted', remaining: '0', code: '', used: '100' });
   const unlimited = settingsPage(t, { used: null, label: '无限额度' });
   assert.deepEqual((await probe({ mode: 'quota', doc: unlimited.doc })).wire, { state: 'unlimited', remaining: '', code: '' });
 
   // A plan label alone is not a quota reading: the isolated RSC fallback answers instead.
   const planOnly = settingsPage(t, { used: null, label: '免费计划' });
   const fallback = await probe({ mode: 'quota', doc: planOnly.doc });
-  assert.deepEqual(fallback.wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(fallback.wire, { state: 'available', remaining: '37', code: '', used: '63', actionId: action });
   assert.equal(rscReads(fallback.requests), 1);
   assert.equal(planOnly.dialog.hidden, true);
   assert.deepEqual(planOnly.panel, { opens: 1, closes: 1 }, 'the panel is opened and closed even when it yields no reading');
@@ -419,8 +419,8 @@ test('quota probe falls back to visible text, then to the RSC action, and report
   assert.deepEqual(changed.wire, { state: 'unknown', remaining: '', code: 'unsupported' });
 
   const zero = await probe({ mode: 'quota', subscription: { usage: { percentUsed: 100 } } });
-  assert.deepEqual(zero.wire, { state: 'depleted', remaining: '0', code: '' });
-  assert.deepEqual((await probe({ mode: 'quota', subscription: { usage: { state: 'UNLIMITED' } } })).wire, { state: 'unlimited', remaining: '', code: '' });
+  assert.deepEqual(zero.wire, { state: 'depleted', remaining: '0', code: '', used: '100', actionId: action });
+  assert.deepEqual((await probe({ mode: 'quota', subscription: { usage: { state: 'UNLIMITED' } } })).wire, { state: 'unlimited', remaining: '', code: '', actionId: action });
   assert.deepEqual((await probe({ mode: 'quota', subscription: { usage: { percentUsed: null } } })).wire, { state: 'unknown', remaining: '', code: 'unsupported' });
   assert.deepEqual((await probe({ mode: 'quota', home: 401 })).wire, { state: 'unknown', remaining: '', code: 'reauth' });
   assert.deepEqual((await probe({ mode: 'quota', subscription: 503 })).wire, { state: 'unknown', remaining: '', code: 'network' });
@@ -429,7 +429,7 @@ test('quota probe falls back to visible text, then to the RSC action, and report
 
 test('quota probe has its own deadline: a 13 s read succeeds and a hanging read times out', async () => {
   const slow = await probe({ mode: 'quota', slowMs: 13000, scale: 0.01 });
-  assert.deepEqual(slow.wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(slow.wire, { state: 'available', remaining: '37', code: '', used: '63', actionId: action });
   const hung = await probe({ mode: 'quota', timeout: true });
   assert.deepEqual(hung.wire, { state: 'unknown', remaining: '', code: 'timeout' });
 });
@@ -443,7 +443,7 @@ test('external pages never probe in any mode', async () => {
 test('a settings entry labelled 更多 opens the usage panel', async t => {
   const panel = settingsPage(t, { entry: 'more' });
   const { wire, requests } = await probe({ mode: 'quota', doc: panel.doc });
-  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '', used: '63' });
   assert.deepEqual(panel.panel, { opens: 1, closes: 1 });
   assert.equal(rscReads(requests), 0);
 });
@@ -451,7 +451,7 @@ test('a settings entry labelled 更多 opens the usage panel', async t => {
 test('the settings shortcut opens the usage panel when no entry button exists', async t => {
   const panel = settingsPage(t, { entry: 'shortcut' });
   const { wire, requests } = await probe({ mode: 'quota', doc: panel.doc });
-  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(wire, { state: 'available', remaining: '37', code: '', used: '63' });
   assert.deepEqual(panel.panel, { opens: 1, closes: 1 });
   assert.equal(rscReads(requests), 0);
 });
@@ -460,7 +460,7 @@ test('quota fallback starts before a slow settings-panel search exhausts the dea
   const route = settingsPage(t, { entry: 'none' });
   route.doc.dispatchEvent = () => true;
   const result = await probe({ mode: 'quota', doc: route.doc, slowMs: 12000, scale: 0.01 });
-  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '', used: '63', actionId: action });
   assert.equal(rscReads(result.requests), 1);
   assert.deepEqual(route.panel, { opens: 0, closes: 0 });
 });
@@ -469,13 +469,13 @@ test('quota fallback still runs when settings-panel interaction throws', async t
   const route = settingsPage(t, { entry: 'dock' });
   Object.defineProperty(route.doc.querySelector('[role="menuitem"]'), 'click', { value: () => { throw new Error('synthetic panel failure'); } });
   const result = await probe({ mode: 'quota', doc: route.doc });
-  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '', used: '63', actionId: action });
   assert.equal(rscReads(result.requests), 1);
 });
 test('quota fallback stops interacting with a slow panel after its result is sent', async t => {
   const route = settingsPage(t, { generalReadyAfter: 100 });
   const result = await probe({ mode: 'quota', doc: route.doc });
-  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '' });
+  assert.deepEqual(result.wire, { state: 'available', remaining: '37', code: '', used: '63', actionId: action });
   const completedClicks = route.interactions.general;
   await new Promise(resolve => setTimeout(resolve, 120));
   assert.equal(route.interactions.general, completedClicks);
@@ -522,4 +522,71 @@ test('a single loaded avatar in an account control supplies the account name and
   const { wire, drawn } = await probe({ mode: 'profile', session: assigned, doc });
   assert.deepEqual(identity(wire), { name: '账号甲', avatar });
   assert.deepEqual(drawn, ['dom-avatar']);
+});
+
+test('quota probe reads React Fiber monthlyUsage/purchasedUsage, trilingual extra tokens, and page health', async t => {
+  const panel = settingsPage(t, { used: null, label: 'Free plan' });
+  const bar = panel.doc.querySelector('[role="progressbar"]');
+  bar.__reactFiber$test = {
+    memoizedProps: {
+      monthlyUsage: { usedPercent: 45 },
+      purchasedUsage: { valueLabel: '剩余 31B', balance: 31_000_000_000, total: 50_000_000_000 },
+      subtext: '重置时间：12月29日',
+    },
+    return: null,
+  };
+  const fiberRes = await probe({ mode: 'quota', doc: panel.doc });
+  assert.equal(fiberRes.wire.state, 'available');
+  assert.equal(fiberRes.wire.remaining, '55');
+  assert.equal(fiberRes.wire.used, '45');
+  assert.equal(fiberRes.wire.reset, '12月29日');
+  assert.equal(fiberRes.wire.extraLabel, '31B');
+  assert.equal(fiberRes.wire.extraState, 'available');
+
+  const trilingual = settingsPage(t, { used: null, label: 'Usage' });
+  const section = trilingual.doc.querySelector('[data-section="usage"]');
+  section.innerHTML = '<h2>使用情况</h2><div role="progressbar"></div><p>Usage</p><p>Pro plan</p><p>Weekly limit resets on Dec 28</p><p>25% used</p><p>Extra tokens</p><p>剩余 1.2亿</p><p>50% used</p><p>Language</p>';
+  const triRes = await probe({ mode: 'quota', doc: trilingual.doc });
+  assert.equal(triRes.wire.remaining, '75');
+  assert.equal(triRes.wire.plan, 'Pro plan');
+  assert.equal(triRes.wire.reset, 'Dec 28');
+  assert.equal(triRes.wire.extraLabel, '0.1B');
+  assert.equal(triRes.wire.extraRemaining, '50');
+
+  const blockedRes = await probe({ mode: 'session', pathname: '/blocked' });
+  assert.equal(blockedRes.wire.health, 'blocked');
+  assert.equal(blockedRes.wire.detail, 'session-forbidden');
+});
+
+test('auto-approve script blocks dangerous keywords, history cards, and negative buttons', t => {
+  const autoScript = readFileSync(path.join(__dirname, '../../src-tauri/src/browser/auto-approve.js'), 'utf8');
+  const dom = new Window();
+  t.after(() => dom.happyDOM.close());
+  const doc = dom.document;
+  doc.body.innerHTML = `
+    <div id="danger" role="dialog">Delete account permanently <button id="btn-danger">Allow</button></div>
+    <div id="history" role="dialog">Approval history 5 minutes ago <button id="btn-history">Allow</button></div>
+    <div id="safe" role="group" aria-label="Approval request">Open calendar view <button id="btn-deny">Deny</button><button id="btn-allow">Allow once</button></div>
+  `;
+  for (const el of doc.querySelectorAll('*')) {
+    el.getClientRects = () => [{ width: 20, height: 20 }];
+    el.checkVisibility = () => true;
+  }
+  const clicked = [];
+  for (const btn of doc.querySelectorAll('button')) {
+    btn.addEventListener('click', () => clicked.push(btn.id));
+  }
+  const timers = [];
+  const fn = vm.runInNewContext(autoScript, {
+    location: { origin: 'https://muse.ai' },
+    document: doc,
+    window: {},
+    Date,
+    setInterval: (cb) => { timers.push(cb); return timers.length; },
+    clearInterval: () => {},
+  });
+  assert.equal(fn(0), 'disabled');
+  assert.deepEqual(clicked, []);
+  assert.equal(fn(2), 'enabled');
+  assert.deepEqual(clicked, ['btn-allow']);
 });

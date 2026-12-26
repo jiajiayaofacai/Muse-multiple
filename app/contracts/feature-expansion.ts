@@ -1,4 +1,4 @@
-import type { CreativeTask } from './creative';
+import type { CreativeAccountStrategy, CreativeMode, CreativeTask, CreativeVideoMode } from './creative';
 
 export type QuotaState = 'unknown' | 'checking' | 'available' | 'unlimited' | 'depleted';
 export interface AccountQuota { state: QuotaState; remainingPercent: number | null; checkedAt: number | null; safeMessage: string | null }
@@ -17,10 +17,46 @@ export interface GroupDeliveryResult { id: string; status: 'dispatched' | 'block
 
 export type CanvasNodeKind = 'text' | 'image' | 'video';
 export type CanvasTaskState = 'idle' | 'queued' | 'processing' | 'completed' | 'failed' | 'unknown';
-export interface VideoCanvasNode { id: string; kind: CanvasNodeKind; x: number; y: number; text: string; assetId: string | null; fileName: string | null; taskId: string | null; taskState: CanvasTaskState; mediaUrl: string | null; error: string | null }
+export interface VideoCanvasNode {
+  id: string;
+  kind: CanvasNodeKind;
+  x: number;
+  y: number;
+  text: string;
+  assetId: string | null;
+  fileName: string | null;
+  taskId: string | null;
+  taskState: CanvasTaskState;
+  mediaUrl: string | null;
+  error: string | null;
+  mode?: CreativeMode;
+  duration?: number;
+  aspectRatio?: string;
+  videoMode?: CreativeVideoMode;
+  accountStrategy?: CreativeAccountStrategy;
+  accountId?: string | null;
+  resolutionNote?: string | null;
+}
 export interface VideoCanvasLink { from: string; to: string }
-export interface VideoCanvasDocument { version: 1; id: string; title: string; updatedAt: number; nodes: VideoCanvasNode[]; links: VideoCanvasLink[]; viewport: { x: number; y: number; scale: number } }
-export interface VideoCanvasGeneration { prompt: string; aspectRatio: '16:9' | '1:1' | '9:16'; referenceImage?: File }
+export interface VideoCanvasDocument {
+  version: 1 | 2;
+  id: string;
+  title: string;
+  updatedAt: number;
+  nodes: VideoCanvasNode[];
+  links: VideoCanvasLink[];
+  viewport: { x: number; y: number; scale: number };
+}
+export interface VideoCanvasGeneration {
+  prompt: string;
+  aspectRatio: string;
+  referenceImage?: File;
+  mode?: CreativeMode;
+  duration?: number;
+  videoMode?: CreativeVideoMode;
+  accountStrategy?: CreativeAccountStrategy;
+  accountId?: string;
+}
 export type VideoCanvasGenerator = (request: VideoCanvasGeneration) => Promise<CreativeTask>;
 export type VideoCanvasTaskReader = (taskId: string) => Promise<CreativeTask>;
 export type VideoCanvasResultSaver = (taskId: string) => Promise<string>;

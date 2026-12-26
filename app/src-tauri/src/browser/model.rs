@@ -19,6 +19,38 @@ pub struct Account {
     pub pinned: bool,
     #[serde(default)]
     pub sort_order: i32,
+    #[serde(default)]
+    pub hibernated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_quota_summary: Option<StoredQuotaSummary>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredQuotaSummary {
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_reset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_remaining_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_balance: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_tier: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -50,6 +82,98 @@ pub struct AccountQuota {
     pub remaining_percent: Option<u8>,
     pub checked_at: Option<u64>,
     pub safe_message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_reset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly_reset_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_state: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_remaining_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_balance: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota_tier: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+}
+
+impl AccountQuota {
+    pub(crate) fn to_summary(&self) -> StoredQuotaSummary {
+        StoredQuotaSummary {
+            state: self.state.to_owned(),
+            remaining_percent: self.remaining_percent,
+            used_percent: self.used_percent,
+            checked_at: self.checked_at,
+            plan_label: self.plan_label.clone(),
+            weekly_reset: self.weekly_reset.clone(),
+            extra_state: self.extra_state.map(str::to_owned),
+            extra_remaining_percent: self.extra_remaining_percent,
+            extra_label: self.extra_label.clone(),
+            extra_balance: self.extra_balance,
+            extra_total: self.extra_total,
+            quota_tier: self.quota_tier.map(str::to_owned),
+        }
+    }
+
+    pub(crate) fn from_summary(summary: &StoredQuotaSummary) -> Self {
+        let state = match summary.state.as_str() {
+            "available" => "available",
+            "unlimited" => "unlimited",
+            "depleted" => "depleted",
+            _ => "unknown",
+        };
+        let extra_state = summary.extra_state.as_deref().and_then(|s| match s {
+            "available" => Some("available"),
+            "depleted" => Some("depleted"),
+            "unlimited" => Some("unlimited"),
+            "unknown" => Some("unknown"),
+            _ => None,
+        });
+        let quota_tier = summary.quota_tier.as_deref().and_then(|s| match s {
+            "normal" => Some("normal"),
+            "extra" => Some("extra"),
+            "low" => Some("low"),
+            "depleted" => Some("depleted"),
+            "unknown" => Some("unknown"),
+            _ => None,
+        });
+        Self {
+            state,
+            remaining_percent: summary.remaining_percent,
+            checked_at: summary.checked_at,
+            safe_message: Some("历史读数（重启前缓存），刷新以获取最新额度".into()),
+            plan_label: summary.plan_label.clone(),
+            used_percent: summary.used_percent,
+            weekly_reset: summary.weekly_reset.clone(),
+            weekly_reset_at: None,
+            extra_state,
+            extra_remaining_percent: summary.extra_remaining_percent,
+            extra_label: summary.extra_label.clone(),
+            extra_balance: summary.extra_balance,
+            extra_total: summary.extra_total,
+            quota_tier,
+            stale: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoCooldown {
+    pub active: bool,
+    pub until: Option<u64>,
+    pub reason: Option<String>,
+    pub kind: String,
+    pub count24h: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -89,6 +213,12 @@ pub struct Runtime {
     pub profile_status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_message: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_health: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health_message: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_cooldown: Option<VideoCooldown>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,6 +232,10 @@ pub struct ProxySettings {
     pub host: String,
     #[serde(default)]
     pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_password: bool,
 }
 
 fn default_proxy_scheme() -> String {
@@ -115,6 +249,8 @@ impl Default for ProxySettings {
             scheme: default_proxy_scheme(),
             host: String::new(),
             port: 0,
+            username: None,
+            has_password: false,
         }
     }
 }
@@ -126,6 +262,10 @@ pub enum DownloadDirectory {
     Downloads,
     Documents,
     Custom,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -142,6 +282,18 @@ pub struct Settings {
     pub custom_download_folder: Option<std::path::PathBuf>,
     #[serde(default)]
     pub proxy: ProxySettings,
+    #[serde(default)]
+    pub quota_poll_minutes: u16,
+    #[serde(default = "default_true")]
+    pub isolate_same_proxy_keep_alive: bool,
+    #[serde(default)]
+    pub session_keep_alive_hours: u16,
+    #[serde(default)]
+    pub one_tap_renewal_enabled: bool,
+    #[serde(default)]
+    pub auto_approve_level: u8,
+    #[serde(default = "default_true")]
+    pub video_quota_auto_failover: bool,
 }
 
 impl Default for Settings {
@@ -155,6 +307,12 @@ impl Default for Settings {
             download_directory: DownloadDirectory::default(),
             custom_download_folder: None,
             proxy: ProxySettings::default(),
+            quota_poll_minutes: 0,
+            isolate_same_proxy_keep_alive: true,
+            session_keep_alive_hours: 0,
+            one_tap_renewal_enabled: false,
+            auto_approve_level: 0,
+            video_quota_auto_failover: true,
         }
     }
 }
@@ -277,6 +435,13 @@ pub enum Action {
         account_id: String,
         enabled: bool,
     },
+    SetAccountHibernated {
+        account_id: String,
+        hibernated: bool,
+    },
+    ClearVideoCooldown {
+        account_id: String,
+    },
     Back {
         account_id: String,
         tab_id: String,
@@ -293,6 +458,18 @@ pub enum Action {
         tab_id: String,
     },
     DetectAccountProfile {
+        account_id: String,
+        tab_id: String,
+    },
+    SyncMuseProfile {
+        account_id: String,
+        tab_id: String,
+    },
+    WakeAccountVm {
+        account_id: String,
+        tab_id: String,
+    },
+    TriggerOneTapRenewal {
         account_id: String,
         tab_id: String,
     },
@@ -318,6 +495,7 @@ pub enum ProjectLink {
     Docs,
     Releases,
 }
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContentBounds {
@@ -346,7 +524,6 @@ impl AppError {
         }
     }
     pub(super) fn native(_error: tauri::Error) -> Self {
-        // Native errors may contain full URLs or disk paths; never send their text.
         Self {
             code: "native_operation_failed",
             safe_message: "原生视图操作失败；可重试，尚未证明操作完成".into(),
@@ -383,6 +560,11 @@ mod proxy_compat_tests {
         assert_eq!(settings.proxy.scheme, "http");
         assert!(settings.proxy.host.is_empty());
         assert_eq!(settings.proxy.port, 0);
+        assert_eq!(settings.quota_poll_minutes, 0);
+        assert!(settings.isolate_same_proxy_keep_alive);
+        assert_eq!(settings.auto_approve_level, 0);
+        assert!(!settings.one_tap_renewal_enabled);
+        assert!(settings.video_quota_auto_failover);
         assert!(
             serde_json::from_str::<ProxySettings>(
                 r#"{"enabled":true,"scheme":"http","host":"localhost","port":80,"bypass":"*"}"#
@@ -455,6 +637,7 @@ mod account_identity_compat_tests {
         .unwrap();
         assert!(account.account_identifier.is_none());
         assert!(account.avatar_data_url.is_none());
+        assert!(!account.hibernated);
         let mut account = account;
         account.account_identifier = Some("owner@example.test".into());
         let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";

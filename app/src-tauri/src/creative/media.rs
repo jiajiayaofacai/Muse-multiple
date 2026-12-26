@@ -1,5 +1,7 @@
 use super::{AppError, Mode, StudioState, error};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ring::digest;
+use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
 use tauri::{
     Manager, UriSchemeContext, Wry,
@@ -8,8 +10,22 @@ use tauri::{
 use uuid::Uuid;
 
 pub(super) const MAX_MEDIA: usize = 32 * 1024 * 1024;
-const MAX_REFERENCE: usize = 8 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE: usize = 8 * 1024 * 1024;
+const MAX_REFERENCE_VIDEO: usize = 24 * 1024 * 1024;
+const MAX_REFERENCE_AUDIO: usize = 12 * 1024 * 1024;
+const MAX_REFERENCES: usize = 5;
+const MAX_VIDEO_DURATION_SECS: f64 = 120.0;
 const MAX_INLINE: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReferenceInput {
+    pub kind: String,
+    pub data_url: String,
+    #[serde(default)]
+    pub file_name: Option<String>,
+}
+
 pub(super) struct Media {
     bytes: Vec<u8>,
     mime: &'static str,
@@ -51,6 +67,21 @@ fn image_format(b: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn audio_format(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"ID3") || (b.len() >= 2 && b[0] == 0xff && matches!(b[1], 0xfb | 0xf3 | 0xf2))
+    {
+        Some("audio/mpeg")
+    } else if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WAVE") {
+        Some("audio/wav")
+    } else if b.starts_with(b"OggS") {
+        Some("audio/ogg")
+    } else if b.get(4..8) == Some(b"ftyp") {
+        Some("audio/mp4")
+    } else {
+        None
+    }
+}
+
 // ISO BMFF: ftyp alone also describes audio and still images. Look inside track metadata.
 fn has_box(mut bytes: &[u8], path: &[&[u8; 4]], check: fn(&[u8]) -> bool) -> bool {
     while bytes.len() >= 8 {
@@ -86,6 +117,74 @@ fn has_box(mut bytes: &[u8], path: &[&[u8; 4]], check: fn(&[u8]) -> bool) -> boo
     false
 }
 
+fn mp4_duration_secs(bytes: &[u8]) -> Option<f64> {
+    let mut cursor = bytes;
+    while cursor.len() >= 8 {
+        let size = u32::from_be_bytes([cursor[0], cursor[1], cursor[2], cursor[3]]) as usize;
+        if size < 8 || size > cursor.len() {
+            return None;
+        }
+        if cursor.get(4..8) == Some(b"moov") {
+            let mut inner = &cursor[8..size];
+            while inner.len() >= 8 {
+                let s = u32::from_be_bytes([inner[0], inner[1], inner[2], inner[3]]) as usize;
+                if s < 8 || s > inner.len() {
+                    return None;
+                }
+                if inner.get(4..8) == Some(b"mvhd") {
+                    let body = &inner[8..s];
+                    let version = *body.first()?;
+                    if version == 0 && body.len() >= 20 {
+                        let scale = u32::from_be_bytes(body[12..16].try_into().ok()?);
+                        let dur = u32::from_be_bytes(body[16..20].try_into().ok()?);
+                        return (scale > 0).then_some(f64::from(dur) / f64::from(scale));
+                    }
+                    if version == 1 && body.len() >= 32 {
+                        let scale = u32::from_be_bytes(body[20..24].try_into().ok()?);
+                        let dur = u64::from_be_bytes(body[24..32].try_into().ok()?);
+                        return (scale > 0).then_some(dur as f64 / f64::from(scale));
+                    }
+                }
+                inner = &inner[s..];
+            }
+        }
+        cursor = &cursor[size..];
+    }
+    None
+}
+
+fn decode_data_url(data: &str, max_bytes: usize) -> Result<(String, Vec<u8>), AppError> {
+    if data.len() > max_bytes.div_ceil(3) * 4 + 40 {
+        return Err(error(
+            "creative_reference_too_large",
+            "参考素材超过允许大小上限。",
+            false,
+        ));
+    }
+    let bad = || {
+        error(
+            "invalid_creative_reference",
+            "参考素材格式无效或与文件头不一致。",
+            false,
+        )
+    };
+    let (prefix, payload) = data.split_once(',').ok_or_else(bad)?;
+    let mime = prefix
+        .strip_prefix("data:")
+        .and_then(|x| x.strip_suffix(";base64"))
+        .ok_or_else(bad)?;
+    let bytes = STANDARD.decode(payload).map_err(|_| bad())?;
+    if bytes.len() > max_bytes || bytes.is_empty() {
+        return Err(error(
+            "creative_reference_too_large",
+            "参考素材为空或超过允许大小上限。",
+            false,
+        ));
+    }
+    Ok((mime.to_ascii_lowercase(), bytes))
+}
+
+#[cfg(test)]
 pub(super) fn validate_reference(data: &str) -> Result<(), AppError> {
     let bad = || {
         error(
@@ -94,46 +193,122 @@ pub(super) fn validate_reference(data: &str) -> Result<(), AppError> {
             false,
         )
     };
-    let large = || {
-        error(
-            "creative_reference_too_large",
-            "参考图不能超过 8 MiB。",
-            false,
-        )
-    };
-    if data.len() > MAX_REFERENCE.div_ceil(3) * 4 + 23 {
-        return Err(large());
-    }
-    let (prefix, payload) = data.split_once(',').ok_or_else(bad)?;
-    let mime = prefix
-        .strip_prefix("data:")
-        .and_then(|x| x.strip_suffix(";base64"))
-        .ok_or_else(bad)?;
-    let bytes = STANDARD.decode(payload).map_err(|_| bad())?;
-    if bytes.len() > MAX_REFERENCE {
-        return Err(large());
-    }
+    let (mime, bytes) = decode_data_url(data, MAX_REFERENCE_IMAGE)?;
     if image_format(&bytes).is_none_or(|(m, _)| m != mime) {
         return Err(bad());
     }
     Ok(())
 }
-pub(super) fn from_video_data_url(data: &str) -> Result<Media, AppError> {
+
+pub(super) fn validate_references(refs: &[ReferenceInput]) -> Result<Vec<Vec<u8>>, AppError> {
+    if refs.len() > MAX_REFERENCES {
+        return Err(error(
+            "creative_reference_limit",
+            "单次任务最多附加 5 个参考素材。",
+            false,
+        ));
+    }
+    let mut digests = Vec::with_capacity(refs.len());
+    for item in refs {
+        let bytes = match item.kind.as_str() {
+            "image" => {
+                let (mime, bytes) = decode_data_url(&item.data_url, MAX_REFERENCE_IMAGE)?;
+                if image_format(&bytes).is_none_or(|(m, _)| m != mime) {
+                    return Err(error(
+                        "invalid_creative_reference",
+                        "请选择与文件头一致的 PNG、JPEG 或 WebP 参考图。",
+                        false,
+                    ));
+                }
+                bytes
+            }
+            "video" => {
+                let (mime, bytes) = decode_data_url(&item.data_url, MAX_REFERENCE_VIDEO)?;
+                let is_mp4 = mime == "video/mp4"
+                    && bytes.get(4..8) == Some(b"ftyp")
+                    && has_box(&bytes, &[b"mdat"], |b| !b.is_empty())
+                    && has_box(&bytes, &[b"moov", b"trak", b"mdia", b"hdlr"], |b| {
+                        b.get(8..12) == Some(b"vide")
+                    });
+                let is_webm = mime == "video/webm" && bytes.starts_with(b"\x1a\x45\xdf\xa3");
+                if !is_mp4 && !is_webm {
+                    return Err(error(
+                        "invalid_creative_reference",
+                        "参考视频须为有效的 MP4 或 WebM 文件。",
+                        false,
+                    ));
+                }
+                if is_mp4
+                    && mp4_duration_secs(&bytes).is_some_and(|dur| dur > MAX_VIDEO_DURATION_SECS)
+                {
+                    return Err(error(
+                        "creative_reference_too_long",
+                        "参考视频时长不能超过 120 秒。",
+                        false,
+                    ));
+                }
+                bytes
+            }
+            "audio" => {
+                let (mime, bytes) = decode_data_url(&item.data_url, MAX_REFERENCE_AUDIO)?;
+                let detected = audio_format(&bytes);
+                if detected.is_none() || (mime != "audio/mp3" && detected != Some(mime.as_str())) {
+                    return Err(error(
+                        "invalid_creative_reference",
+                        "参考音频须为有效的 MP3、WAV、M4A 或 OGG 文件。",
+                        false,
+                    ));
+                }
+                bytes
+            }
+            _ => {
+                return Err(error(
+                    "invalid_creative_reference",
+                    "不支持的参考素材类型。",
+                    false,
+                ));
+            }
+        };
+        digests.push(digest::digest(&digest::SHA256, &bytes).as_ref().to_vec());
+    }
+    Ok(digests)
+}
+
+pub(super) fn from_local_data_url(data: &str) -> Result<Media, AppError> {
     if data.len() > MAX_MEDIA.div_ceil(3) * 4 + 32 {
         return Err(too_large());
     }
     let (header, payload) = data.split_once(',').ok_or_else(invalid)?;
-    if header != "data:video/mp4;base64" {
-        return Err(invalid());
-    }
     let bytes = STANDARD.decode(payload).map_err(|_| invalid())?;
-    Media::new(Mode::Video, bytes, None)
+    let mode = match header {
+        "data:video/mp4;base64" => Mode::Video,
+        "data:image/png;base64" | "data:image/jpeg;base64" | "data:image/webp;base64" => {
+            Mode::Image
+        }
+        _ => return Err(invalid()),
+    };
+    Media::new(mode, bytes, None)
 }
+
 impl Media {
     pub(super) fn new(
         mode: Mode,
         bytes: Vec<u8>,
         reference: Option<&str>,
+    ) -> Result<Self, AppError> {
+        let mut ref_digests = Vec::new();
+        if let Some((_, r)) = reference.and_then(|r| r.split_once(','))
+            && let Ok(raw) = STANDARD.decode(r)
+        {
+            ref_digests.push(digest::digest(&digest::SHA256, &raw).as_ref().to_vec());
+        }
+        Self::new_with_digests(mode, bytes, &ref_digests)
+    }
+
+    pub(super) fn new_with_digests(
+        mode: Mode,
+        bytes: Vec<u8>,
+        ref_digests: &[Vec<u8>],
     ) -> Result<Self, AppError> {
         if bytes.len() > MAX_MEDIA {
             return Err(too_large());
@@ -151,15 +326,18 @@ impl Media {
             }
             _ => return Err(invalid()),
         };
-        if let Some((_, r)) = reference.and_then(|r| r.split_once(','))
-            && r.len() == bytes.len().div_ceil(3) * 4
-            && STANDARD.encode(&bytes) == r
-        {
-            return Err(error(
-                "creative_reference_echo",
-                "结果与参考图相同，未作为生成结果返回。",
-                false,
-            ));
+        if !ref_digests.is_empty() {
+            let result_hash = digest::digest(&digest::SHA256, &bytes);
+            if ref_digests
+                .iter()
+                .any(|d| d.as_slice() == result_hash.as_ref())
+            {
+                return Err(error(
+                    "creative_reference_echo",
+                    "结果与参考素材相同，未作为生成结果返回。",
+                    false,
+                ));
+            }
         }
         Ok(Self {
             bytes,
@@ -167,6 +345,11 @@ impl Media {
             extension,
         })
     }
+
+    pub(super) fn byte_len(&self) -> usize {
+        self.bytes.len()
+    }
+
     pub(super) fn preview_url(&self, id: Uuid) -> String {
         if self.bytes.len() <= MAX_INLINE {
             format!("data:{};base64,{}", self.mime, STANDARD.encode(&self.bytes))
@@ -174,6 +357,7 @@ impl Media {
             format!("http://studio-media.localhost/{id}")
         }
     }
+
     pub(super) fn save(&self, directory: &Path) -> Result<String, AppError> {
         let name = format!("Muse-{}.{}", Uuid::new_v4(), self.extension);
         fs::create_dir_all(directory).map_err(|_| file_error())?;

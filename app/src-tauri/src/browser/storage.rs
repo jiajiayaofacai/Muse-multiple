@@ -576,6 +576,8 @@ mod tests {
             group_name: None,
             pinned: false,
             sort_order: 0,
+            hibernated: false,
+            last_quota_summary: None,
         };
         save(&root, std::slice::from_ref(&account)).unwrap();
         let profile_path = profile(&root, &account.id).unwrap();
@@ -612,6 +614,8 @@ mod tests {
             group_name: None,
             pinned: false,
             sort_order: 0,
+            hibernated: false,
+            last_quota_summary: None,
         };
         let staged = root.join(staged_name(&account.id, &Uuid::new_v4().to_string()));
         fs::create_dir_all(&staged).unwrap();
@@ -692,6 +696,8 @@ mod tests {
             group_name: None,
             pinned: false,
             sort_order: 0,
+            hibernated: false,
+            last_quota_summary: None,
         };
         save(&root, std::slice::from_ref(&account)).unwrap();
         let loaded = load(&root).unwrap();
@@ -714,6 +720,8 @@ mod tests {
             group_name: None,
             pinned: false,
             sort_order: 0,
+            hibernated: false,
+            last_quota_summary: None,
         };
         assert!(!valid_accounts(std::slice::from_ref(&account)));
 

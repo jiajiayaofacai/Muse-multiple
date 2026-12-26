@@ -18,6 +18,8 @@ fn fixture() -> (Registry, Pending) {
                 group_name: None,
                 pinned: false,
                 sort_order: 0,
+                hibernated: false,
+                last_quota_summary: None,
             })
             .to_vec(),
     );

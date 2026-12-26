@@ -1,6 +1,7 @@
 import type { AccountDto } from '../../contracts/workspace';
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import { escapeHtml as esc } from '../ui/markup';
+import { accountLabel } from './workspace-state';
 import './task-history.css';
 
 export interface TaskHistoryBridge {
@@ -39,10 +40,50 @@ export function createTaskHistoryPage(
   let busy = false;
   let disposed = false;
   let requestId = 0;
+  let pollTimer = 0;
+  let pollingTaskIds = new Set<string>();
+  let pollAttempts = 0;
   const pendingTasks = new Set<string>();
   const current = (request: number) => !disposed && request === requestId && host.contains(element);
 
-  const accountName = (id: string) => accounts.find(account => account.id === id)?.name ?? '已删除账号';
+  function stopPolling(): void {
+    if (pollTimer) {
+      window.clearTimeout(pollTimer);
+      pollTimer = 0;
+    }
+    pollingTaskIds.clear();
+    pollAttempts = 0;
+  }
+
+  function schedulePoll(request: number): void {
+    if (!current(request) || !pollingTaskIds.size || pollAttempts >= 24 || pollTimer) return;
+    pollTimer = window.setTimeout(() => {
+      pollTimer = 0;
+      if (!current(request) || !pollingTaskIds.size) return;
+      pollAttempts += 1;
+      void bridge.taskHistory().then(next => {
+        if (!current(request)) return;
+        snapshot = next;
+        for (const id of [...pollingTaskIds]) {
+          const match = snapshot.creativeTasks.find(item => item.id === id);
+          if (!match || !['processing', 'submitting'].includes(match.status)) {
+            pollingTaskIds.delete(id);
+            if (match?.status === 'completed') status.textContent = '原任务已恢复完成，可点击“保存原任务结果”。';
+          }
+        }
+        render();
+        if (pollingTaskIds.size && pollAttempts < 24) schedulePoll(request);
+        else stopPolling();
+      }).catch(() => {
+        if (current(request) && pollAttempts < 24) schedulePoll(request);
+      });
+    }, 2500);
+  }
+
+  const accountName = (id: string) => {
+    const account = accounts.find(item => item.id === id);
+    return account ? accountLabel(account) : '已删除账号';
+  };
   function render(): void {
     if (disposed || !host.contains(element)) return;
     const query = filter.value.trim().toLocaleLowerCase();
@@ -119,7 +160,17 @@ export function createTaskHistoryPage(
       void operation.then(() => {
         if (!current(request) || !hasOwner()) return;
         busy = false;
-        return refresh(recovering ? '已启动只读恢复；不会重新提交。请稍后刷新记录，再保存已确认的结果。' : '已保存原任务结果。');
+        if (recovering) {
+          pollingTaskIds.add(taskId);
+          pollAttempts = 0;
+        }
+        return refresh(recovering ? '已启动只读恢复；不会重新提交。请稍后刷新记录，再保存已确认的结果。' : '已保存原任务结果。')
+          .then(() => {
+            if (!recovering || disposed || !host.contains(element)) return;
+            const latest = snapshot.creativeTasks.find(item => item.id === taskId);
+            if (latest && ['processing', 'submitting', 'unknown'].includes(latest.status)) schedulePoll(requestId);
+            else pollingTaskIds.delete(taskId);
+          });
       }).catch(() => {
         if (current(request)) status.textContent = recovering ? '未能确认恢复完成；请检查原账号，不会重新提交。' : '未能保存；请先确认原任务结果仍可用。';
       }).finally(() => {
@@ -164,12 +215,14 @@ export function createTaskHistoryPage(
     },
     hide(): void {
       if (!host.contains(element)) return;
+      stopPolling();
       ++requestId;
       busy = false;
       element.remove();
     },
     dispose(): void {
       disposed = true;
+      stopPolling();
       requestId += 1;
       filter.removeEventListener('input', render);
       element.replaceChildren();

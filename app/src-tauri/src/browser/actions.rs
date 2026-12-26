@@ -52,6 +52,11 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             account_id,
             enabled,
         } => registry::lock(app)?.set_keep_awake(&account_id, enabled),
+        Action::SetAccountHibernated {
+            account_id,
+            hibernated,
+        } => set_account_hibernated(app, &account_id, hibernated),
+        Action::ClearVideoCooldown { account_id } => clear_video_cooldown(app, &account_id),
         Action::CloseAllTabs { account_id } => close_all_tabs(app, &account_id),
         Action::CloseTab { account_id, tab_id } => views::close(app, &account_id, &tab_id),
         Action::Navigate {
@@ -90,6 +95,25 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
         }
         Action::DetectAccountProfile { account_id, tab_id } => {
             probe::probe(app, &account_id, &tab_id, probe::Probe::Profile)
+        }
+        Action::SyncMuseProfile { account_id, tab_id } => {
+            probe::probe(app, &account_id, &tab_id, probe::Probe::SyncProfile)
+        }
+        Action::WakeAccountVm { account_id, tab_id } => {
+            probe::probe(app, &account_id, &tab_id, probe::Probe::Wake)
+        }
+        Action::TriggerOneTapRenewal { account_id, tab_id } => {
+            let enabled = registry::lock(app)?
+                .snapshot
+                .settings
+                .one_tap_renewal_enabled;
+            if !enabled {
+                return Err(AppError::new(
+                    "one_tap_disabled",
+                    "请先在设置中显式启用 One-Tap 静默续期开关",
+                ));
+            }
+            probe::probe(app, &account_id, &tab_id, probe::Probe::OneTap)
         }
         Action::RefreshQuota { account_id, tab_id } => {
             probe::probe(app, &account_id, &tab_id, probe::Probe::Quota)
@@ -175,6 +199,10 @@ fn delete_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
         crate::feature_store::remove_account_references(app, account).is_err();
     let history_cleanup_failed =
         crate::browser::product_store::remove_account(app, account).is_err();
+    if let Ok(mut store) = state.video_cooldown.lock() {
+        store.remove_account(account);
+        let _ = store.save(&root);
+    }
     if feature_cleanup_failed || history_cleanup_failed {
         let mut registry = registry::lock(app)?;
         registry.diagnostic(
@@ -204,6 +232,36 @@ fn retry_profile_cleanup(app: &AppHandle) -> Result<(), AppError> {
         "profile_cleanup_completed",
         "待清理的旧账号资料已按已提交元数据安全重试",
     );
+    Ok(())
+}
+
+fn set_account_hibernated(
+    app: &AppHandle,
+    account: &str,
+    hibernated: bool,
+) -> Result<(), AppError> {
+    if hibernated {
+        close_all_tabs(app, account)?;
+    }
+    let state = app.state::<BrowserState>();
+    let accounts = registry::lock(app)?.set_hibernated(account, hibernated)?;
+    storage::save(&state.root, &accounts)
+}
+
+fn clear_video_cooldown(app: &AppHandle, account: &str) -> Result<(), AppError> {
+    let state = app.state::<BrowserState>();
+    registry::lock(app)?.account(account)?;
+    let now = registry::now();
+    let view = {
+        let mut store = state
+            .video_cooldown
+            .lock()
+            .map_err(|_| AppError::new("state_unavailable", "冷却状态锁不可用"))?;
+        store.clear(account);
+        let _ = store.save(&state.root);
+        store.view(account, now)
+    };
+    registry::lock(app)?.set_video_cooldown_view(account, view);
     Ok(())
 }
 
@@ -314,6 +372,8 @@ pub(super) fn create_account(
         group_name: None,
         pinned: false,
         sort_order: 0,
+        hibernated: false,
+        last_quota_summary: None,
     });
     storage::save(&state.root, &accounts)?;
     let mut r = registry::lock(app)?;
@@ -333,6 +393,9 @@ pub(super) fn create_account(
         muse_profile: None,
         profile_status: "unknown",
         profile_message: None,
+        page_health: None,
+        health_message: None,
+        video_cooldown: None,
     });
     if duplicate {
         r.diagnostic(

@@ -320,12 +320,13 @@ test('query/hash changes are not an exact recovery route and invalidate buffered
   }
 });
 
-test('only exact HTTPS Muse currentSrc URLs may be fetched, never blob/data/third-party sources', async () => {
+test('only exact HTTPS or same-origin Muse blob currentSrc URLs may be fetched', async () => {
   const sources = [
     'https://third-party.example.test/result.png', 'https://muse.ai.example.test/result.png',
     'http://muse.ai/result.png', 'https://muse.ai:8443/result.png',
     'https://synthetic:credential@muse.ai/result.png', 'https://muse.ai@outside.example.test/result.png',
-    'blob:https://muse.ai/synthetic-id', 'data:image/png;base64,AA==',
+    'blob:null/synthetic-id', 'blob:https://outside.example.test/synthetic-id',
+    'blob:http://muse.ai/synthetic-id', 'data:image/png;base64,AA==',
     'javascript:void(0)', '//muse.ai/result.png', '/result.png', 'not a URL',
   ];
   for (const src of sources) {
@@ -336,6 +337,51 @@ test('only exact HTTPS Muse currentSrc URLs may be fetched, never blob/data/thir
     assert.equal(f.read(0, 1), '');
     assert.equal(f.requests.length, 0, src);
   }
+});
+
+test('recovers modern Muse groupable-bubble card with same-origin blob while ignoring distractors', async () => {
+  const blobUrl = 'blob:https://muse.ai/00000000-0000-4000-8000-000000000001';
+  const f = fixture({ reply: response({ url: blobUrl }) });
+  // Distractors: bare image outside attachment presentation and status-avatar video.
+  f.attachment({ owner: 'bare', src: 'https://muse.ai/bare.png' });
+  const avatarWrap = f.node('div', { class: 'group/status-avatar' });
+  const avatarVid = f.node('video', { src: 'blob:https://muse.ai/status-avatar' });
+  Object.assign(avatarVid, { currentSrc: 'blob:https://muse.ai/status-avatar', videoWidth: 480 });
+  avatarWrap.append(avatarVid);
+  f.main.append(avatarWrap);
+
+  // Target: hatch-chat-attachment-presentation-image > div > button.hatch-chat-groupable-bubble > img.
+  const presentation = f.node('div', { 'data-testid': 'hatch-chat-attachment-presentation-image' });
+  const inner = f.node('div');
+  const btn = f.node('button', { class: 'hatch-chat-groupable-bubble bg-fill-secondary' });
+  const img = f.node('img', { src: 'https://muse.ai/not-current.png' });
+  Object.assign(img, { currentSrc: blobUrl, complete: true, naturalWidth: 1600, videoWidth: 0 });
+  btn.append(img);
+  inner.append(btn);
+  presentation.append(inner);
+  f.main.append(presentation);
+
+  assert.equal(f.start(), 'started');
+  assert.equal(await settle(f), `ready:${png.length}`);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].url, blobUrl);
+  assert.deepEqual(Buffer.from(f.read(0, png.length), 'base64'), png);
+  assert.deepEqual(f.mutations, []);
+});
+
+test('nested presentation-image inside user bubble stays excluded even with groupable-bubble button', async () => {
+  const f = fixture();
+  const presentation = f.node('div', { 'data-testid': 'hatch-chat-attachment-presentation-image' });
+  const btn = f.node('button', { class: 'hatch-chat-groupable-bubble bg-fill-secondary' });
+  const img = f.node('img', { src: 'blob:https://muse.ai/user-ref' });
+  Object.assign(img, { currentSrc: 'blob:https://muse.ai/user-ref', complete: true, naturalWidth: 32, videoWidth: 0 });
+  btn.append(img);
+  presentation.append(btn);
+  f.user.append(presentation);
+
+  assert.equal(f.start(), 'started');
+  assert.equal(f.poll(), 'waiting');
+  assert.equal(f.requests.length, 0);
 });
 
 test('advertised and streamed oversize media are cancelled without exposing bytes or retrying', async () => {
@@ -468,7 +514,7 @@ test('native generation handshake exposes the exact thread before fetching media
   class Textarea {
     get value() { return this.draft ?? ''; }
     set value(value) { this.draft = value; }
-    dispatchEvent() { inputEvents++; }
+    dispatchEvent(event) { if (!event || event.type === 'input') inputEvents++; }
   }
   const field = new Textarea();
   field.isConnected = true;
@@ -494,7 +540,7 @@ test('native generation handshake exposes the exact thread before fetching media
   const window = {};
   window.top = window;
   const start = vm.runInNewContext(composer, {
-    window, document, location, HTMLTextAreaElement: Textarea, Event: class {},
+    window, document, location, HTMLTextAreaElement: Textarea, Event: class { constructor(type) { this.type = type; } },
     performance: { now: () => 0 },
     fetch: () => { throw Error('media must not be fetched before the thread is persisted'); },
   });

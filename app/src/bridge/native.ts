@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { CreativeMode, CreativeTask } from '../../contracts/creative';
+import type { CreativeGenerateOptions, CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { CommandError, ContentBounds, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import type { AccountOrganizationSnapshot } from '../../contracts/account-organization';
 import type { CollaborationGroup, GroupMessagePreview, GroupDeliveryPreview, GroupDeliveryResult, ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
@@ -10,6 +10,9 @@ import type { WorkdataAccountMappingDto, WorkdataDeviceSummaryDto, WorkdataImpor
 export type AuditOutcome = 'requested' | 'started' | 'succeeded' | 'failed' | 'unknown';
 export interface AuditRecord { sequence: number; timestamp: number; action: string; outcome: AuditOutcome; errorCode?: string | null; accountIndex?: number | null }
 export interface AuditSnapshot { available: boolean; records: AuditRecord[] }
+export interface CookieImportResult { importedCount: number; domains: string[]; hasHatchSess: boolean }
+export interface CredentialExportResult { cookieCount: number; payload: string }
+export interface ProxyRelayStatus { active: boolean; message: string }
 
 export class NativeBridge {
   readonly available = isTauri();
@@ -91,19 +94,30 @@ export class NativeBridge {
     return invoke<T>(command, args);
   }
 
-  generateImage(prompt: string, size: string, referenceImage?: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-image-generate', 'creative_generate_image', { prompt, size, referenceImage: referenceImage ?? null });
+  generateImage(prompt: string, size: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { prompt, size, referenceImage: referenceImage ?? null };
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-image-generate', 'creative_generate_image', args);
   }
-  generateVideo(prompt: string, aspectRatio: string, referenceImage?: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-video-generate', 'creative_generate_video', { prompt, aspectRatio, referenceImage: referenceImage ?? null });
+  generateVideo(prompt: string, aspectRatio: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { prompt, aspectRatio, referenceImage: referenceImage ?? null };
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-video-generate', 'creative_generate_video', args);
   }
-  generateImageForAccount(accountId: string, prompt: string, size: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-image-account-generate', 'creative_generate_image_for_account', { accountId, prompt, size });
+  generateImageForAccount(accountId: string, prompt: string, size: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { accountId, prompt, size };
+    if (referenceImage !== undefined) args.referenceImage = referenceImage;
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-image-account-generate', 'creative_generate_image_for_account', args);
   }
-  generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string): Promise<CreativeTask> {
-    return this.auditedInvoke('feature:creative-video-account-generate', 'creative_generate_video_for_account', { accountId, prompt, aspectRatio });
+  generateVideoForAccount(accountId: string, prompt: string, aspectRatio: string, referenceImage?: string, options?: Partial<CreativeGenerateOptions>): Promise<CreativeTask> {
+    const args: Record<string, unknown> = { accountId, prompt, aspectRatio };
+    if (referenceImage !== undefined) args.referenceImage = referenceImage;
+    if (options) args.options = options;
+    return this.auditedInvoke('feature:creative-video-account-generate', 'creative_generate_video_for_account', args);
   }
   creativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.creativeInvoke('creative_get_task', { mode, taskId }); }
+  cancelCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.auditedInvoke('feature:creative-task-cancel', 'creative_cancel_task', { mode, taskId }); }
   recoverCreativeTask(mode: CreativeMode, taskId: string): Promise<CreativeTask> { return this.auditedInvoke('feature:creative-task-recover', 'creative_recover_task', { mode, taskId }); }
   saveCreativeResult(mode: CreativeMode, taskId: string): Promise<string> { return this.auditedInvoke('feature:creative-result-save', 'creative_save_result', { mode, taskId }); }
   proxyPools(): Promise<ProxyPoolSnapshot> { return this.creativeInvoke('proxy_pool_snapshot'); }
@@ -148,6 +162,18 @@ export class NativeBridge {
   }
   commitWorkdataImport(previewId: string): Promise<void> {
     return this.auditedInvoke('feature:workdata-import-commit', 'workdata_import_commit', { previewId, confirmed: true });
+  }
+  importCookies(accountId: string, rawCookies: string, confirmed: boolean): Promise<CookieImportResult> {
+    return this.auditedInvoke('feature:cookie-import', 'account_import_cookies', { accountId, rawCookies, confirmed });
+  }
+  exportEncryptedCredentials(accountId: string, password: string): Promise<CredentialExportResult> {
+    return this.auditedInvoke('feature:credential-export', 'credential_export_encrypted', { accountId, password });
+  }
+  importEncryptedCredentials(accountId: string, payload: string, password: string, confirmed: boolean): Promise<CookieImportResult> {
+    return this.auditedInvoke('feature:credential-import', 'credential_import_encrypted', { accountId, payload, password, confirmed });
+  }
+  configureProxyAuth(username: string, password: string): Promise<ProxyRelayStatus> {
+    return this.auditedInvoke('feature:proxy-auth-configure', 'proxy_configure_auth', { username, password });
   }
 
   dispose(): void {

@@ -3,7 +3,7 @@
   const MAX_MEDIA = 32 * 1024 * 1024;
   const MAX_READ = 48 * 1024;
   const USER = 'div[class*="hatch-chat-groupable-bubble"][class*="chat-user-bubble"]';
-  const AGENT = 'div[class*="hatch-agent-bubble-bg"]';
+  const AGENT = 'div[class*="hatch-agent-bubble-bg"],[class*="hatch-chat-groupable-bubble"]';
   const EXCLUDED = `form,aside,nav,[class*="group/msg"],${USER}`;
 
   if (typeof threadId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(threadId) || threadId.toLowerCase() === 'new' ||
@@ -47,7 +47,13 @@
     if (typeof src !== 'string' || !src) return null;
     try {
       const uri = new URL(src);
-      return uri.protocol === 'https:' && uri.origin === 'https://muse.ai' && !uri.username && !uri.password ? uri : null;
+      if (uri.protocol === 'https:') {
+        return uri.origin === 'https://muse.ai' && !uri.username && !uri.password ? uri : null;
+      }
+      if (uri.protocol === 'blob:') {
+        return src.startsWith('blob:https://muse.ai/') && uri.origin === 'https://muse.ai' ? uri : null;
+      }
+      return null;
     } catch {
       return null;
     }
@@ -189,12 +195,33 @@
     }
   }
 
+  const scrollChatBottom = () => {
+    try {
+      if (typeof getComputedStyle === 'function') {
+        const scrollers = [...document.querySelectorAll('*')].filter(el => {
+          if (!el) return false;
+          const st = getComputedStyle(el);
+          return (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 100;
+        });
+        scrollers.sort((a, b) => b.scrollHeight - a.scrollHeight);
+        if (scrollers[0]) scrollers[0].scrollTop = scrollers[0].scrollHeight;
+      }
+      const card = document.querySelector(`[data-testid="hatch-chat-attachment-presentation-${mode}"]`);
+      if (card && typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+    } catch {
+      // Read-only scroll helper is best-effort; never fail recovery checks.
+    }
+  };
+
   window.__museStudioPoll = () => {
     if (!live()) {
       invalidate();
       return state;
     }
     if (state !== 'waiting' || attempted) return state;
+    scrollChatBottom();
 
     let candidates;
     try {

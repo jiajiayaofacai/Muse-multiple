@@ -8,21 +8,27 @@ use tauri::AppHandle;
 use uuid::Uuid;
 
 const SCRIPT: &str = include_str!("account-probe.js");
+const AUTO_APPROVE_SCRIPT: &str = include_str!("auto-approve.js");
 
-/// Session, profile and quota are separate probes: each has its own receipt, deadline and pending entry.
+/// Session, profile, quota, wake, onetap and profile sync probes.
 #[derive(Clone, Copy)]
 pub(super) enum Probe {
     Session,
     Profile,
     Quota,
+    Wake,
+    OneTap,
+    SyncProfile,
 }
 
 impl Probe {
     fn mode(self) -> &'static str {
         match self {
             Probe::Session => "session",
-            Probe::Profile => "profile",
+            Probe::Profile | Probe::SyncProfile => "profile",
             Probe::Quota => "quota",
+            Probe::Wake => "wake",
+            Probe::OneTap => "onetap",
         }
     }
 
@@ -30,8 +36,10 @@ impl Probe {
     fn timeout(self) -> Duration {
         match self {
             Probe::Session => Duration::from_secs(15),
-            Probe::Profile => Duration::from_secs(20),
+            Probe::Profile | Probe::SyncProfile => Duration::from_secs(20),
             Probe::Quota => Duration::from_secs(25),
+            Probe::Wake => Duration::from_secs(20),
+            Probe::OneTap => Duration::from_secs(22),
         }
     }
 }
@@ -57,17 +65,40 @@ pub(super) fn probe(
     {
         let mut registry = registry::lock(app)?;
         match kind {
-            Probe::Session => registry.begin_session_probe(account, tab, &nonce)?,
-            Probe::Profile => registry.begin_profile_probe(account, tab, &nonce)?,
+            Probe::Session | Probe::Wake | Probe::OneTap => {
+                registry.begin_session_probe(account, tab, &nonce)?
+            }
+            Probe::Profile | Probe::SyncProfile => {
+                registry.begin_profile_probe(account, tab, &nonce)?
+            }
             Probe::Quota => registry.begin_quota_probe(account, tab, &nonce)?,
         }
     }
     let fail = move |r: &mut Registry, account: &str, tab: &str, nonce: &str, code| match kind {
-        Probe::Session => r.fail_session_probe(account, tab, nonce, code),
-        Probe::Profile => r.fail_profile_probe(account, tab, nonce, code),
+        Probe::Session | Probe::Wake | Probe::OneTap => {
+            r.fail_session_probe(account, tab, nonce, code)
+        }
+        Probe::Profile | Probe::SyncProfile => r.fail_profile_probe(account, tab, nonce, code),
         Probe::Quota => r.fail_quota_probe(account, tab, nonce, code),
     };
-    if let Err(error) = view.eval(format!("{SCRIPT}('{nonce}', '{}');", kind.mode())) {
+    let cached = if matches!(kind, Probe::Quota) {
+        let candidate = super::shared_action_id(app);
+        if (32..=64).contains(&candidate.len())
+            && candidate
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            candidate
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+    if let Err(error) = view.eval(format!(
+        "{SCRIPT}('{nonce}', '{}', '{cached}');",
+        kind.mode()
+    )) {
         if let Ok(mut registry) = registry::lock(app) {
             fail(&mut registry, account, tab, &nonce, "network");
         }
@@ -88,6 +119,16 @@ pub(super) fn probe(
         }
     });
     Ok(())
+}
+
+pub(super) fn apply_auto_approve(app: &AppHandle, account: &str, tab: &str, level: u8) {
+    let clamped = level.min(3);
+    if clamped == 0 {
+        return;
+    }
+    if let Ok(view) = views::get(app, account, tab) {
+        let _ = view.eval(format!("{AUTO_APPROVE_SCRIPT}({clamped});"));
+    }
 }
 
 /// A structural diagnostic of what the page itself requested: path names and key names only.

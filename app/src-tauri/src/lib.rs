@@ -171,7 +171,8 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 
 pub fn run() {
     let context = tauri::generate_context!();
-    let background = browser::background::requested(std::env::args());
+    let probe_target = browser::background::parse_mode(std::env::args());
+    let background = probe_target.is_some();
     #[cfg(not(windows))]
     if background {
         eprintln!("后台探测仅支持 Windows。");
@@ -203,7 +204,7 @@ pub fn run() {
         .manage(browser::collaboration::DeliveryState::default())
         .register_uri_scheme_protocol("studio-media", creative::preview)
         .setup(move |app| {
-            if background {
+            if let Some(target) = probe_target {
                 // No frontend, no tray, no wake listener and never shown: only a hidden container for the probe views.
                 tauri::window::WindowBuilder::new(app, "shell")
                     .visible(false)
@@ -214,11 +215,9 @@ pub fn run() {
                 }
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    let report = browser::background::run(&handle);
-                    let _ = browser::background::write(&handle, &report);
-                    eprintln!("{}", browser::background::summary(&report));
-                    // Every probe view is already closed; end the process with the real outcome.
-                    browser::background::finish(&report);
+                    let exit_code = browser::background::run_cli(&handle, target);
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    std::process::exit(exit_code);
                 });
                 return Ok(());
             }
@@ -261,6 +260,7 @@ pub fn run() {
             creative::creative_generate_video_for_account,
             creative::creative_get_task,
             creative::creative_recover_task,
+            creative::creative_cancel_task,
             creative::creative_save_result,
             creative::creative_save_local_result,
             feature_store::proxy_pool_snapshot,
@@ -286,6 +286,10 @@ pub fn run() {
             browser::workdata_transfer::workdata_preview,
             browser::workdata_transfer::workdata_import_confirm,
             browser::workdata_transfer::workdata_import_commit,
+            browser::credential_vault::account_import_cookies,
+            browser::credential_vault::credential_export_encrypted,
+            browser::credential_vault::credential_import_encrypted,
+            browser::proxy_configure_auth,
         ])
         .run(context);
     if let Err(error) = result {

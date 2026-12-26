@@ -146,8 +146,13 @@ pub(super) fn start(app: AppHandle, mode: Mode, id: Uuid) -> Result<CreativeTask
             id,
             mode,
             status: "processing",
-            progress: 0,
+            progress: 10,
             media_url: None,
+            stage: "preparing",
+            account_id: Some(record.account_id),
+            error_code: None,
+            safe_message: None,
+            can_cancel: true,
         })
     })
 }

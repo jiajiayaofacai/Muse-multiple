@@ -1,7 +1,8 @@
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaRefreshTargets } from '../features/workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, videoCooldownActive } from '../features/workspace-state';
+import { createProbeScheduler } from '../features/probe-scheduler';
 import { accountAvatar, dashboardPage, homePage, settingsPage } from '../features/pages';
 import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
@@ -15,6 +16,27 @@ import { createTaskHistoryPage } from '../features/task-history';
 import { createCreativeLibrary } from '../features/creative-library';
 import { createLocalTaskQueue } from '../features/local-task-queue';
 import { accountMenuModel, attachAccountMenu } from './account-menu';
+import { attachAccountDrag } from './account-drag';
+import {
+  addEmptyFolder,
+  buildDissolveFolderOrganization,
+  buildKeyboardMoveOrganization,
+  buildMoveAccountToFolderOrganization,
+  buildRenameFolderOrganization,
+  buildReorderOrganization,
+  buildSidebarTree,
+  collectFolderNames,
+  loadFolderMeta,
+  moveFolderInOrder,
+  normalizeGroupName,
+  removeFolderMeta,
+  renameFolderMeta,
+  saveFolderMeta,
+  toggleFolderCollapsed,
+  validateFolderName,
+  type AccountDropTarget,
+  type SidebarFolderMeta,
+} from './account-folders';
 import { createDeviceTransferPage } from '../features/device-transfer';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import './workspace.css';
@@ -42,19 +64,25 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let openingDialog = false;
   let returnFocus: HTMLElement | null = null;
   let accountSearch = '';
-  let dialogKind: 'account' | 'tab' | 'edit-account' = 'account';
+  let folderMeta: SidebarFolderMeta = loadFolderMeta();
+  let reordering = false;
+  let folderMenuName: string | null = null;
+  let folderDialogName: string | null = null;
+  let moveGroupAccountId: string | null = null;
+  let dialogKind: 'account' | 'tab' | 'edit-account' | 'create-group' | 'rename-group' | 'move-group' = 'account';
   let editingAccountId: string | null = null;
   let probeFeedbackId: string | null = null;
   let updateStatus = '等待检查';
   let checkingUpdates = false;
   let creativeExpanded = false;
   let localToolsExpanded = false;
+  let hibernatedExpanded = false;
   let dashboardQuotaRefresh: { completed: number; total: number; failed: number; done: boolean } | null = null;
 
   root.innerHTML = `<div class="workspace-shell">
     <header class="topbar"><button class="brand" data-action="home" aria-label="Muse-multiple 首页"><span class="brand-mark">M</span><span>Muse<span class="brand-light">-multiple</span></span></button>
       <nav class="top-actions" aria-label="工作台工具"><button data-action="dashboard" class="top-link" title="查看工作台运行快照">${icon('dashboard')}仪表盘</button><button data-action="console" class="top-link" aria-expanded="false" aria-controls="workspace-console" title="查看脱敏原生诊断">${icon('terminal')}控制台</button><span class="top-divider"></span><button data-action="docs" class="top-link" disabled title="通过受限原生接口打开项目使用文档">${icon('book')}使用文档</button><button data-action="github" class="top-link" disabled title="通过受限原生接口打开项目 GitHub">GitHub ${icon('external')}</button></nav></header>
-    <aside class="sidebar" aria-label="主导航"><div id="account-menu" class="account-menu" role="menu" hidden></div></aside>
+    <aside class="sidebar" aria-label="主导航"><div id="account-menu" class="account-menu" role="menu" hidden></div><div id="folder-menu" class="account-menu folder-menu" role="menu" hidden></div></aside>
     <main class="workspace"><div class="connection-banner" role="status"></div><div class="error-banner" role="alert" hidden><span></span><button data-action="dismiss-error" class="icon-button" aria-label="关闭错误提示">${icon('close')}</button></div>
       <div class="account-feedback" role="status" hidden></div>
       <section class="page-view" aria-label="工作区"></section>
@@ -135,6 +163,21 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const errorBanner = find('.error-banner');
   const layout = new NativeLayout(slot, bounds => bridge.layout(bounds), showLayoutError);
   const accountMenu = attachAccountMenu(sidebar, id => accountMenuModel(snapshot, id));
+  const probeScheduler = createProbeScheduler({
+    getSnapshot: () => snapshot,
+    async runQuota(accountId, tabId) {
+      if (!ready || busy || disposed) return;
+      await perform({ type: 'refreshQuota', accountId, tabId });
+      await waitForProbeResult(accountId, tabId, 'quota');
+      await recordProbeResult(accountId, 'quota');
+    },
+    async runSession(accountId, tabId) {
+      if (!ready || busy || disposed) return;
+      await perform({ type: 'checkAccountSession', accountId, tabId });
+      await waitForProbeResult(accountId, tabId, 'session');
+      await recordProbeResult(accountId, 'session');
+    },
+  });
 
   function accountFeedback(message = ''): void {
     const feedback = find('.account-feedback');
@@ -207,6 +250,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     snapshot = next;
     if (probeFeedbackId) accountFeedback(accountProbeMessage(snapshot, probeFeedbackId) ?? '');
     localQueuePage.update(snapshot);
+    probeScheduler.update(snapshot);
     if (selectedAccountId && !snapshot.accounts.some(account => account.id === selectedAccountId)) {
       selectedAccountId = null;
       route = 'home';
@@ -217,49 +261,168 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
 
   let composingAccountSearch = false;
 
+  function singleAccountRowMarkup(account: WorkspaceSnapshot['accounts'][number], selected: string | null): string {
+    const isSelected = account.id === selected;
+    const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
+    const { quota, museProfile } = runtime ?? {};
+    const balance = quota && ['available', 'depleted', 'unlimited'].includes(quota.state) ? quotaBalance(quota) : '';
+    const summary = /^(?:\d+%|无限|低余量|正常)$/.test(balance) ? balance : '';
+    const extraLabel = summary && quotaCardSummary(quota).extraLabel ? `+${quotaCardSummary(quota).extraLabel}` : '';
+    const presence = accountPresence(account, runtime, snapshot?.activeAccountId ?? null);
+    const cooling = videoCooldownActive(runtime);
+    const identifier = displayAccountIdentifier(account);
+    const storedName = account.name.trim();
+    const rowIdentifier = identifier || storedName;
+    const name = storedName === rowIdentifier ? '' : storedName;
+    const label = esc(accountLabel(account));
+    return `<div class="account-item" data-id="${esc(account.id)}"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, name, summary, extraLabel].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
+        <span class="avatar-wrap">${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}${extraLabel ? `<small class="account-quota-extra">${esc(extraLabel)}</small>` : ''}</span></span></button>
+        <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
+  }
+
   function accountRowsMarkup(): string {
     const selected = route === 'account' ? selectedAccountId : null;
-    const accounts = snapshot?.accounts ?? [];
-    const search = accountSearch.trim().toLocaleLowerCase();
-    const visibleAccounts = (accountsExpanded ? accounts : accounts.filter(account => account.id === selected))
-      .slice()
-      .sort((left, right) => Number(right.pinned ?? false) - Number(left.pinned ?? false)
-        || (left.sortOrder ?? left.lastUsedAt) - (right.sortOrder ?? right.lastUsedAt)
-        || left.name.localeCompare(right.name, 'zh-CN'))
-      .filter(account => !search || [account.name, displayAccountIdentifier(account), account.note, account.groupName, ...(account.tags ?? [])].some(value => value?.toLocaleLowerCase().includes(search)));
-    return `${visibleAccounts.map(account => {
-      const isSelected = account.id === selected;
-      const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
-      const { quota, museProfile } = runtime ?? {};
-      const balance = quota && ['available', 'depleted', 'unlimited'].includes(quota.state) ? quotaBalance(quota) : '';
-      const summary = /^(?:\d+%|无限)$/.test(balance) ? balance : '';
-      const identifier = displayAccountIdentifier(account);
-      const storedName = account.name.trim();
-      const rowIdentifier = identifier || storedName;
-      const name = storedName === rowIdentifier ? '' : storedName;
-      const label = esc(accountLabel(account));
-      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, name, summary].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        ${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}</span></span></button>
-        <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
-    }).join('')}${accounts.length && !visibleAccounts.length ? '<p class="sidebar-empty">没有匹配的账号</p>' : ''}${!accounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : ''}`;
+    const allAccounts = snapshot?.accounts ?? [];
+    const activeAccounts = allAccounts.filter(account => !account.hibernated);
+    if (!accountsExpanded) {
+      const activeSelected = activeAccounts.find(account => account.id === selected);
+      return activeSelected ? singleAccountRowMarkup(activeSelected, selected) : (!activeAccounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : '');
+    }
+    const tree = buildSidebarTree(allAccounts, folderMeta, accountSearch);
+    const foldersHtml = tree.folders.map(folder => {
+      const containsSelected = folder.collapsed && !!selected && allAccounts.some(account => !account.hibernated && account.id === selected && normalizeGroupName(account.groupName) === folder.name);
+      const safeName = esc(folder.name);
+      const itemsHtml = folder.accounts.length
+        ? folder.accounts.map(account => singleAccountRowMarkup(account, selected)).join('')
+        : '<p class="sidebar-folder-empty">拖入账号到此分组</p>';
+      return `<section class="sidebar-folder" data-folder="${safeName}" data-collapsed="${folder.collapsed}">
+        <div class="sidebar-folder-header" data-folder="${safeName}" ${containsSelected ? 'data-contains-selected="true"' : ''}>
+          <button type="button" class="sidebar-folder-toggle" data-action="toggle-sidebar-folder" data-folder="${safeName}" aria-expanded="${!folder.collapsed}" title="${safeName}">
+            <span class="group-chevron ${folder.collapsed ? '' : 'expanded'}">${icon('chevron')}</span>
+            <span class="folder-icon" aria-hidden="true">${icon('folder')}</span>
+            <span class="sidebar-folder-name">${safeName}</span>
+            <span class="nav-count">${folder.totalCount}</span>
+          </button>
+          <button type="button" class="icon-button sidebar-folder-menu-trigger" data-action="folder-menu" data-folder="${safeName}" aria-label="${safeName} 的分组操作" aria-haspopup="menu" aria-expanded="${folderMenuName === folder.name}" title="${safeName} 的分组操作" ${ready ? '' : 'disabled'}>${icon('more')}</button>
+        </div>
+        <div class="sidebar-folder-items" ${folder.collapsed ? 'hidden' : ''}>${itemsHtml}</div>
+      </section>`;
+    }).join('');
+    const rootHtml = tree.rootAccounts.map(account => singleAccountRowMarkup(account, selected)).join('');
+    const emptyStateHtml = activeAccounts.length && !tree.matchedCount && !tree.folders.length
+      ? '<p class="sidebar-empty">没有匹配的账号</p>'
+      : !activeAccounts.length && !tree.folders.length
+        ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>`
+        : '';
+    return `${foldersHtml}${rootHtml}${emptyStateHtml}`;
+  }
+
+  function updateFolderMeta(next: SidebarFolderMeta): void {
+    folderMeta = next;
+    saveFolderMeta(folderMeta);
+  }
+
+  function closeFolderMenu(): void {
+    folderMenuName = null;
+    const menu = sidebar.querySelector<HTMLElement>('#folder-menu');
+    if (menu) {
+      menu.hidden = true;
+      menu.replaceChildren();
+    }
+    sidebar.querySelectorAll('.sidebar-folder-menu-trigger').forEach(el => el.setAttribute('aria-expanded', 'false'));
+  }
+
+  function refreshFolderMenu(): void {
+    const menu = sidebar.querySelector<HTMLElement>('#folder-menu');
+    if (!menu) return;
+    if (!folderMenuName) {
+      menu.hidden = true;
+      menu.replaceChildren();
+      return;
+    }
+    const names = collectFolderNames(snapshot?.accounts ?? [], folderMeta);
+    const index = names.indexOf(folderMenuName);
+    if (index === -1) {
+      closeFolderMenu();
+      return;
+    }
+    const safeName = esc(folderMenuName);
+    menu.setAttribute('aria-label', `${folderMenuName} 的分组操作`);
+    menu.innerHTML = `<button type="button" role="menuitem" data-action="rename-group" data-folder="${safeName}"><span>重命名分组</span><small aria-hidden="true">改名</small></button>
+      <button type="button" role="menuitem" data-action="move-folder-up" data-folder="${safeName}" ${index <= 0 ? 'disabled' : ''}><span>上移分组</span><small aria-hidden="true">上移</small></button>
+      <button type="button" role="menuitem" data-action="move-folder-down" data-folder="${safeName}" ${index >= names.length - 1 ? 'disabled' : ''}><span>下移分组</span><small aria-hidden="true">下移</small></button>
+      <button type="button" role="menuitem" data-action="dissolve-group" data-folder="${safeName}"><span>解散分组</span><small aria-hidden="true">解散</small></button>`;
+    menu.hidden = false;
+    const anchor = [...sidebar.querySelectorAll<HTMLButtonElement>('.sidebar-folder-menu-trigger')].find(el => el.dataset.folder === folderMenuName);
+    if (anchor) {
+      anchor.setAttribute('aria-expanded', 'true');
+      const bounds = sidebar.getBoundingClientRect();
+      const row = anchor.getBoundingClientRect();
+      const scale = sidebar.offsetHeight ? bounds.height / sidebar.offsetHeight : 1;
+      const below = (row.bottom - bounds.top) / scale + 2;
+      menu.style.top = `${Math.max(0, Math.min(below, Math.max(0, sidebar.clientHeight - 160)))}px`;
+    }
+  }
+
+  async function saveOrganization(entries: ReturnType<typeof buildReorderOrganization>, focusAccountId?: string): Promise<boolean> {
+    if (!ready || reordering || !entries) return false;
+    reordering = true;
+    try {
+      const updated = await bridge.updateAccountOrganization(entries);
+      receive(updated);
+      if (focusAccountId) {
+        const row = [...sidebar.querySelectorAll<HTMLButtonElement>('.account-row[data-id]')].find(el => el.dataset.id === focusAccountId);
+        row?.focus();
+      }
+      return true;
+    } catch (error) {
+      showError(error);
+      render();
+      return false;
+    } finally {
+      reordering = false;
+    }
+  }
+
+  async function handleAccountDrop(movedId: string, target: AccountDropTarget): Promise<void> {
+    if (!snapshot || reordering) return;
+    const entries = buildReorderOrganization(snapshot.accounts, folderMeta, movedId, target);
+    if (!entries) return;
+    await saveOrganization(entries);
+  }
+
+  async function handleKeyboardMove(accountId: string, direction: 'up' | 'down'): Promise<void> {
+    if (!snapshot || reordering) return;
+    const tree = buildSidebarTree(snapshot.accounts, folderMeta, accountSearch);
+    const entries = buildKeyboardMoveOrganization(snapshot.accounts, folderMeta, accountId, direction, tree.visibleAccountIds);
+    if (!entries) return;
+    await saveOrganization(entries, accountId);
+  }
+
+  function hibernatedGroupMarkup(): string {
+    const hibernated = (snapshot?.accounts ?? []).filter(account => account.hibernated);
+    if (!hibernated.length) return '';
+    return `<div class="hibernated-group"><button class="group-toggle" data-action="toggle-hibernated" aria-expanded="${hibernatedExpanded}" aria-controls="hibernated-list"><span class="group-chevron ${hibernatedExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">休眠组</span><span class="nav-count">${hibernated.length}</span></button><div id="hibernated-list" class="hibernated-list" ${hibernatedExpanded ? '' : 'hidden'}>${hibernated.map(account => `<div class="hibernated-row"><span>${esc(accountLabel(account))}</span><button type="button" class="text-button" data-action="unhibernate-account" data-id="${esc(account.id)}" ${ready ? '' : 'disabled'}>唤醒</button></div>`).join('')}</div></div>`;
   }
 
   function renderSidebar(): void {
     if (composingAccountSearch && document.activeElement === sidebar.querySelector('.account-search')) return;
     const accounts = snapshot?.accounts ?? [];
     const menu = find<HTMLElement>('#account-menu');
+    const folderMenu = find<HTMLElement>('#folder-menu');
     sidebar.innerHTML = `<button class="nav-button ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
-      <div class="account-group"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button>
+      <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button><button type="button" class="icon-button sidebar-add-folder" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button></div>
       ${accounts.length ? `<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索…" value="${esc(accountSearch)}">` : ''}
-      <div id="account-list" class="accounts">${accountRowsMarkup()}</div></div>
+      <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
       <button class="nav-button add-nav" data-action="add-account" title="添加 Muse 账号${ready ? '' : '（需连接原生运行时）'}" ${ready ? '' : 'disabled'}>${icon('plus')}<span class="nav-label">添加 Muse 账号</span></button>
       <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
       <button class="nav-button ${route === 'groups' ? 'active' : ''}" data-action="groups" aria-current="${route === 'groups' ? 'page' : 'false'}" title="共享知识与角色">${icon('groups')}<span class="nav-label">协作组</span></button>
       <button class="nav-button ${route === 'proxy-pools' ? 'active' : ''}" data-action="proxy-pools" aria-current="${route === 'proxy-pools' ? 'page' : 'false'}" title="代理池">${icon('proxy')}<span class="nav-label">代理池</span></button>
       <div class="local-tools-group"><button class="group-toggle" data-action="toggle-local-tools" aria-expanded="${localToolsExpanded}" aria-controls="local-tools-list"><span class="group-chevron ${localToolsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">本机工具</span></button><div id="local-tools-list" class="creative-subnav" ${localToolsExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'account-organizer' ? 'active' : ''}" data-action="account-organizer" title="账号标签、分组、置顶与排序">账号整理</button><button class="nav-button ${route === 'task-history' ? 'active' : ''}" data-action="task-history" title="本机任务与下载历史">任务历史</button><button class="nav-button ${route === 'creative-library' ? 'active' : ''}" data-action="creative-library" title="本机提示词与素材收藏">创意素材库</button><button class="nav-button ${route === 'local-queue' ? 'active' : ''}" data-action="local-queue" title="应用运行期间的一次性队列">本机定时队列</button><button class="nav-button ${route === 'device-transfer' ? 'active' : ''}" data-action="device-transfer" title="手动配对并加密迁移所选本机工作数据，不迁移登录资料">设备迁移</button></div></div>
       <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-expanded="${!shell.classList.contains('compact')}">${icon('panel')}<span class="nav-label">收起侧栏</span></button></div>`;
-    sidebar.append(menu);
+    sidebar.append(menu, folderMenu);
     accountMenu.refresh();
+    refreshFolderMenu();
   }
 
   function renderBrowser(): void {
@@ -315,9 +478,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     page.hidden = route === 'account';
     browser.hidden = route !== 'account';
     if (route === 'creative-image' || route === 'creative-video') {
-      studio.show(route === 'creative-image' ? 'image' : 'video', ready, snapshot?.accounts.length ?? 0);
+      studio.show(route === 'creative-image' ? 'image' : 'video', ready, snapshot?.accounts.length ?? 0, snapshot);
     } else {
-      studio.show(null, ready, snapshot?.accounts.length ?? 0);
+      studio.show(null, ready, snapshot?.accounts.length ?? 0, snapshot);
       if (route === 'video-canvas') videoCanvas.show(ready);
       else if (route === 'groups') groupsPage.show(snapshot?.accounts ?? []);
       else if (route === 'device-transfer') {
@@ -424,19 +587,54 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       render();
     } catch (error) { showLayoutError(error); }
   }
-  async function openDialog(kind: 'account' | 'tab' | 'edit-account', accountId?: string): Promise<void> {
+  async function openDialog(kind: 'account' | 'tab' | 'edit-account' | 'create-group' | 'rename-group' | 'move-group', targetId?: string): Promise<void> {
     if (!ready || busy || dialog.open || openingDialog) return;
     openingDialog = true;
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     try {
       await layout.setVisible(false);
       if (disposed) return;
-      editingAccountId = kind === 'edit-account' ? accountId ?? null : null;
+      dialogKind = kind;
+      if (kind === 'create-group' || kind === 'rename-group') {
+        folderDialogName = kind === 'rename-group' ? (targetId ?? null) : null;
+        if (kind === 'rename-group' && !folderDialogName) return;
+        const prefill = kind === 'rename-group' ? folderDialogName! : '';
+        dialog.innerHTML = `<form class="dialog-form" novalidate><header><span class="eyebrow">ACCOUNT FOLDER</span><button type="button" class="icon-button" data-action="close-dialog" aria-label="取消">${icon('close')}</button></header>
+          <h2 id="dialog-title">${kind === 'rename-group' ? '重命名分组' : '新建分组'}</h2>
+          <p>${kind === 'rename-group' ? '会同步更新该分组下所有账号（含休眠账号）的分组名称，不影响登录资料。' : '创建类似浏览器书签的账号文件夹，拖入账号或通过账号菜单归组。'}</p>
+          <label for="dialog-input">分组名称（必填）</label><input id="dialog-input" name="folderName" value="${esc(prefill)}" maxlength="64" required autocomplete="off" spellcheck="false" aria-invalid="false" aria-describedby="dialog-hint dialog-error">
+          <small id="dialog-hint">最多 64 个字符，不能包含控制字符。</small><p id="dialog-error" class="input-error" role="alert"></p>
+          <footer><button type="button" class="secondary" data-action="close-dialog">取消</button><button class="primary" type="submit">${kind === 'rename-group' ? '保存名称' : '创建分组'}</button></footer></form>`;
+        dialog.showModal();
+        find<HTMLInputElement>('#dialog-input').focus();
+        return;
+      }
+      if (kind === 'move-group') {
+        const account = snapshot?.accounts.find(item => item.id === targetId);
+        if (!account || !snapshot) return;
+        moveGroupAccountId = account.id;
+        const currentGroup = normalizeGroupName(account.groupName) ?? '';
+        const folders = collectFolderNames(snapshot.accounts, folderMeta);
+        const optionsHtml = [
+          `<label class="folder-choice"><input type="radio" name="targetFolder" value="" ${currentGroup === '' ? 'checked' : ''}><span>移出分组（留在顶层）</span></label>`,
+          ...folders.map(name => `<label class="folder-choice"><input type="radio" name="targetFolder" value="${esc(name)}" ${currentGroup === name ? 'checked' : ''}><span>${esc(name)}</span></label>`),
+        ].join('');
+        dialog.innerHTML = `<form class="dialog-form" novalidate><header><span class="eyebrow">MOVE ACCOUNT</span><button type="button" class="icon-button" data-action="close-dialog" aria-label="取消">${icon('close')}</button></header>
+          <h2 id="dialog-title">移至分组</h2>
+          <p>账号「${esc(accountLabel(account))}」：选择目标分组，或新建分组并直接移入。</p>
+          <div class="folder-choice-list" role="radiogroup" aria-label="目标分组">${optionsHtml}</div>
+          <label for="dialog-input">或新建并移入（可选）</label><input id="dialog-input" name="newFolderName" maxlength="64" placeholder="留空则使用上方选择" autocomplete="off" spellcheck="false" aria-invalid="false" aria-describedby="dialog-hint dialog-error">
+          <small id="dialog-hint">仅变更分组归属，不改变账号稳定标识与登录状态。</small><p id="dialog-error" class="input-error" role="alert"></p>
+          <footer><button type="button" class="secondary" data-action="close-dialog">取消</button><button class="primary" type="submit">确认移动</button></footer></form>`;
+        dialog.showModal();
+        find<HTMLInputElement>('#dialog-input').focus();
+        return;
+      }
+      editingAccountId = kind === 'edit-account' ? targetId ?? null : null;
       const editing = kind === 'edit-account';
       const account = editing ? snapshot?.accounts.find(item => item.id === editingAccountId) : undefined;
       const runtime = editing ? snapshot?.runtimes.find(item => item.accountId === editingAccountId) : undefined;
       if (editing && !account) return;
-      dialogKind = kind;
       const accountDialog = kind !== 'tab';
       const identifier = account ? displayAccountIdentifier(account) : '';
       const name = account?.name.trim() === identifier ? '' : account?.name ?? '';
@@ -540,6 +738,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       for (const target of targets) {
         const sent = await perform({ type: 'refreshQuota', ...target });
         await waitForProbeResult(target.accountId, target.tabId, 'quota');
+        await recordProbeResult(target.accountId, 'quota');
         dashboardQuotaRefresh.completed++;
         if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh.failed++;
         if (!disposed) render();
@@ -548,13 +747,97 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (!disposed) render();
       return;
     }
+    if (action === 'batch-probe-accounts') {
+      if (!ready || (dashboardQuotaRefresh && !dashboardQuotaRefresh.done)) return;
+      const targets = quotaRefreshTargets(snapshot);
+      if (!targets.length) return;
+      dashboardQuotaRefresh = { completed: 0, total: targets.length, failed: 0, done: false };
+      render();
+      for (const target of targets) {
+        await perform({ type: 'checkAccountSession', ...target });
+        await waitForProbeResult(target.accountId, target.tabId, 'session');
+        await recordProbeResult(target.accountId, 'session');
+        const sent = await perform({ type: 'refreshQuota', ...target });
+        await waitForProbeResult(target.accountId, target.tabId, 'quota');
+        await recordProbeResult(target.accountId, 'quota');
+        dashboardQuotaRefresh.completed++;
+        if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh.failed++;
+        if (!disposed) render();
+      }
+      dashboardQuotaRefresh.done = true;
+      if (!disposed) render();
+      return;
+    }
+    if (action === 'toggle-hibernated') { hibernatedExpanded = !hibernatedExpanded; renderSidebar(); return; }
+    if (action === 'unhibernate-account' && button.dataset.id) {
+      await perform({ type: 'setAccountHibernated', accountId: button.dataset.id, hibernated: false });
+      return;
+    }
+    if (action === 'clear-video-cooldown' && button.dataset.id) {
+      await perform({ type: 'clearVideoCooldown', accountId: button.dataset.id });
+      return;
+    }
+    if (action === 'configure-proxy-auth') {
+      const form = page.querySelector<HTMLFormElement>('.settings-form');
+      if (!form) return;
+      const user = (form.elements.namedItem('proxyAuthUser') as HTMLInputElement).value;
+      const passInput = form.elements.namedItem('proxyAuthPass') as HTMLInputElement;
+      const pass = passInput.value;
+      try {
+        const res = await bridge.configureProxyAuth(user, pass);
+        passInput.value = '';
+        const statusEl = page.querySelector('.settings-save-status');
+        if (statusEl) statusEl.textContent = res.message;
+      } catch (error) {
+        showError(error);
+      }
+      return;
+    }
     if (action === 'select-account') return selectAccount(button.dataset.id ?? '');
     if (action === 'retry-profile-cleanup') {
       if (!window.confirm('重试清理已从账号列表移除的暂存浏览资料？仍登记的账号资料不会被清理。')) return;
       await perform({ type: 'retryProfileCleanup' });
       return;
     }
-    if (action === 'account-menu') return;
+    if (!button.closest('#folder-menu') && action !== 'folder-menu') closeFolderMenu();
+    if (action === 'account-menu') { closeFolderMenu(); return; }
+    if (action === 'create-group') return openDialog('create-group');
+    if (action === 'toggle-sidebar-folder' && button.dataset.folder) {
+      updateFolderMeta(toggleFolderCollapsed(folderMeta, button.dataset.folder));
+      find('.accounts').innerHTML = accountRowsMarkup();
+      return;
+    }
+    if (action === 'folder-menu' && button.dataset.folder) {
+      accountMenu.close();
+      if (folderMenuName === button.dataset.folder) closeFolderMenu();
+      else { folderMenuName = button.dataset.folder; refreshFolderMenu(); }
+      return;
+    }
+    if (button.closest('#folder-menu') && button.dataset.folder) {
+      const folder = button.dataset.folder;
+      closeFolderMenu();
+      if (action === 'rename-group') return openDialog('rename-group', folder);
+      if (action === 'move-folder-up' || action === 'move-folder-down') {
+        const names = collectFolderNames(snapshot?.accounts ?? [], folderMeta);
+        updateFolderMeta(moveFolderInOrder(folderMeta, names, folder, action === 'move-folder-up' ? 'up' : 'down'));
+        find('.accounts').innerHTML = accountRowsMarkup();
+        return;
+      }
+      if (action === 'dissolve-group') {
+        if (!snapshot) return;
+        if (!window.confirm(`解散分组「${folder}」？组内账号将移回顶层列表，不会删除账号档案或登录状态。`)) return;
+        const entries = buildDissolveFolderOrganization(snapshot.accounts, folder);
+        if (entries) {
+          const ok = await saveOrganization(entries);
+          if (!ok) return;
+        }
+        updateFolderMeta(removeFolderMeta(folderMeta, folder));
+        find('.accounts').innerHTML = accountRowsMarkup();
+        accountFeedback(`分组「${folder}」已解散，账号已移回顶层。`);
+        return;
+      }
+      return;
+    }
     if (button.closest('#account-menu') && button.dataset.action) {
       const id = button.dataset.id;
       const model = id ? accountMenuModel(snapshot, id) : null;
@@ -562,9 +845,76 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (!model || !id) return;
       if (action === 'open-account') return selectAccount(id);
       if (action === 'edit-account') return openDialog('edit-account', id);
+      if (action === 'move-account-group') return openDialog('move-group', id);
       if (action === 'prewarm-account') { await perform({ type: 'prewarmAccount', accountId: id }); return; }
       if (action === 'keep-account-awake') {
         await perform({ type: 'setKeepAwake', accountId: id, enabled: !model.runtime?.protectionReasons.includes('manual') });
+        return;
+      }
+      if (action === 'sync-muse-profile' && model.tab && isReadyMuseTab(model.tab)) {
+        await perform({ type: 'syncMuseProfile', accountId: id, tabId: model.tab.id });
+        await waitForProbeResult(id, model.tab.id, 'profile');
+        await recordProbeResult(id, 'profile');
+        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
+        return;
+      }
+      if (action === 'wake-account-vm' && model.tab && isReadyMuseTab(model.tab)) {
+        await perform({ type: 'wakeAccountVm', accountId: id, tabId: model.tab.id });
+        await waitForProbeResult(id, model.tab.id, 'session');
+        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
+        return;
+      }
+      if (action === 'onetap-renewal' && model.tab && isReadyMuseTab(model.tab)) {
+        await perform({ type: 'triggerOneTapRenewal', accountId: id, tabId: model.tab.id });
+        await waitForProbeResult(id, model.tab.id, 'session');
+        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
+        return;
+      }
+      if (action === 'clear-video-cooldown') {
+        await perform({ type: 'clearVideoCooldown', accountId: id });
+        return;
+      }
+      if (action === 'toggle-hibernate') {
+        const nextHibernated = !model.account.hibernated;
+        if (nextHibernated && !window.confirm(`将「${model.label}」移入休眠组会关闭其全部标签（登录资料保留）。继续？`)) return;
+        await perform({ type: 'setAccountHibernated', accountId: id, hibernated: nextHibernated });
+        return;
+      }
+      if (action === 'import-cookies') {
+        const raw = window.prompt(`为账号「${model.label}」粘贴 Cookie（JSON / Netscape / Cookie Header，必须含 hatch_sess）：`);
+        if (!raw || !raw.trim()) return;
+        if (!window.confirm('确认仅向此账号导入 .muse.ai / .meta.com Cookie？导入后页面将刷新。')) return;
+        try {
+          const res = await bridge.importCookies(id, raw, true);
+          accountFeedback(`已导入 ${res.importedCount} 条 Cookie（域：${res.domains.join(', ')}）。`);
+        } catch (error) { showError(error); }
+        return;
+      }
+      if (action === 'export-musecred') {
+        const password = window.prompt('请输入至少 8 位加密口令以导出 .musecred 备份（PBKDF2 + AES-256-GCM）：');
+        if (!password) return;
+        try {
+          const res = await bridge.exportEncryptedCredentials(id, password);
+          const url = URL.createObjectURL(new Blob([res.payload], { type: 'application/json' }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `muse-account-${id.slice(0, 8)}.musecred`;
+          link.click();
+          URL.revokeObjectURL(url);
+          accountFeedback(`已导出 ${res.cookieCount} 条加密 Cookie 凭据。`);
+        } catch (error) { showError(error); }
+        return;
+      }
+      if (action === 'import-musecred') {
+        const payload = window.prompt('请粘贴 .musecred 加密凭据内容：');
+        if (!payload) return;
+        const password = window.prompt('请输入解密口令：');
+        if (!password) return;
+        if (!window.confirm(`确认解密并导入凭据到账号「${model.label}」？`)) return;
+        try {
+          const res = await bridge.importEncryptedCredentials(id, payload, password, true);
+          accountFeedback(`已解密并导入 ${res.importedCount} 条 Cookie。`);
+        } catch (error) { showError(error); }
         return;
       }
       if (action === 'refresh-account' && model.tab) {
@@ -722,6 +1072,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         autoSleepMinutes: Number(field('autoSleepMinutes').value),
         downloadDirectory,
         proxy: parsedProxy?.ok ? { ...parsedProxy.value, enabled: proxyEnabled } : { enabled: false, scheme, host: '', port: 0 },
+        quotaPollMinutes: Number(field('quotaPollMinutes').value) as NonNullable<SettingsDto['quotaPollMinutes']>,
+        sessionKeepAliveHours: Number(field('sessionKeepAliveHours').value) as NonNullable<SettingsDto['sessionKeepAliveHours']>,
+        isolateSameProxyKeepAlive: (form.elements.namedItem('isolateSameProxyKeepAlive') as HTMLInputElement).checked,
+        autoApproveLevel: Number(field('autoApproveLevel').value) as NonNullable<SettingsDto['autoApproveLevel']>,
+        oneTapRenewalEnabled: (form.elements.namedItem('oneTapRenewalEnabled') as HTMLInputElement).checked,
+        videoQuotaAutoFailover: (form.elements.namedItem('videoQuotaAutoFailover') as HTMLInputElement).checked,
       };
       if (await perform({ type: 'updateSettings', settings, chooseFolder })) {
         find('.settings-save-status').textContent = chooseFolder ? '下载位置已更新。' : '设置已保存到本机。';
@@ -729,6 +1085,81 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       return;
     }
     if (!form.matches('.dialog-form') || busy) return;
+    if (dialogKind === 'create-group' || dialogKind === 'rename-group') {
+      const input = find<HTMLInputElement>('#dialog-input');
+      const error = find('#dialog-error');
+      const existing = collectFolderNames(snapshot?.accounts ?? [], folderMeta);
+      const checked = validateFolderName(input.value, existing, dialogKind === 'rename-group' ? folderDialogName ?? undefined : undefined);
+      if (!checked.ok) {
+        error.textContent = checked.message;
+        input.setAttribute('aria-invalid', 'true');
+        input.focus();
+        return;
+      }
+      if (dialogKind === 'create-group') {
+        updateFolderMeta(addEmptyFolder(folderMeta, checked.name));
+        dialog.close();
+        renderSidebar();
+        accountFeedback(`已创建分组「${checked.name}」。`);
+        return;
+      }
+      const oldName = folderDialogName;
+      if (!oldName || !snapshot) { dialog.close(); return; }
+      const entries = buildRenameFolderOrganization(snapshot.accounts, oldName, checked.name);
+      if (entries) {
+        const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        submit.disabled = true;
+        const ok = await saveOrganization(entries);
+        submit.disabled = false;
+        if (!ok) {
+          error.textContent = '分组重命名失败，请查看错误提示后重试。';
+          return;
+        }
+      }
+      updateFolderMeta(renameFolderMeta(folderMeta, oldName, checked.name));
+      dialog.close();
+      renderSidebar();
+      accountFeedback(`分组已重命名为「${checked.name}」。`);
+      return;
+    }
+    if (dialogKind === 'move-group') {
+      const accountId = moveGroupAccountId;
+      if (!accountId || !snapshot) { dialog.close(); return; }
+      const input = find<HTMLInputElement>('#dialog-input');
+      const error = find('#dialog-error');
+      const newNameRaw = input.value.trim();
+      let targetFolder: string | null = null;
+      if (newNameRaw) {
+        const existing = collectFolderNames(snapshot.accounts, folderMeta);
+        const checked = validateFolderName(newNameRaw, existing);
+        if (!checked.ok && !existing.includes(newNameRaw)) {
+          error.textContent = checked.message;
+          input.setAttribute('aria-invalid', 'true');
+          input.focus();
+          return;
+        }
+        targetFolder = checked.ok ? checked.name : newNameRaw;
+      } else {
+        const selectedRadio = form.querySelector<HTMLInputElement>('input[name="targetFolder"]:checked');
+        targetFolder = selectedRadio?.value ? selectedRadio.value : null;
+      }
+      const entries = buildMoveAccountToFolderOrganization(snapshot.accounts, folderMeta, accountId, targetFolder);
+      if (entries) {
+        const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        submit.disabled = true;
+        const ok = await saveOrganization(entries);
+        submit.disabled = false;
+        if (!ok) {
+          error.textContent = '移动分组失败，请查看错误提示后重试。';
+          return;
+        }
+      }
+      if (targetFolder) updateFolderMeta(addEmptyFolder(folderMeta, targetFolder));
+      dialog.close();
+      renderSidebar();
+      accountFeedback(targetFolder ? `已移至分组「${targetFolder}」。` : '已移出分组，回到顶层列表。');
+      return;
+    }
     const input = find<HTMLInputElement>('#dialog-input');
     const accountDialog = dialogKind !== 'tab';
     const metadata = accountDialog ? accountMetadata(input.value, find<HTMLTextAreaElement>('#dialog-note').value) : null;
@@ -794,7 +1225,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       target.setAttribute('aria-describedby', target.id === 'dialog-account' ? 'identifier-hint' : 'dialog-hint');
       find('#dialog-error').textContent = '';
     }
-    if (!(target instanceof HTMLInputElement) || target.id !== 'dialog-input' || dialogKind === 'tab') return;
+    if (!(target instanceof HTMLInputElement) || target.id !== 'dialog-input' || ['tab', 'create-group', 'rename-group', 'move-group'].includes(dialogKind)) return;
     find('#dialog-hint').textContent = nameHint(target.value);
   };
   const compositionStartHandler = (event: CompositionEvent) => {
@@ -825,6 +1256,26 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   };
   dialog.addEventListener('cancel', dialogCancelHandler);
   dialog.addEventListener('close', dialogCloseHandler);
+
+  const accountDrag = attachAccountDrag(sidebar, {
+    canDrag: () => ready && !reordering && accountsExpanded && !accountSearch.trim() && !shell.classList.contains('compact'),
+    hasFolders: () => collectFolderNames(snapshot?.accounts ?? [], folderMeta).length > 0,
+    onDrop: (movedId, target) => { void handleAccountDrop(movedId, target); },
+    onKeyboardMove: (accountId, direction) => { void handleKeyboardMove(accountId, direction); },
+  });
+  const folderContextHandler = (event: MouseEvent) => {
+    const header = (event.target as Element).closest<HTMLElement>('.sidebar-folder-header[data-folder]');
+    if (!header?.dataset.folder || !ready) return;
+    event.preventDefault();
+    accountMenu.close();
+    folderMenuName = header.dataset.folder;
+    refreshFolderMenu();
+  };
+  const folderKeyHandler = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && folderMenuName) closeFolderMenu();
+  };
+  sidebar.addEventListener('contextmenu', folderContextHandler);
+  sidebar.addEventListener('keydown', folderKeyHandler);
 
   connection.textContent = bridge.available ? '正在连接原生运行时…' : '未连接原生运行时 · 浏览器仅展示应用壳。账号管理、网页导航和固定外链需在 Tauri 桌面应用中使用。';
   render();
@@ -863,10 +1314,14 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     dialog.removeEventListener('cancel', dialogCancelHandler);
     dialog.removeEventListener('close', dialogCloseHandler);
     window.removeEventListener('pagehide', dispose);
+    sidebar.removeEventListener('contextmenu', folderContextHandler);
+    sidebar.removeEventListener('keydown', folderKeyHandler);
+    accountDrag.dispose();
     bridge.dispose();
     systemTheme?.removeEventListener('change', systemThemeChanged);
     layout.dispose();
     accountMenu.dispose();
+    probeScheduler.dispose();
     studio.dispose();
     videoCanvas.dispose();
     groupsPage.dispose();

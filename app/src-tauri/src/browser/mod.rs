@@ -4,6 +4,7 @@ mod activity;
 mod audit;
 pub(crate) mod background;
 pub(crate) mod collaboration;
+pub(crate) mod credential_vault;
 mod download_folder;
 #[cfg(windows)]
 mod downloads;
@@ -11,15 +12,18 @@ mod logic;
 mod model;
 mod probe;
 pub(crate) mod product_store;
+mod proxy_relay;
 pub(crate) mod quota;
 mod registry;
 mod storage;
 pub(crate) mod studio;
+pub(crate) mod video_cooldown;
 mod views;
 pub(crate) mod workdata_transfer;
 
 pub use audit::{AuditOutcome, AuditRecord, AuditRequest, AuditSnapshot};
 pub(crate) use download_folder::{download_folder, prepare_download_picker};
+pub(crate) use model::Runtime;
 pub use model::{Action, AppError, ContentBounds, Snapshot};
 use registry::{BrowserState, Registry};
 use std::{
@@ -60,6 +64,8 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     let startup_proxy = settings.proxy.clone();
     let mut registry = Registry::with_settings(accounts, settings);
+    let cooldown_store = video_cooldown::VideoCooldownStore::load(&root);
+    registry.hydrate_video_cooldowns(&cooldown_store);
     if let Some(code) = audit_error {
         registry.diagnostic(
             None,
@@ -92,6 +98,8 @@ pub fn install(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         feature_store: Mutex::new(()),
         api_diagnostic: Mutex::new(model::ApiDiagnostic::default()),
         audit: Mutex::new(audit_log),
+        video_cooldown: Mutex::new(cooldown_store),
+        proxy_relay: Mutex::new(None),
     });
     let window = app
         .get_window("shell")
@@ -245,6 +253,199 @@ pub(crate) fn account_has_views(app: &AppHandle, account: &str) -> Result<bool, 
         .tabs
         .iter()
         .any(|tab| tab.account_id == account))
+}
+
+#[allow(dead_code)]
+pub(crate) fn record_video_success(app: &AppHandle, account: &str) {
+    let Some(state) = app.try_state::<BrowserState>() else {
+        return;
+    };
+    let now = registry::now();
+    let view = if let Ok(mut store) = state.video_cooldown.lock() {
+        store.record_success(account, now);
+        let _ = store.save(&state.root);
+        store.view(account, now)
+    } else {
+        return;
+    };
+    if let Ok(mut r) = registry::lock(app) {
+        r.set_video_cooldown_view(account, view);
+    }
+    let _ = views::emit(app);
+}
+
+#[allow(dead_code)]
+pub(crate) fn record_video_cooldown(
+    app: &AppHandle,
+    account: &str,
+    kind: &str,
+    reason: &str,
+    weekly_reset_at: Option<u64>,
+) -> Option<u64> {
+    let state = app.try_state::<BrowserState>()?;
+    let now = registry::now();
+    let (until, view) = {
+        let mut store = state.video_cooldown.lock().ok()?;
+        let until = store.mark_cooldown(account, kind, reason, weekly_reset_at, now);
+        let _ = store.save(&state.root);
+        (until, store.view(account, now))
+    };
+    if let Ok(mut r) = registry::lock(app) {
+        r.set_video_cooldown_view(account, view);
+    }
+    let _ = views::emit(app);
+    Some(until)
+}
+
+pub(crate) fn clear_region_cooldown_for_account(app: &AppHandle, account: &str) {
+    let Some(state) = app.try_state::<BrowserState>() else {
+        return;
+    };
+    let now = registry::now();
+    let view = {
+        let Ok(mut store) = state.video_cooldown.lock() else {
+            return;
+        };
+        if !store.clear_region_cooldown(account) {
+            return;
+        }
+        let _ = store.save(&state.root);
+        store.view(account, now)
+    };
+    if let Ok(mut r) = registry::lock(app) {
+        r.set_video_cooldown_view(account, view);
+    }
+    let _ = views::emit(app);
+}
+
+#[allow(dead_code)]
+pub(crate) fn is_video_cooling(app: &AppHandle, account: &str) -> bool {
+    app.try_state::<BrowserState>()
+        .and_then(|s| {
+            s.video_cooldown
+                .lock()
+                .ok()
+                .map(|st| st.is_cooling(account, registry::now()))
+        })
+        .unwrap_or(false)
+}
+
+#[allow(dead_code)]
+pub(crate) fn earliest_video_recovery(app: &AppHandle, account_ids: &[String]) -> Option<u64> {
+    app.try_state::<BrowserState>().and_then(|s| {
+        s.video_cooldown
+            .lock()
+            .ok()
+            .and_then(|st| st.earliest_recovery(account_ids, registry::now()))
+    })
+}
+
+pub(crate) fn shared_action_id(app: &AppHandle) -> String {
+    registry::lock(app)
+        .ok()
+        .and_then(|r| r.shared_subscription_action_id.clone())
+        .unwrap_or_default()
+}
+
+pub(crate) fn auto_approve_level(app: &AppHandle) -> u8 {
+    registry::lock(app)
+        .map(|r| r.snapshot.settings.auto_approve_level)
+        .unwrap_or(0)
+}
+
+pub(crate) fn append_page_error_diag(root: &std::path::Path, health: &str, code: &str) {
+    use std::io::Write;
+    if !matches!(health, "blocked" | "error") {
+        return;
+    }
+    let safe_code = if code.len() <= 48
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        code
+    } else {
+        "page_error"
+    };
+    let path = root.join("page-error-diag.log");
+    let rotate =
+        std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= 256 * 1024);
+    if rotate {
+        let _ = std::fs::rename(&path, root.join("page-error-diag.log.1"));
+    }
+    let line = format!("{} health={health} code={safe_code}\n", registry::now());
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyRelayStatus {
+    pub active: bool,
+    pub message: String,
+}
+
+/// Configure or stop the in-memory authenticating local proxy relay (password is never persisted or logged).
+#[tauri::command]
+pub async fn proxy_configure_auth(
+    app: AppHandle,
+    webview: tauri::Webview,
+    username: String,
+    password: String,
+) -> Result<ProxyRelayStatus, AppError> {
+    crate::authorize(&webview)?;
+    let state = app.state::<BrowserState>();
+    let mut slot = state
+        .proxy_relay
+        .lock()
+        .map_err(|_| AppError::new("proxy_relay_unavailable", "代理中继锁不可用"))?;
+    if username.trim().is_empty() && password.is_empty() {
+        if let Some(old) = slot.take() {
+            old.stop();
+        }
+        return Ok(ProxyRelayStatus {
+            active: false,
+            message: "已停止本地认证代理中继。".into(),
+        });
+    }
+    let proxy = registry::lock(&app)?.snapshot.settings.proxy.clone();
+    if !proxy.enabled || proxy.host.is_empty() || proxy.port == 0 {
+        return Err(AppError::new(
+            "proxy_not_enabled",
+            "请先在设置中启用全局代理并填写主机与端口。",
+        ));
+    }
+    let scheme = match proxy.scheme.as_str() {
+        "socks5" => proxy_relay::UpstreamScheme::Socks5,
+        "http" | "https" => proxy_relay::UpstreamScheme::Http,
+        _ => {
+            return Err(AppError::new(
+                "proxy_scheme_invalid",
+                "本地认证中继仅支持 HTTP 或 SOCKS5 上游代理。",
+            ));
+        }
+    };
+    if let Some(old) = slot.take() {
+        old.stop();
+    }
+    let handle = proxy_relay::start(proxy_relay::UpstreamConfig {
+        scheme,
+        host: proxy.host,
+        port: proxy.port,
+        username: username.trim().to_owned(),
+        password,
+    })
+    .map_err(|_| AppError::new("proxy_relay_failed", "无法启动本地代理认证中继。"))?;
+    *slot = Some(handle);
+    Ok(ProxyRelayStatus {
+        active: true,
+        message: "本地代理认证中继已启动；新建视图将自动通过该中继连接（凭据仅存内存）。".into(),
+    })
 }
 /// Call from an async Tauri command / worker thread, not a synchronous UI-thread command.
 /// The command wrapper must verify caller WebView label == shell AND local origin.

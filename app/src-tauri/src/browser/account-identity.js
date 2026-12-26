@@ -1,5 +1,5 @@
-// Installed before the page's own scripts on a background probe view only.
-// It records the signed-in account's own display name and avatar from same-origin API answers.
+// Installed before the page's own scripts to record account identity and the
+// subscription Server Action ID from same-origin answers and Turbopack chunks.
 // Chat turns, members, saved accounts and third-party integrations are never inspected,
 // and no credential or message content is read or stored.
 (() => {
@@ -26,7 +26,59 @@
   ]);
   const INTEGRATION_VALUE = /gmail|outlook|imap|smtp|oauth|connector|integration|mcp|calendar|drive|slack|notion|github|discord|telegram|whatsapp|mailbox|mail_account|email_tool/i;
   const CHAT_PATH = /^\/api\/(?:chat|messages|conversations|threads|upload|files)\b/i;
+  const ACTION_RE = /\bcreateServerReference\)?\(\s*["']([a-f0-9]{32,64})["'][^);\r\n]{0,240}?["']fetchSubscriptionAction["']\s*\)/;
   const text = value => (typeof value === 'string' ? value.trim() : '');
+
+  function scanChunkForAction(entry) {
+    try {
+      if (window.__museSubActionId) return;
+      const values = Array.isArray(entry) ? entry : [entry];
+      for (const item of values) {
+        const source = typeof item === 'function' ? Function.prototype.toString.call(item)
+          : typeof item === 'string' ? item : '';
+        if (!source || !source.includes('fetchSubscriptionAction')) continue;
+        const match = source.match(ACTION_RE);
+        if (match && /^[a-f0-9]{32,64}$/.test(match[1])) {
+          window.__museSubActionId = match[1];
+          return;
+        }
+      }
+    } catch (_) { /* Never disturb chunk loading. */ }
+  }
+
+  function hookTurbopackArray(arr) {
+    if (!arr || typeof arr !== 'object' || arr.__museHooked) return;
+    try {
+      Object.defineProperty(arr, '__museHooked', { value: true, configurable: true });
+      if (Array.isArray(arr)) {
+        for (let i = 0; i < Math.min(arr.length, 200); i++) scanChunkForAction(arr[i]);
+      }
+      const origPush = arr.push;
+      if (typeof origPush === 'function') {
+        arr.push = function (...items) {
+          for (const item of items) scanChunkForAction(item);
+          return origPush.apply(this, items);
+        };
+      }
+    } catch (_) { /* Ignore non-extensible globals. */ }
+  }
+
+  try {
+    let currentTb = globalThis.TURBOPACK;
+    if (currentTb) hookTurbopackArray(currentTb);
+    else {
+      Object.defineProperty(globalThis, 'TURBOPACK', {
+        configurable: true,
+        enumerable: true,
+        get() { return currentTb; },
+        set(next) {
+          currentTb = next;
+          if (next) hookTurbopackArray(next);
+        },
+      });
+    }
+  } catch (_) { /* Ignore restricted globals. */ }
+
   function integrationNode(node) {
     if ('provider' in node || 'provider_id' in node || 'providerId' in node || 'connector_id' in node || 'connectorId' in node ||
         'integration_id' in node || 'integrationId' in node || 'oauth_provider' in node || 'oauthProvider' in node ||

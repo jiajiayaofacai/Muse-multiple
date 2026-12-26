@@ -3,6 +3,7 @@ import type { CollaborationGroup, GroupMessagePreview } from '../../contracts/fe
 import type { NativeBridge } from '../bridge/native';
 import { safeError } from '../bridge/native';
 import { escapeHtml as esc } from '../ui/markup';
+import { accountLabel } from './workspace-state';
 
 const id = () => crypto.randomUUID();
 type MentionResult = { accountIds: string[]; invalid: string[] };
@@ -78,12 +79,13 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
     const selected = groups.find(group => group.id === selectedId) ?? null;
     const memberChecks = accounts.map(account => {
       const member = memberIds.has(account.id);
-      return `<div class="group-member-editor"><label><input type="checkbox" name="member" value="${esc(account.id)}" ${member ? 'checked' : ''} ${loading ? 'disabled' : ''}><span>${esc(account.name)}</span></label><input name="role-${esc(account.id)}" aria-label="${esc(account.name)} 的分工" maxlength="120" value="${esc(roles.get(account.id) ?? '')}" placeholder="可选分工：审查、创意、总结" ${loading || !member ? 'disabled' : ''}></div>`;
+      const display = accountLabel(account);
+      return `<div class="group-member-editor"><label><input type="checkbox" name="member" value="${esc(account.id)}" ${member ? 'checked' : ''} ${loading ? 'disabled' : ''}><span>${esc(display)}</span></label><input name="role-${esc(account.id)}" aria-label="${esc(display)} 的分工" maxlength="120" value="${esc(roles.get(account.id) ?? '')}" placeholder="可选分工：审查、创意、总结" ${loading || !member ? 'disabled' : ''}></div>`;
     }).join('');
     const groupOptions = groups.map(group => `<option value="${esc(group.id)}" ${group.id === selectedId ? 'selected' : ''}>${esc(group.name)}</option>`).join('');
     const groupMemberIds = selected?.members.map(member => member.accountId) ?? [...memberIds];
     const recipientHtml = accounts.filter(account => groupMemberIds.includes(account.id)).map(account =>
-      `<label><input type="checkbox" name="recipient" value="${esc(account.id)}" ${recipients.has(account.id) ? 'checked' : ''} ${loading ? 'disabled' : ''}>${esc(account.name)}${roles.get(account.id) ? ` · ${esc(roles.get(account.id)!)}` : ''}</label>`
+      `<label><input type="checkbox" name="recipient" value="${esc(account.id)}" ${recipients.has(account.id) ? 'checked' : ''} ${loading ? 'disabled' : ''}>${esc(accountLabel(account))}${roles.get(account.id) ? ` · ${esc(roles.get(account.id)!)}` : ''}</label>`
     ).join('');
     const previewHtml = previews.map(item => {
       const attempted = deliveryAttempts.get(deliveryKey(item));
@@ -157,7 +159,7 @@ export function createGroupCollaborationPage(host: HTMLElement, bridge: NativeBr
     element.querySelectorAll<HTMLButtonElement>('[data-group-open]').forEach(button => button.addEventListener('click', () => {
       const accountId = button.dataset.groupOpen;
       const account = accounts.find(item => item.id === accountId);
-      if (accountId && account && window.confirm(`切换到「${account.name}」的账号网页？工作台不会自动发送消息。`)) openAccount(accountId);
+      if (accountId && account && window.confirm(`切换到「${accountLabel(account)}」的账号网页？工作台不会自动发送消息。`)) openAccount(accountId);
     }));
   }
   async function deliver(item: GroupMessagePreview): Promise<void> {

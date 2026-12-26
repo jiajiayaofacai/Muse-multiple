@@ -131,7 +131,7 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   finishCheck();
   await expect(status).toContainText('发现新版本');
   await expect(host).toHaveValue('https://proxy-fixture.example.test:7161');
-  await page.getByRole('checkbox', { name: '启用' }).check();
+  await page.getByRole('checkbox', { name: '启用', exact: true }).check();
   const save = page.getByRole('button', { name: '保存设置' });
   await save.click();
   await expect(page.locator('.settings-save-status')).toContainText('已保存');
