@@ -10,21 +10,21 @@ active_epic_id: e17
 active_story_id: e17s01
 git:
   branch: feat/probe-creative-v2
-  hash: 9c4444a
-  hash_basis: branch_base_commit
+  hash: 25022c6
+  hash_basis: latest_product_commit
   remote_product_head: pending-current-branch-push
   remote_verified_at: pending
-  remote_evidence: plan-2026-12-26-started
+  remote_evidence: probe-creative-v2-full-gates-and-account-1-probe-passed
   worktree: app/src-tauri/target/worktrees/probe-creative-v2
   main_worktree: existing-dirty-changes-preserved
   merge_or_publish: pending-pr-target-main
   pr_ci_current_state: pending
 current:
-  status: quota-fallback-panel-exception-and-reauth-races-fixed-synthetic-verified-live-muse-unverified-v0.2.0-candidate-built
-  background_probe: hidden-serial-probe-all; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
-  background_probe_real: f436a3c-session-confirmed-6-of-6; profile-available-5-of-6; quota-available-5-of-6; ok-5-of-6; name-and-avatar-not-individually-verified
+  status: probe-creative-v2-synthetic-gates-and-account-1-redacted-probe-passed-release-candidate-built
+  background_probe: hidden-serial-probe-all-and-single-probe-account; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
+  background_probe_real: 0.3.0-probe-creative-account-1-session-confirmed-workspace-assigned-profile-available-quota-100-plan-free-extra-31B-ok-true; accounts-2-to-6-pending-rotation
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
-  feature_summary: activity-close-guard-pin; per-recipient-delivery; queue-original-task-readonly-recovery; per-task-approval; blank-prewarm; encrypted-non-sensitive-workdata; async-route-lifecycle-guards
+  feature_summary: probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
   singleton_reuse: restored-live-window-only; second-launch-signals-still-running-owner; no-credential-capture-or-replay
