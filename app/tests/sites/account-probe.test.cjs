@@ -104,6 +104,7 @@ async function probe({ mode = 'session', session = defaultSession, sessionError 
     location: { origin, pathname, set href(value) { replies.push(new URL(value)); } },
     document: doc ? {
       get body() { return doc.body; },
+      get title() { return doc.title; },
       get scripts() { return doc.scripts; },
       querySelector: selector => doc.querySelector(selector),
       querySelectorAll: selector => doc.querySelectorAll(selector),
@@ -589,4 +590,47 @@ test('auto-approve script blocks dangerous keywords, history cards, and negative
   assert.deepEqual(clicked, []);
   assert.equal(fn(2), 'enabled');
   assert.deepEqual(clicked, ['btn-allow']);
+});
+
+test('companion status-avatar reads name even when video is unloaded, reads ready media, and falls back to title safely', async t => {
+  const unloadedVideoDoc = page(t, `<div class="group/status-avatar">
+    <div role="button" aria-label="千问"><video></video></div>
+    <div role="button" aria-label="千问"><span>千问</span></div>
+  </div>`);
+  const unloaded = await probe({ mode: 'profile', session: assigned, doc: unloadedVideoDoc });
+  assert.deepEqual(identity(unloaded.wire), { name: '千问', avatar: '' });
+
+  const readyMediaDoc = page(t, `<div class="group/status-avatar">
+    <div role="button" aria-label="千问"><img id="companion-img" data-fixture-src="${face}"></div>
+    <div role="button" aria-label="千问"><span>千问</span></div>
+  </div>`);
+  const ready = await probe({ mode: 'profile', session: assigned, doc: readyMediaDoc });
+  assert.deepEqual(identity(ready.wire), { name: '千问', avatar });
+  assert.deepEqual(ready.drawn, ['companion-img']);
+
+  const titleDoc = page(t, '');
+  titleDoc.title = '聊天 — 千问';
+  const fromTitle = await probe({ mode: 'profile', session: assigned, doc: titleDoc });
+  assert.deepEqual(identity(fromTitle.wire), { name: '千问', avatar: '' });
+
+  const genericTitleDoc = page(t, '');
+  genericTitleDoc.title = '聊天 — Muse';
+  const fromGeneric = await probe({ mode: 'profile', session: assigned, doc: genericTitleDoc });
+  assert.equal(fromGeneric.wire.agentName, '');
+  assert.equal(fromGeneric.wire.detail, 'profile-missing');
+});
+
+test('quota probe parses live Chinese usage panel wording', async t => {
+  const zhPanel = settingsPage(t, { used: null, label: '使用情况' });
+  const section = zhPanel.doc.querySelector('[data-section="usage"]');
+  section.innerHTML = '<h2>使用情况</h2><div role="progressbar" aria-label="免费版"></div><p>免费版</p><p>周限额重置时间：1月2日</p><p>已使用 6%</p><div role="progressbar" aria-label="额外的使用额度"></div><p>额外的使用额度</p><p>从不过期</p><p>已使用 0%（剩余 10 亿个词元）</p>';
+  const res = await probe({ mode: 'quota', doc: zhPanel.doc });
+  assert.equal(res.wire.state, 'available');
+  assert.equal(res.wire.remaining, '94');
+  assert.equal(res.wire.used, '6');
+  assert.equal(res.wire.plan, '免费版');
+  assert.equal(res.wire.reset, '1月2日');
+  assert.equal(res.wire.extraLabel, '1B');
+  assert.equal(res.wire.extraState, 'available');
+  assert.equal(res.wire.extraRemaining, '100');
 });

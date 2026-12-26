@@ -1282,4 +1282,96 @@ describe('累计本机功能导航', () => {
     await settle();
     expect(root.querySelector('.sidebar-folder[data-folder="新速组"] .account-row[data-id="a"]')).not.toBeNull();
   });
+
+  it('侧栏第二行按空格拼接名称、百分比额度与额外额度，无加号或时间', async () => {
+    await mount(true);
+    const email = 'acct-space@example.test';
+    runtime.snapshot = {
+      ...runtime.snapshot!,
+      revision: runtime.snapshot!.revision + 1,
+      accounts: runtime.snapshot!.accounts.map(account => account.id === 'a' ? { ...account, name: '千问', accountIdentifier: email } : account),
+      runtimes: runtime.snapshot!.runtimes.map(item => item.accountId === 'a'
+        ? { ...item, quota: { state: 'available' as const, remainingPercent: 94, checkedAt: Date.now(), safeMessage: null, extraLabel: '1B', weeklyReset: '1月2日' } }
+        : item),
+    };
+    runtime.receive?.(runtime.snapshot);
+    const row = root.querySelector<HTMLElement>('.account-row[data-id="a"]')!;
+    expect(row.querySelector('.account-identifier')?.textContent).toBe(email);
+    const detail = row.querySelector<HTMLElement>('.account-detail')!;
+    expect(detail.textContent).toBe('千问 94% 1B');
+    expect(row.getAttribute('title')).toBe(`${email} · 千问 94% 1B`);
+    expect(detail.textContent).not.toContain('+');
+    expect(detail.textContent).not.toContain('1月2日');
+  });
+
+  it('编辑账号弹窗打开期间收到探测快照时自动更新未手动修改的名称，已编辑则不覆盖', async () => {
+    await mount(true);
+    const email = 'probe-sync@example.test';
+    runtime.snapshot = {
+      ...runtime.snapshot!,
+      revision: runtime.snapshot!.revision + 1,
+      accounts: runtime.snapshot!.accounts.map(account => account.id === 'a' ? { ...account, name: '', accountIdentifier: email } : account),
+    };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '.account-menu-trigger[data-id="a"]');
+    click(root, '#account-menu [data-action="edit-account"]');
+    await settle();
+    const nameInput = root.querySelector<HTMLInputElement>('#dialog-input')!;
+    expect(nameInput.value).toBe('');
+
+    runtime.snapshot = {
+      ...runtime.snapshot!,
+      revision: runtime.snapshot!.revision + 1,
+      accounts: runtime.snapshot!.accounts.map(account => account.id === 'a' ? { ...account, name: '千问', accountIdentifier: email } : account),
+    };
+    runtime.receive?.(runtime.snapshot);
+    expect(nameInput.value).toBe('千问');
+
+    nameInput.value = '手动名称';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    runtime.snapshot = {
+      ...runtime.snapshot!,
+      revision: runtime.snapshot!.revision + 1,
+      accounts: runtime.snapshot!.accounts.map(account => account.id === 'a' ? { ...account, name: '新伴侣名', accountIdentifier: email } : account),
+    };
+    runtime.receive?.(runtime.snapshot);
+    expect(nameInput.value).toBe('手动名称');
+  });
+
+  it('批量巡检已打开账号执行完整三项探测，刷新全部额度仅探测额度', async () => {
+    await mount(true);
+    const snapshot = { ...baseSnapshot(), revision: runtime.snapshot!.revision + 1 };
+    snapshot.accounts.push({ id: 'c', name: 'C', note: '', lastUsedAt: 0 });
+    snapshot.tabs = [
+      { id: 'tab-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: 'tab-b', accountId: 'b', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false },
+    ];
+    snapshot.runtimes = [
+      { accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'tab-a', protectionReasons: [] },
+      { accountId: 'b', lifecycle: 'background', sessionStatus: 'unknown', activeTabId: 'tab-b', protectionReasons: [] },
+      { accountId: 'c', lifecycle: 'sleeping', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] },
+    ];
+    runtime.snapshot = snapshot;
+    runtime.receive?.(snapshot);
+    click(root, '.top-actions [data-action="dashboard"]');
+    await settle();
+    click(root, '[data-action="batch-probe-accounts"]');
+    await vi.waitFor(() => expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('批量巡检完成'));
+    expect(runtime.actions).toEqual([
+      { type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' },
+      { type: 'detectAccountProfile', accountId: 'a', tabId: 'tab-a' },
+      { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
+      { type: 'checkAccountSession', accountId: 'b', tabId: 'tab-b' },
+      { type: 'detectAccountProfile', accountId: 'b', tabId: 'tab-b' },
+      { type: 'refreshQuota', accountId: 'b', tabId: 'tab-b' },
+    ]);
+
+    runtime.actions.length = 0;
+    click(root, '[data-action="refresh-all-quotas"]');
+    await vi.waitFor(() => expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('额度刷新完成'));
+    expect(runtime.actions).toEqual([
+      { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
+      { type: 'refreshQuota', accountId: 'b', tabId: 'tab-b' },
+    ]);
+  });
 });

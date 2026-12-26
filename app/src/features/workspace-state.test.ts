@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, formatQuotaDisplay, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
 
 const snapshot = (revision: number): WorkspaceSnapshot => ({
   revision, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -275,8 +275,10 @@ describe('五态健康度、视频冷却与双层额度摘要', () => {
     expect(quotaBalance({ state: 'available', remainingPercent: 50, checkedAt: now, safeMessage: null, stale: true }, now)).toBe('已过期');
     const card = quotaCardSummary(state.runtimes[0].quota, now);
     expect(card.primary).toBe('80%');
-    expect(card.secondary).toContain('+31B');
-    expect(card.secondary).toContain('12月28日重置');
+    expect(card.secondary).toBe('31B');
+    expect(formatQuotaDisplay(state.runtimes[0].quota, now)).toBe('80% 31B');
+    expect(formatQuotaDisplay(state.runtimes[1].quota, now)).toBe('低余量');
+    expect(formatQuotaDisplay({ state: 'available', remainingPercent: 50, checkedAt: now, safeMessage: null, stale: true, extraLabel: '31B' }, now)).toBe('已过期');
     expect(videoReadyAccounts(state, now).map(a => a.id)).toEqual(['a', 'b', 'c']);
     expect(poolQuotaSummary(state, now)).toEqual({ total: 6, ready: 3, cooling: 1, hibernated: 1, avgRemaining: 80 });
   });

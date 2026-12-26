@@ -121,17 +121,43 @@ describe('仪表盘额度状态', () => {
     expect(html).toContain('未打开或休眠账号不会自动打开或唤醒');
   });
 
-  it('明确区分已知余量与过期额度', () => {
+  it('明确区分已知余量与过期额度，不加余量前缀或时间', () => {
     const fresh: WorkspaceSnapshot = {
       ...accountStatusSnapshot,
       runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: Date.now(), safeMessage: null } }],
+    };
+    const withExtra: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 80, checkedAt: Date.now(), safeMessage: null, extraLabel: '31B', weeklyReset: '12月28日' } }],
     };
     const stale: WorkspaceSnapshot = {
       ...accountStatusSnapshot,
       runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: 1, safeMessage: null } }],
     };
-    expect(dashboardPage(fresh)).toContain('余量 42%');
+    const freshHtml = dashboardPage(fresh);
+    expect(freshHtml).toContain('<td>42%</td>');
+    expect(freshHtml).not.toContain('余量 42%');
+    const extraHtml = dashboardPage(withExtra);
+    expect(extraHtml).toContain('<td>80% 31B</td>');
+    expect(extraHtml).not.toContain('+31B');
+    expect(extraHtml).not.toContain('12月28日');
     expect(dashboardPage(stale)).toContain('已过期');
+  });
+
+  it('批量巡检与刷新全部额度区分状态文案和按钮标题', () => {
+    const withReadyTab: WorkspaceSnapshot = {
+      ...accountStatusSnapshot,
+      tabs: [{ id: 'tab-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false }],
+      runtimes: [{ ...accountStatusSnapshot.runtimes[0], activeTabId: 'tab-a', lifecycle: 'active' }],
+    };
+    const probing = dashboardPage(withReadyTab, true, { mode: 'probe', completed: 1, total: 2, failed: 0, done: false });
+    expect(probing).toContain('巡检中 1/2');
+    expect(probing).toContain('正在批量巡检已打开账号：1/2 个账号已处理。');
+    const probed = dashboardPage(withReadyTab, true, { mode: 'probe', completed: 2, total: 2, failed: 1, done: true });
+    expect(probed).toContain('批量巡检完成：1/2 个账号，1 个结果失败。');
+    const refreshing = dashboardPage(withReadyTab, true, { mode: 'quota', completed: 1, total: 2, failed: 0, done: false });
+    expect(refreshing).toContain('发起中 1/2');
+    expect(refreshing).toContain('正在刷新额度并等待页面回执：1/2 个账号已处理。');
   });
 });
 

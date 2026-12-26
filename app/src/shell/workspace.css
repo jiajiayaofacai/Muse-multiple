@@ -73,10 +73,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .account-probe-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-identifier, .recent-identifier { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-copy > .account-identifier { font-size: 12px; }
-.account-detail { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-top: 3px; }
+.account-detail { display: flex; align-items: baseline; gap: 4px; min-width: 0; margin-top: 3px; }
 .account-detail > * { min-width: 0; }
 .account-copy > .account-detail > .account-name { color: var(--muted); font-size: 11px; }
 .account-copy > .account-detail > .account-probe-summary { font-size: 10px; }
+.account-copy > .account-detail > .account-quota-extra { font-size: 10px; white-space: nowrap; }
 .recent-identifier, .overview-account small { display: block; color: var(--muted); font-size: 11px; }
 .account-feedback { padding: 8px 22px; color: var(--ink); background: var(--soft); overflow-wrap: anywhere; }
 .current-label { color: var(--accent); font-size: 9px; white-space: nowrap; }

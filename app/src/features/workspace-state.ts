@@ -190,12 +190,11 @@ export function quotaCardSummary(quota: AccountQuotaDto | null | undefined, now 
     : quota.quotaTier === 'normal' ? '正常'
     : '未知';
   const secondaryParts: string[] = [];
-  if (quota.extraLabel) secondaryParts.push(`+${quota.extraLabel}`);
-  if (quota.weeklyReset) secondaryParts.push(`${quota.weeklyReset}重置`);
+  if (quota.extraLabel) secondaryParts.push(quota.extraLabel);
   if (stale && quota.state !== 'checking') secondaryParts.push('缓存');
   return {
     primary,
-    secondary: secondaryParts.join(' · '),
+    secondary: secondaryParts.join(' '),
     tier: quota.quotaTier ?? 'unknown',
     stale,
     remainingPercent: quota.remainingPercent,
@@ -204,6 +203,14 @@ export function quotaCardSummary(quota: AccountQuotaDto | null | undefined, now 
     weeklyReset: quota.weeklyReset ?? null,
     planLabel: quota.planLabel ?? null,
   };
+}
+
+export function formatQuotaDisplay(quota: AccountQuotaDto | null | undefined, now = Date.now()): string {
+  const balance = quotaBalance(quota, now);
+  if (/^(?:\d+%|无限|低余量|正常)$/.test(balance) && quota?.extraLabel) {
+    return `${balance} ${quota.extraLabel}`;
+  }
+  return balance;
 }
 
 export function videoReadyAccounts(snapshot: WorkspaceSnapshot | null, now = Date.now()): AccountDto[] {
