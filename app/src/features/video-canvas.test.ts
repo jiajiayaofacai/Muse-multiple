@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VideoCanvasDocument, VideoCanvasNode } from '../../contracts/feature-expansion';
 import type { NativeBridge } from '../bridge/native';
-import { createVideoCanvas, isValidVideoCanvasDocument } from './video-canvas';
+import { collectUpstreamNodes, createVideoCanvas, isValidVideoCanvasDocument, migrateCanvasDocument } from './video-canvas';
 
 const uid = (number: number) => `10000000-0000-4000-8000-${number.toString(16).padStart(12, '0')}`;
 const node = (number: number, kind: VideoCanvasNode['kind'] = 'text'): VideoCanvasNode => ({
@@ -41,6 +41,29 @@ describe('本机视频画布文档边界', () => {
     expect(isValidVideoCanvasDocument(documentWith({ id: 'not-a-uuid' }))).toBe(false);
     expect(isValidVideoCanvasDocument(documentWith({ nodes: [{ ...node(2, 'video'), mediaUrl: 'https://example.invalid/video.mp4' }] }))).toBe(false);
     expect(isValidVideoCanvasDocument(documentWith({ nodes: [{ ...node(2, 'video'), taskId: '../task' }] }))).toBe(false);
+  });
+
+  it('支持 v1 文档无损迁移到 v2，并接受 image/webp/jpeg/png data URL', () => {
+    const v1 = documentWith({ version: 1, nodes: [node(2, 'text'), { ...node(3, 'image'), assetId: uid(4) }, { ...node(5, 'video'), mediaUrl: 'data:image/png;base64,AAAA' }] });
+    expect(isValidVideoCanvasDocument(v1)).toBe(true);
+    const v2 = migrateCanvasDocument(v1);
+    expect(v2.version).toBe(2);
+    expect(v2.nodes[1].mode).toBe('image');
+    expect(v2.nodes[2].mode).toBe('video');
+    expect(isValidVideoCanvasDocument(v2)).toBe(true);
+  });
+
+  it('DAG 上游聚合收集连接的文字与媒体节点', () => {
+    const t = { ...node(2, 'text'), text: '镜头背景' };
+    const img1 = { ...node(3, 'image'), assetId: uid(10) };
+    const target = { ...node(4, 'image'), assetId: uid(11) };
+    const doc = documentWith({
+      nodes: [t, img1, target],
+      links: [{ from: t.id, to: target.id }, { from: img1.id, to: target.id }],
+    });
+    const upstream = collectUpstreamNodes(doc, target.id);
+    expect(upstream.textNodes.map(n => n.id)).toEqual([t.id]);
+    expect(upstream.mediaNodes.map(n => n.id)).toEqual([target.id, img1.id]);
   });
 
   it('本机 IndexedDB 不可用时禁用生成并保持原生任务未调用', async () => {
