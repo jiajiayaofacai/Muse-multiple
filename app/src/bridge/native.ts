@@ -10,6 +10,9 @@ import type { WorkdataAccountMappingDto, WorkdataDeviceSummaryDto, WorkdataImpor
 export type AuditOutcome = 'requested' | 'started' | 'succeeded' | 'failed' | 'unknown';
 export interface AuditRecord { sequence: number; timestamp: number; action: string; outcome: AuditOutcome; errorCode?: string | null; accountIndex?: number | null }
 export interface AuditSnapshot { available: boolean; records: AuditRecord[] }
+export interface CookieImportResult { importedCount: number; domains: string[]; hasHatchSess: boolean }
+export interface CredentialExportResult { cookieCount: number; payload: string }
+export interface ProxyRelayStatus { active: boolean; message: string }
 
 export class NativeBridge {
   readonly available = isTauri();
@@ -148,6 +151,18 @@ export class NativeBridge {
   }
   commitWorkdataImport(previewId: string): Promise<void> {
     return this.auditedInvoke('feature:workdata-import-commit', 'workdata_import_commit', { previewId, confirmed: true });
+  }
+  importCookies(accountId: string, rawCookies: string, confirmed: boolean): Promise<CookieImportResult> {
+    return this.auditedInvoke('feature:cookie-import', 'account_import_cookies', { accountId, rawCookies, confirmed });
+  }
+  exportEncryptedCredentials(accountId: string, password: string): Promise<CredentialExportResult> {
+    return this.auditedInvoke('feature:credential-export', 'credential_export_encrypted', { accountId, password });
+  }
+  importEncryptedCredentials(accountId: string, payload: string, password: string, confirmed: boolean): Promise<CookieImportResult> {
+    return this.auditedInvoke('feature:credential-import', 'credential_import_encrypted', { accountId, payload, password, confirmed });
+  }
+  configureProxyAuth(username: string, password: string): Promise<ProxyRelayStatus> {
+    return this.auditedInvoke('feature:proxy-auth-configure', 'proxy_configure_auth', { username, password });
   }
 
   dispose(): void {

@@ -1,7 +1,8 @@
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaRefreshTargets } from '../features/workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, videoCooldownActive } from '../features/workspace-state';
+import { createProbeScheduler } from '../features/probe-scheduler';
 import { accountAvatar, dashboardPage, homePage, settingsPage } from '../features/pages';
 import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
@@ -49,6 +50,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let checkingUpdates = false;
   let creativeExpanded = false;
   let localToolsExpanded = false;
+  let hibernatedExpanded = false;
   let dashboardQuotaRefresh: { completed: number; total: number; failed: number; done: boolean } | null = null;
 
   root.innerHTML = `<div class="workspace-shell">
@@ -135,6 +137,21 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const errorBanner = find('.error-banner');
   const layout = new NativeLayout(slot, bounds => bridge.layout(bounds), showLayoutError);
   const accountMenu = attachAccountMenu(sidebar, id => accountMenuModel(snapshot, id));
+  const probeScheduler = createProbeScheduler({
+    getSnapshot: () => snapshot,
+    async runQuota(accountId, tabId) {
+      if (!ready || busy || disposed) return;
+      await perform({ type: 'refreshQuota', accountId, tabId });
+      await waitForProbeResult(accountId, tabId, 'quota');
+      await recordProbeResult(accountId, 'quota');
+    },
+    async runSession(accountId, tabId) {
+      if (!ready || busy || disposed) return;
+      await perform({ type: 'checkAccountSession', accountId, tabId });
+      await waitForProbeResult(accountId, tabId, 'session');
+      await recordProbeResult(accountId, 'session');
+    },
+  });
 
   function accountFeedback(message = ''): void {
     const feedback = find('.account-feedback');
@@ -207,6 +224,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     snapshot = next;
     if (probeFeedbackId) accountFeedback(accountProbeMessage(snapshot, probeFeedbackId) ?? '');
     localQueuePage.update(snapshot);
+    probeScheduler.update(snapshot);
     if (selectedAccountId && !snapshot.accounts.some(account => account.id === selectedAccountId)) {
       selectedAccountId = null;
       route = 'home';
@@ -219,7 +237,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
 
   function accountRowsMarkup(): string {
     const selected = route === 'account' ? selectedAccountId : null;
-    const accounts = snapshot?.accounts ?? [];
+    const accounts = (snapshot?.accounts ?? []).filter(account => !account.hibernated);
     const search = accountSearch.trim().toLocaleLowerCase();
     const visibleAccounts = (accountsExpanded ? accounts : accounts.filter(account => account.id === selected))
       .slice()
@@ -232,16 +250,25 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
       const { quota, museProfile } = runtime ?? {};
       const balance = quota && ['available', 'depleted', 'unlimited'].includes(quota.state) ? quotaBalance(quota) : '';
-      const summary = /^(?:\d+%|无限)$/.test(balance) ? balance : '';
+      const summary = /^(?:\d+%|无限|低余量|正常)$/.test(balance) ? balance : '';
+      const extraLabel = summary && quotaCardSummary(quota).extraLabel ? `+${quotaCardSummary(quota).extraLabel}` : '';
+      const presence = accountPresence(account, runtime, snapshot?.activeAccountId ?? null);
+      const cooling = videoCooldownActive(runtime);
       const identifier = displayAccountIdentifier(account);
       const storedName = account.name.trim();
       const rowIdentifier = identifier || storedName;
       const name = storedName === rowIdentifier ? '' : storedName;
       const label = esc(accountLabel(account));
-      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, name, summary].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        ${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}</span></span></button>
+      return `<div class="account-item"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, name, summary, extraLabel].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
+        <span class="avatar-wrap">${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${name ? `<span class="account-name">${esc(name)}</span>` : ''}${summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : ''}${extraLabel ? `<small class="account-quota-extra">${esc(extraLabel)}</small>` : ''}</span></span></button>
         <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
     }).join('')}${accounts.length && !visibleAccounts.length ? '<p class="sidebar-empty">没有匹配的账号</p>' : ''}${!accounts.length ? `<p class="sidebar-empty">${snapshot ? '尚无账号档案' : '等待原生连接'}</p>` : ''}`;
+  }
+
+  function hibernatedGroupMarkup(): string {
+    const hibernated = (snapshot?.accounts ?? []).filter(account => account.hibernated);
+    if (!hibernated.length) return '';
+    return `<div class="hibernated-group"><button class="group-toggle" data-action="toggle-hibernated" aria-expanded="${hibernatedExpanded}" aria-controls="hibernated-list"><span class="group-chevron ${hibernatedExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">休眠组</span><span class="nav-count">${hibernated.length}</span></button><div id="hibernated-list" class="hibernated-list" ${hibernatedExpanded ? '' : 'hidden'}>${hibernated.map(account => `<div class="hibernated-row"><span>${esc(accountLabel(account))}</span><button type="button" class="text-button" data-action="unhibernate-account" data-id="${esc(account.id)}" ${ready ? '' : 'disabled'}>唤醒</button></div>`).join('')}</div></div>`;
   }
 
   function renderSidebar(): void {
@@ -251,7 +278,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     sidebar.innerHTML = `<button class="nav-button ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
       <div class="account-group"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button>
       ${accounts.length ? `<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索…" value="${esc(accountSearch)}">` : ''}
-      <div id="account-list" class="accounts">${accountRowsMarkup()}</div></div>
+      <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
       <button class="nav-button add-nav" data-action="add-account" title="添加 Muse 账号${ready ? '' : '（需连接原生运行时）'}" ${ready ? '' : 'disabled'}>${icon('plus')}<span class="nav-label">添加 Muse 账号</span></button>
       <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
       <button class="nav-button ${route === 'groups' ? 'active' : ''}" data-action="groups" aria-current="${route === 'groups' ? 'page' : 'false'}" title="共享知识与角色">${icon('groups')}<span class="nav-label">协作组</span></button>
@@ -540,12 +567,59 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       for (const target of targets) {
         const sent = await perform({ type: 'refreshQuota', ...target });
         await waitForProbeResult(target.accountId, target.tabId, 'quota');
+        await recordProbeResult(target.accountId, 'quota');
         dashboardQuotaRefresh.completed++;
         if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh.failed++;
         if (!disposed) render();
       }
       dashboardQuotaRefresh.done = true;
       if (!disposed) render();
+      return;
+    }
+    if (action === 'batch-probe-accounts') {
+      if (!ready || (dashboardQuotaRefresh && !dashboardQuotaRefresh.done)) return;
+      const targets = quotaRefreshTargets(snapshot);
+      if (!targets.length) return;
+      dashboardQuotaRefresh = { completed: 0, total: targets.length, failed: 0, done: false };
+      render();
+      for (const target of targets) {
+        await perform({ type: 'checkAccountSession', ...target });
+        await waitForProbeResult(target.accountId, target.tabId, 'session');
+        await recordProbeResult(target.accountId, 'session');
+        const sent = await perform({ type: 'refreshQuota', ...target });
+        await waitForProbeResult(target.accountId, target.tabId, 'quota');
+        await recordProbeResult(target.accountId, 'quota');
+        dashboardQuotaRefresh.completed++;
+        if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh.failed++;
+        if (!disposed) render();
+      }
+      dashboardQuotaRefresh.done = true;
+      if (!disposed) render();
+      return;
+    }
+    if (action === 'toggle-hibernated') { hibernatedExpanded = !hibernatedExpanded; renderSidebar(); return; }
+    if (action === 'unhibernate-account' && button.dataset.id) {
+      await perform({ type: 'setAccountHibernated', accountId: button.dataset.id, hibernated: false });
+      return;
+    }
+    if (action === 'clear-video-cooldown' && button.dataset.id) {
+      await perform({ type: 'clearVideoCooldown', accountId: button.dataset.id });
+      return;
+    }
+    if (action === 'configure-proxy-auth') {
+      const form = page.querySelector<HTMLFormElement>('.settings-form');
+      if (!form) return;
+      const user = (form.elements.namedItem('proxyAuthUser') as HTMLInputElement).value;
+      const passInput = form.elements.namedItem('proxyAuthPass') as HTMLInputElement;
+      const pass = passInput.value;
+      try {
+        const res = await bridge.configureProxyAuth(user, pass);
+        passInput.value = '';
+        const statusEl = page.querySelector('.settings-save-status');
+        if (statusEl) statusEl.textContent = res.message;
+      } catch (error) {
+        showError(error);
+      }
       return;
     }
     if (action === 'select-account') return selectAccount(button.dataset.id ?? '');
@@ -565,6 +639,72 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (action === 'prewarm-account') { await perform({ type: 'prewarmAccount', accountId: id }); return; }
       if (action === 'keep-account-awake') {
         await perform({ type: 'setKeepAwake', accountId: id, enabled: !model.runtime?.protectionReasons.includes('manual') });
+        return;
+      }
+      if (action === 'sync-muse-profile' && model.tab && isReadyMuseTab(model.tab)) {
+        await perform({ type: 'syncMuseProfile', accountId: id, tabId: model.tab.id });
+        await waitForProbeResult(id, model.tab.id, 'profile');
+        await recordProbeResult(id, 'profile');
+        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
+        return;
+      }
+      if (action === 'wake-account-vm' && model.tab && isReadyMuseTab(model.tab)) {
+        await perform({ type: 'wakeAccountVm', accountId: id, tabId: model.tab.id });
+        await waitForProbeResult(id, model.tab.id, 'session');
+        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
+        return;
+      }
+      if (action === 'onetap-renewal' && model.tab && isReadyMuseTab(model.tab)) {
+        await perform({ type: 'triggerOneTapRenewal', accountId: id, tabId: model.tab.id });
+        await waitForProbeResult(id, model.tab.id, 'session');
+        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
+        return;
+      }
+      if (action === 'clear-video-cooldown') {
+        await perform({ type: 'clearVideoCooldown', accountId: id });
+        return;
+      }
+      if (action === 'toggle-hibernate') {
+        const nextHibernated = !model.account.hibernated;
+        if (nextHibernated && !window.confirm(`将「${model.label}」移入休眠组会关闭其全部标签（登录资料保留）。继续？`)) return;
+        await perform({ type: 'setAccountHibernated', accountId: id, hibernated: nextHibernated });
+        return;
+      }
+      if (action === 'import-cookies') {
+        const raw = window.prompt(`为账号「${model.label}」粘贴 Cookie（JSON / Netscape / Cookie Header，必须含 hatch_sess）：`);
+        if (!raw || !raw.trim()) return;
+        if (!window.confirm('确认仅向此账号导入 .muse.ai / .meta.com Cookie？导入后页面将刷新。')) return;
+        try {
+          const res = await bridge.importCookies(id, raw, true);
+          accountFeedback(`已导入 ${res.importedCount} 条 Cookie（域：${res.domains.join(', ')}）。`);
+        } catch (error) { showError(error); }
+        return;
+      }
+      if (action === 'export-musecred') {
+        const password = window.prompt('请输入至少 8 位加密口令以导出 .musecred 备份（PBKDF2 + AES-256-GCM）：');
+        if (!password) return;
+        try {
+          const res = await bridge.exportEncryptedCredentials(id, password);
+          const url = URL.createObjectURL(new Blob([res.payload], { type: 'application/json' }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `muse-account-${id.slice(0, 8)}.musecred`;
+          link.click();
+          URL.revokeObjectURL(url);
+          accountFeedback(`已导出 ${res.cookieCount} 条加密 Cookie 凭据。`);
+        } catch (error) { showError(error); }
+        return;
+      }
+      if (action === 'import-musecred') {
+        const payload = window.prompt('请粘贴 .musecred 加密凭据内容：');
+        if (!payload) return;
+        const password = window.prompt('请输入解密口令：');
+        if (!password) return;
+        if (!window.confirm(`确认解密并导入凭据到账号「${model.label}」？`)) return;
+        try {
+          const res = await bridge.importEncryptedCredentials(id, payload, password, true);
+          accountFeedback(`已解密并导入 ${res.importedCount} 条 Cookie。`);
+        } catch (error) { showError(error); }
         return;
       }
       if (action === 'refresh-account' && model.tab) {
@@ -722,6 +862,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         autoSleepMinutes: Number(field('autoSleepMinutes').value),
         downloadDirectory,
         proxy: parsedProxy?.ok ? { ...parsedProxy.value, enabled: proxyEnabled } : { enabled: false, scheme, host: '', port: 0 },
+        quotaPollMinutes: Number(field('quotaPollMinutes').value) as NonNullable<SettingsDto['quotaPollMinutes']>,
+        sessionKeepAliveHours: Number(field('sessionKeepAliveHours').value) as NonNullable<SettingsDto['sessionKeepAliveHours']>,
+        isolateSameProxyKeepAlive: (form.elements.namedItem('isolateSameProxyKeepAlive') as HTMLInputElement).checked,
+        autoApproveLevel: Number(field('autoApproveLevel').value) as NonNullable<SettingsDto['autoApproveLevel']>,
+        oneTapRenewalEnabled: (form.elements.namedItem('oneTapRenewalEnabled') as HTMLInputElement).checked,
+        videoQuotaAutoFailover: (form.elements.namedItem('videoQuotaAutoFailover') as HTMLInputElement).checked,
       };
       if (await perform({ type: 'updateSettings', settings, chooseFolder })) {
         find('.settings-save-status').textContent = chooseFolder ? '下载位置已更新。' : '设置已保存到本机。';
@@ -867,6 +1013,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     systemTheme?.removeEventListener('change', systemThemeChanged);
     layout.dispose();
     accountMenu.dispose();
+    probeScheduler.dispose();
     studio.dispose();
     videoCanvas.dispose();
     groupsPage.dispose();

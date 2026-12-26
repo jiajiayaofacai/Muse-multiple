@@ -1,5 +1,6 @@
 import type { AccountDto } from '../../contracts/workspace';
 import { escapeHtml as esc } from '../ui/markup';
+import { accountLabel } from './workspace-state';
 import './account-organizer.css';
 
 export interface AccountOrganization {
@@ -129,7 +130,7 @@ export function createAccountOrganizer(
       });
     list.innerHTML = visible.length ? visible.map(account => {
       const entry = entries.get(account.id) ?? fromAccount(account, 0);
-      return `<article class="account-organizer-row" data-account-id="${esc(account.id)}"><div class="account-organizer-identity"><strong>${esc(account.name)}</strong><small>${esc(account.note)}</small></div><label>标签<input data-org-tags value="${esc(entry.tags.join(', '))}" maxlength="700" ${busy || !loaded ? 'disabled' : ''}></label><label>分组<input data-org-group value="${esc(entry.groupName ?? '')}" maxlength="64" ${busy || !loaded ? 'disabled' : ''}></label><label class="account-organizer-pin"><input type="checkbox" data-org-pinned ${entry.pinned ? 'checked' : ''} ${busy || !loaded ? 'disabled' : ''}>置顶</label><label>顺序<input type="number" data-org-order min="0" max="100000" value="${entry.sortOrder}" ${busy || !loaded ? 'disabled' : ''}></label><button type="button" data-org-activate="${esc(account.id)}" ${busy ? 'disabled' : ''}>打开账号</button></article>`;
+      return `<article class="account-organizer-row" data-account-id="${esc(account.id)}"><div class="account-organizer-identity"><strong>${esc(accountLabel(account))}</strong><small>${esc(account.note)}</small></div><label>标签<input data-org-tags value="${esc(entry.tags.join(', '))}" maxlength="700" ${busy || !loaded ? 'disabled' : ''}></label><label>分组<input data-org-group value="${esc(entry.groupName ?? '')}" maxlength="64" ${busy || !loaded ? 'disabled' : ''}></label><label class="account-organizer-pin"><input type="checkbox" data-org-pinned ${entry.pinned ? 'checked' : ''} ${busy || !loaded ? 'disabled' : ''}>置顶</label><label>顺序<input type="number" data-org-order min="0" max="100000" value="${entry.sortOrder}" ${busy || !loaded ? 'disabled' : ''}></label><button type="button" data-org-activate="${esc(account.id)}" ${busy ? 'disabled' : ''}>打开账号</button></article>`;
     }).join('') : '<p class="account-organizer-empty">没有匹配的账号。</p>';
     saveButton.disabled = busy || !loaded || !accounts.length;
     exportButton.disabled = busy || !loaded || !accounts.length;

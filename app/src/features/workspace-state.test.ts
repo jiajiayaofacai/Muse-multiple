@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountProbeMessage, displayAccountIdentifier, navigationUrl, acceptSnapshot, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
 
 const snapshot = (revision: number): WorkspaceSnapshot => ({
   revision, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -235,5 +235,49 @@ describe('批量额度刷新目标', () => {
       { accountId: 'a', tabId: 'ready-a' },
       { accountId: 'b', tabId: 'ready-b' },
     ]);
+  });
+});
+
+describe('五态健康度、视频冷却与双层额度摘要', () => {
+  it('区分 active/ready/checking/warning/reauth/hibernated 并计算视频可用池', () => {
+    const now = Date.now();
+    const state = snapshot(1);
+    const baseAcc = { note: '', lastUsedAt: 0 };
+    state.accounts = [
+      { id: 'a', name: 'A', ...baseAcc },
+      { id: 'b', name: 'B', ...baseAcc },
+      { id: 'c', name: 'C', ...baseAcc },
+      { id: 'd', name: 'D', ...baseAcc },
+      { id: 'e', name: 'E', ...baseAcc },
+      { id: 'f', name: 'F', ...baseAcc, hibernated: true },
+    ];
+    state.activeAccountId = 'a';
+    state.runtimes = [
+      { accountId: 'a', lifecycle: 'active', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'available', remainingPercent: 80, checkedAt: now, safeMessage: null, extraLabel: '31B', weeklyReset: '12月28日' } },
+      { accountId: 'b', lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'available', remainingPercent: null, checkedAt: now, safeMessage: null, quotaTier: 'low' } },
+      { accountId: 'c', lifecycle: 'background', sessionStatus: 'checking', activeTabId: null, protectionReasons: [], quota: { state: 'available', remainingPercent: null, checkedAt: now, safeMessage: null, quotaTier: 'normal' } },
+      { accountId: 'd', lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], videoCooldown: { active: true, until: now + 3 * 3_600_000, reason: 'limit', kind: 'rolling24h', count24h: 2 } },
+      { accountId: 'e', lifecycle: 'background', sessionStatus: 'reauthRequired', activeTabId: null, protectionReasons: [], pageHealth: 'blocked' },
+      { accountId: 'f', lifecycle: 'sleeping', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] },
+    ];
+    expect(accountPresence(state.accounts[0], state.runtimes[0], 'a', now).kind).toBe('active');
+    expect(accountPresence(state.accounts[1], state.runtimes[1], 'a', now).kind).toBe('ready');
+    expect(accountPresence(state.accounts[2], state.runtimes[2], 'a', now).kind).toBe('checking');
+    expect(accountPresence(state.accounts[3], state.runtimes[3], 'a', now).kind).toBe('warning');
+    expect(accountPresence(state.accounts[4], state.runtimes[4], 'a', now).kind).toBe('reauth');
+    expect(accountPresence(state.accounts[5], state.runtimes[5], 'a', now).kind).toBe('hibernated');
+    expect(videoCooldownActive(state.runtimes[3], now)).toBe(true);
+    expect(videoCooldownLabel(state.runtimes[3], now)).toContain('24h 冷却');
+    expect(videoCooldownLabel({ ...state.runtimes[3], videoCooldown: { active: true, until: now + 2 * 86_400_000, reason: null, kind: 'weekly', count24h: 0 } }, now)).toContain('周限冷却');
+    expect(videoCooldownLabel({ ...state.runtimes[3], videoCooldown: { active: true, until: now + 30 * 60_000, reason: null, kind: 'region', count24h: 0 } }, now)).toContain('地区冷却');
+    expect(quotaBalance(state.runtimes[1].quota, now)).toBe('低余量');
+    expect(quotaBalance(state.runtimes[2].quota, now)).toBe('正常');
+    expect(quotaBalance({ state: 'available', remainingPercent: 50, checkedAt: now, safeMessage: null, stale: true }, now)).toBe('已过期');
+    const card = quotaCardSummary(state.runtimes[0].quota, now);
+    expect(card.primary).toBe('80%');
+    expect(card.secondary).toContain('+31B');
+    expect(card.secondary).toContain('12月28日重置');
+    expect(videoReadyAccounts(state, now).map(a => a.id)).toEqual(['a', 'b', 'c']);
+    expect(poolQuotaSummary(state, now)).toEqual({ total: 6, ready: 3, cooling: 1, hibernated: 1, avgRemaining: 80 });
   });
 });

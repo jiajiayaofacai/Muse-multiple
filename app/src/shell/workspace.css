@@ -294,7 +294,7 @@ td { padding: 17px 20px; border-top: 1px solid var(--line); overflow-wrap: anywh
 .account-menu-trigger .icon { width: 14px; height: 14px; }
 .account-menu-trigger:hover, .account-menu-trigger:focus-visible { opacity: 1; }
 /* The menu lives inside the sidebar; its offset is anchored to the invoking account row. */
-.account-menu { position: absolute; z-index: 20; left: 12px; right: 12px; display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: 0 10px 30px #25385b2b; }
+.account-menu { position: absolute; z-index: 20; left: 12px; right: 12px; max-height: min(280px, calc(100% - 290px)); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: 0 10px 30px #25385b2b; }
 .account-menu[hidden] { display: none; }
 .account-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 9px; text-align: left; font-size: 11px; }
 .account-menu button small { font-size: 9px; color: var(--muted); }
@@ -448,6 +448,22 @@ td { padding: 17px 20px; border-top: 1px solid var(--line); overflow-wrap: anywh
 .workspace-shell .video-canvas-page .canvas-grid { background-image: radial-gradient(var(--line) 1px, transparent 1px); }
 .workspace-shell .video-canvas-page .canvas-node { color: var(--ink); background: var(--surface); border-color: var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
 .workspace-shell .video-canvas-page .canvas-node > header { color: var(--ink); background: var(--surface-muted); border-color: var(--line); }
+.presence-pip { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 999px; border: 2px solid var(--side); background: var(--muted); }
+.presence-pip.active { background: #22c55e; }
+.presence-pip.ready { background: #6ee7b7; }
+.presence-pip.checking { background: #3b82f6; }
+.presence-pip.warning { background: #f59e0b; }
+.presence-pip.reauth { background: #ef4444; }
+.presence-pip.hibernated { background: #94a3b8; }
+.avatar-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
+.cooldown-badge, .health-badge { display: inline-block; margin-top: 3px; padding: 1px 6px; border-radius: 999px; font-size: 9px; background: var(--warning-surface); color: var(--warning); }
+.health-badge { background: var(--danger-surface); color: var(--danger); }
+.hibernated-group { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.hibernated-list { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; }
+.hibernated-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 6px; font-size: 11px; color: var(--muted); }
+.hibernated-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-quota-card { display: inline-flex; align-items: center; gap: 4px; font-size: 9px; color: var(--muted); }
+.account-quota-extra { color: var(--accent); font-weight: 500; }
 .workspace-shell .video-canvas-page :is(.canvas-node-body textarea, .canvas-generation textarea, .canvas-generation select) { color: var(--ink); background: var(--surface); border-color: var(--line); border-radius: var(--radius-control); }
 .workspace-shell .video-canvas-page :is(.canvas-save-state, .canvas-heading p, .canvas-toolbar .canvas-help, .canvas-generation label) { color: var(--muted); }
 .workspace-shell .video-canvas-page .canvas-node > footer { color: var(--muted); border-color: var(--line); }

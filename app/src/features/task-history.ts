@@ -1,6 +1,7 @@
 import type { AccountDto } from '../../contracts/workspace';
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import { escapeHtml as esc } from '../ui/markup';
+import { accountLabel } from './workspace-state';
 import './task-history.css';
 
 export interface TaskHistoryBridge {
@@ -42,7 +43,10 @@ export function createTaskHistoryPage(
   const pendingTasks = new Set<string>();
   const current = (request: number) => !disposed && request === requestId && host.contains(element);
 
-  const accountName = (id: string) => accounts.find(account => account.id === id)?.name ?? '已删除账号';
+  const accountName = (id: string) => {
+    const account = accounts.find(item => item.id === id);
+    return account ? accountLabel(account) : '已删除账号';
+  };
   function render(): void {
     if (disposed || !host.contains(element)) return;
     const query = filter.value.trim().toLocaleLowerCase();

@@ -2,6 +2,7 @@ import type { CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import { escapeHtml as esc } from '../ui/markup';
+import { accountLabel } from './workspace-state';
 import './local-task-queue.css';
 
 export type QueueState = 'pending' | 'scheduled' | 'rejected' | 'revoked' | 'submitting' | 'processing' | 'completed' | 'failed' | 'unknown' | 'missed';
@@ -220,7 +221,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     if (disposed) return;
     const accountSelect = form.elements.namedItem('accountId') as HTMLSelectElement;
     const previousAccountId = accountSelect.value;
-    const accountOptions = (snapshot?.accounts ?? []).map(account => `<option value="${esc(account.id)}">${esc(account.name)}</option>`).join('');
+    const accountOptions = (snapshot?.accounts ?? []).map(account => `<option value="${esc(account.id)}">${esc(accountLabel(account))}</option>`).join('');
     accountSelect.innerHTML = `<option value="">选择固定目标账号</option>${accountOptions}`;
     accountSelect.value = snapshot?.accounts.some(account => account.id === previousAccountId) ? previousAccountId : '';
     listNode.innerHTML = entries.slice().sort((a, b) => a.runAt - b.runAt).map(item => {
@@ -230,7 +231,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       const canRun = pending && !!target;
       const id = esc(item.id);
       const disabled = busy ? 'disabled' : '';
-      const targetLabel = target ? `${target.name} (${target.id})` : item.accountId ? `账号不存在 (${item.accountId})` : '旧计划无固定目标账号';
+      const targetLabel = target ? `${accountLabel(target)} (${target.id})` : item.accountId ? `账号不存在 (${item.accountId})` : '旧计划无固定目标账号';
       const actions = [
         canRun ? `<button type="button" data-queue-run="${id}" ${disabled}>现在执行</button>` : '',
         canRun && item.status === 'pending' && item.runAt > Date.now() ? `<button type="button" data-queue-approve="${id}" ${disabled}>批准一次</button>` : '',
@@ -376,7 +377,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
       if (!manual) schedule(entry, BUSY_RETRY);
       return;
     }
-    if (manual && target && !window.confirm(`仅向所选账号提交一次？\n${planPreview(entry, target.name)}\n结果未知时不会自动重发。`)) return;
+    if (manual && target && !window.confirm(`仅向所选账号提交一次？\n${planPreview(entry, accountLabel(target))}\n结果未知时不会自动重发。`)) return;
     clearTimer(id);
     busy = true;
     const submitting: QueueEntry = {
@@ -478,7 +479,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     if (!entry || busy || disposed || entry.taskId || entry.status !== (decision === 'revoked' ? 'scheduled' : 'pending')) return;
     const target = snapshot?.accounts.find(account => account.id === entry.accountId);
     if (decision === 'approved') {
-      if (!target || entry.runAt <= Date.now() || !window.confirm(`批准到期时仅提交一次？\n${planPreview(entry, target.name)}`)) return;
+      if (!target || entry.runAt <= Date.now() || !window.confirm(`批准到期时仅提交一次？\n${planPreview(entry, accountLabel(target))}`)) return;
     } else if (!window.confirm(decision === 'revoked' ? '撤销这项尚未领取的授权？不会取消已发出的任务。' : '拒绝这项尚未提交的计划？')) return;
     busy = true;
     render();
@@ -532,7 +533,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
         const record = matches[0];
         if (matches.length !== 1 || record.mode !== entry.mode || record.accountId !== owner.id
           || !record.threadId?.trim() || !['unknown', 'failed'].includes(record.status)) throw error;
-        const confirmed = window.confirm(`只读恢复账号「${owner.name}」（${owner.id}）的原任务 ${record.id}？只检查原线程，不会重新提交。`);
+        const confirmed = window.confirm(`只读恢复账号「${accountLabel(owner)}」（${owner.id}）的原任务 ${record.id}？只检查原线程，不会重新提交。`);
         if (!isCurrent()) return;
         if (!confirmed) {
           status.textContent = '已取消只读恢复；没有重新提交。';
@@ -585,7 +586,7 @@ export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge
     };
     try {
       if (authorized) {
-        if (!window.confirm(`预授权工作台运行期间到期只提交一次？\n${planPreview(entry, target.name)}\n结果未知时绝不自动重发。`)) return;
+        if (!window.confirm(`预授权工作台运行期间到期只提交一次？\n${planPreview(entry, accountLabel(target))}\n结果未知时绝不自动重发。`)) return;
         entry.approval = await approvalScope(entry);
       }
       if (disposed) return;
