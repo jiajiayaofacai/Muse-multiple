@@ -292,6 +292,8 @@ mod tests {
                 group_name: None,
                 pinned: false,
                 sort_order: 0,
+                hibernated: false,
+                last_quota_summary: None,
             })
             .into();
         let mut r = Registry::new(accounts);

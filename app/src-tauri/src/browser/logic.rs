@@ -207,6 +207,9 @@ pub(crate) fn valid_settings(settings: &super::model::Settings) -> bool {
         && (50..=200).contains(&settings.web_zoom_percent)
         && settings.web_zoom_percent.is_multiple_of(5)
         && matches!(settings.auto_sleep_minutes, 0 | 5 | 15 | 30)
+        && matches!(settings.quota_poll_minutes, 0 | 15 | 30 | 60)
+        && matches!(settings.session_keep_alive_hours, 0 | 6)
+        && settings.auto_approve_level <= 3
         && match settings.download_directory {
             super::model::DownloadDirectory::Downloads
             | super::model::DownloadDirectory::Documents => {
@@ -261,6 +264,8 @@ pub(super) struct SessionProbeResult {
     pub workspace_status: &'static str,
     pub vm_state: &'static str,
     pub probe_message: Option<&'static str>,
+    pub page_health: Option<&'static str>,
+    pub health_message: Option<&'static str>,
 }
 
 pub(super) struct ProfileProbeResult {
@@ -275,6 +280,15 @@ pub(super) fn probe_fields(
     input: &str,
     scheme: &str,
     count: usize,
+) -> Option<(String, std::collections::HashMap<String, String>)> {
+    probe_fields_range(input, scheme, count, count)
+}
+
+pub(super) fn probe_fields_range(
+    input: &str,
+    scheme: &str,
+    min_count: usize,
+    max_count: usize,
 ) -> Option<(String, std::collections::HashMap<String, String>)> {
     if input.len() > 32_768 {
         return None;
@@ -295,7 +309,7 @@ pub(super) fn probe_fields(
     }
     let mut values = std::collections::HashMap::new();
     for (key, value) in url.query_pairs() {
-        if values.len() >= count
+        if values.len() >= max_count
             || values
                 .insert(key.into_owned(), value.into_owned())
                 .is_some()
@@ -303,11 +317,15 @@ pub(super) fn probe_fields(
             return None;
         }
     }
-    (values.len() == count).then(|| (nonce.to_owned(), values))
+    (values.len() >= min_count && values.len() <= max_count).then(|| (nonce.to_owned(), values))
 }
 
 pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult> {
-    let (nonce, values) = probe_fields(input, "muse-status", 4)?;
+    let (nonce, values) = probe_fields_range(input, "muse-status", 4, 5)?;
+    const ALLOWED_KEYS: &[&str] = &["auth", "workspace", "vm", "detail", "health"];
+    if !values.keys().all(|k| ALLOWED_KEYS.contains(&k.as_str())) {
+        return None;
+    }
     let probe_message = match values.get("detail")?.as_str() {
         "session-confirmed" => Some("Muse /api/session 报告会话有效并已分配工作区。"),
         "session-unauthorized" => Some("会话接口要求重新认证（401）。"),
@@ -340,12 +358,27 @@ pub(super) fn parse_session_probe_url(input: &str) -> Option<SessionProbeResult>
         "unknown" => "unknown",
         _ => return None,
     };
+    let (page_health, health_message) = match values.get("health").map(String::as_str) {
+        Some("blocked") => (
+            Some("blocked"),
+            Some("检测到站点拦截页面（/blocked），请切换线路或人工检查原页。"),
+        ),
+        Some("error") => (
+            Some("error"),
+            Some("检测到页面异常提示（Application Error / 加载失败），可尝试刷新。"),
+        ),
+        Some("ok") => (Some("ok"), None),
+        Some("unknown") | None => (None, None),
+        Some(_) => return None,
+    };
     Some(SessionProbeResult {
         nonce,
         session_status,
         workspace_status,
         vm_state,
         probe_message,
+        page_health,
+        health_message,
     })
 }
 
@@ -930,6 +963,8 @@ mod proxy_tests {
             scheme: "http".into(),
             host: host.into(),
             port,
+            username: None,
+            has_password: false,
         }
     }
 

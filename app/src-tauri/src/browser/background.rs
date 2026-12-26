@@ -14,8 +14,15 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 pub(crate) const FLAG: &str = "--probe-all";
+pub(crate) const SINGLE_FLAG: &str = "--probe-account";
 pub(crate) const REPORT_FILE: &str = "background-probe-report.json";
 pub(super) const PURPOSE: &str = "background-probe";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProbeTarget {
+    All,
+    Single(usize),
+}
 
 const HOME: &str = "https://muse.ai/";
 const SHELL_ROUTE: &str = "https://muse.ai/thread/new";
@@ -43,6 +50,11 @@ pub(crate) struct AccountReport {
     pub profile: &'static str,
     pub quota: &'static str,
     pub quota_remaining_percent: Option<u8>,
+    pub plan_label: Option<String>,
+    pub weekly_reset: Option<String>,
+    pub extra_label: Option<String>,
+    pub page_health: Option<&'static str>,
+    pub video_cooldown: Option<String>,
     pub session_message: Option<&'static str>,
     pub profile_message: Option<&'static str>,
     pub quota_message: Option<String>,
@@ -61,12 +73,32 @@ pub(crate) struct Report {
     pub accounts: Vec<AccountReport>,
 }
 
+pub(crate) fn parse_mode<I, S>(args: I) -> Option<ProbeTarget>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let items: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+    if items.iter().any(|arg| arg == FLAG) {
+        return Some(ProbeTarget::All);
+    }
+    if let Some(pos) = items.iter().position(|arg| arg == SINGLE_FLAG)
+        && let Some(raw) = items.get(pos + 1)
+        && let Ok(index) = raw.parse::<usize>()
+        && index >= 1
+    {
+        return Some(ProbeTarget::Single(index));
+    }
+    None
+}
+
+#[allow(dead_code)]
 pub(crate) fn requested<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    args.into_iter().any(|arg| arg.as_ref() == FLAG)
+    parse_mode(args).is_some()
 }
 
 /// Only a confirmed logout stops the remaining reads; every other session outcome is independent.
@@ -103,6 +135,15 @@ pub(super) fn entry(index: usize, runtime: &Runtime, step: Option<&'static str>)
         profile: runtime.profile_status,
         quota: state,
         quota_remaining_percent: quota.and_then(|quota| quota.remaining_percent),
+        plan_label: quota.and_then(|quota| quota.plan_label.clone()),
+        weekly_reset: quota.and_then(|quota| quota.weekly_reset.clone()),
+        extra_label: quota.and_then(|quota| quota.extra_label.clone()),
+        page_health: runtime.page_health,
+        video_cooldown: runtime
+            .video_cooldown
+            .as_ref()
+            .filter(|vc| vc.active)
+            .map(|vc| vc.kind.clone()),
         // Fixed product sentences only; they explain an outcome without carrying any page or account content.
         session_message: runtime.probe_message,
         profile_message: runtime.profile_message,
@@ -134,8 +175,8 @@ impl Report {
     }
 }
 
-/// Probe every account once, strictly one after another, never touching the shell UI.
-pub(crate) fn run(app: &AppHandle) -> Report {
+/// Probe all accounts (or one 1-based account index for rotating real-account checks), hidden and redacted.
+pub(crate) fn run(app: &AppHandle, target: ProbeTarget) -> Report {
     let accounts = registry::lock(app)
         .map(|registry| {
             registry
@@ -146,11 +187,19 @@ pub(crate) fn run(app: &AppHandle) -> Report {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let entries = accounts
-        .iter()
-        .enumerate()
-        .map(|(position, account)| probe_account(app, account, position + 1))
-        .collect();
+    let entries = match target {
+        ProbeTarget::All => accounts
+            .iter()
+            .enumerate()
+            .map(|(position, account)| probe_account(app, account, position + 1))
+            .collect(),
+        ProbeTarget::Single(index) => {
+            match index.checked_sub(1).and_then(|pos| accounts.get(pos)) {
+                Some(account) => vec![probe_account(app, account, index)],
+                None => Vec::new(),
+            }
+        }
+    };
     Report::from_entries(entries)
 }
 
@@ -477,6 +526,9 @@ fn blank_runtime(account: &str) -> Runtime {
         muse_profile: None,
         profile_status: "unknown",
         profile_message: None,
+        page_health: None,
+        health_message: None,
+        video_cooldown: None,
     }
 }
 
@@ -505,6 +557,9 @@ mod tests {
             muse_profile: None,
             profile_status: profile,
             profile_message: None,
+            page_health: None,
+            health_message: None,
+            video_cooldown: None,
         }
     }
 
@@ -514,13 +569,35 @@ mod tests {
             remaining_percent,
             checked_at: Some(1),
             safe_message: None,
+            plan_label: None,
+            used_percent: remaining_percent.map(|r| 100_u8.saturating_sub(r)),
+            weekly_reset: None,
+            weekly_reset_at: None,
+            extra_state: None,
+            extra_remaining_percent: None,
+            extra_label: None,
+            extra_balance: None,
+            extra_total: None,
+            quota_tier: None,
+            stale: false,
         }
     }
 
     #[test]
     fn only_the_exact_flag_starts_a_background_probe() {
+        assert_eq!(parse_mode(["--probe-all"]), Some(ProbeTarget::All));
+        assert_eq!(
+            parse_mode(["muse-multiple.exe", "--probe-all"]),
+            Some(ProbeTarget::All)
+        );
+        assert_eq!(
+            parse_mode(["--probe-account", "2"]),
+            Some(ProbeTarget::Single(2))
+        );
+        assert_eq!(parse_mode(["--probe-account", "0"]), None);
+        assert_eq!(parse_mode(["--probe-account", "abc"]), None);
         assert!(requested(["--probe-all"]));
-        assert!(requested(["muse-multiple.exe", "--probe-all"]));
+        assert!(requested(["muse-multiple.exe", "--probe-account", "1"]));
         for lookalike in [
             "--probe-all=1",
             "probe-all",

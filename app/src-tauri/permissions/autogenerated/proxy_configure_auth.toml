@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-proxy-configure-auth"
+description = "Enables the proxy_configure_auth command without any pre-configured scope."
+commands.allow = ["proxy_configure_auth"]
+
+[[permission]]
+identifier = "deny-proxy-configure-auth"
+description = "Denies the proxy_configure_auth command without any pre-configured scope."
+commands.deny = ["proxy_configure_auth"]

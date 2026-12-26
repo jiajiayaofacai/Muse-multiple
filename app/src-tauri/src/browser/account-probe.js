@@ -1,6 +1,6 @@
-(async (nonce, mode) => {
+(async (nonce, mode, cachedActionId = '') => {
   const origin = 'https://muse.ai';
-  if (location.origin !== origin || !['session', 'profile', 'quota', 'diagnose'].includes(mode)) return;
+  if (location.origin !== origin || !['session', 'profile', 'quota', 'wake', 'onetap', 'diagnose'].includes(mode)) return;
   const controller = new AbortController();
   const request = (path, options = {}) => fetch(new URL(path, origin), {
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal, ...options,
@@ -10,7 +10,37 @@
   const visible = el => el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
   const emptyProfile = detail => ({ detail, name: '', avatar: '', agentName: '', agentAvatar: '' });
   const unknownQuota = code => ({ state: 'unknown', remaining: '', code });
-  const knownQuota = (state, remaining = '') => ({ state, remaining, code: '' });
+  const knownQuota = (state, remaining = '', extra = {}) => ({ state, remaining, code: '', ...extra });
+  const validActionId = value => typeof value === 'string' && /^[a-f0-9]{32,64}$/.test(value);
+  const ACTION_RE = /\bcreateServerReference\)?\(\s*["']([a-f0-9]{32,64})["'][^);\r\n]{0,240}?["']fetchSubscriptionAction["']\s*\)/;
+  const USAGE_MASK_ID = 'muse-probe-usage-mask';
+
+  // Panel ownership lives outside send() so cleanup runs deterministically even if another path wins first.
+  let probeOpenedPanel = false;
+  let probePrevFocus = null;
+  function removeUsageMask() {
+    try { document.getElementById?.(USAGE_MASK_ID)?.remove(); } catch (_) {}
+  }
+  function closeOwnedPanel() {
+    if (!probeOpenedPanel) { removeUsageMask(); return; }
+    probeOpenedPanel = false;
+    try {
+      const dialog = panelDialogs().at(-1);
+      const close = dialog && Array.from(dialog.querySelectorAll('button'))
+        .find(el => /close|关闭/i.test(`${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`));
+      if (close) close.click();
+      if (panelDialogs().length || Array.from(document.querySelectorAll('[role="menu"]')).some(visible)) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      }
+    } catch (_) {}
+    removeUsageMask();
+    try {
+      if (probePrevFocus && typeof probePrevFocus.focus === 'function' && document.contains?.(probePrevFocus)) {
+        probePrevFocus.focus();
+      }
+    } catch (_) {}
+  }
+
   // Each mode answers exactly once, on its own scheme, before its own deadline.
   let sent = false;
   const send = (scheme, fields) => {
@@ -18,18 +48,23 @@
     sent = true;
     clearTimeout(timer);
     controller.abort();
+    closeOwnedPanel();
     if (location.origin !== origin) return;
-    location.href = `${scheme}://result/${nonce}?${new URLSearchParams(fields)}`;
+    const filtered = {};
+    for (const [k, v] of Object.entries(fields)) {
+      if (v !== undefined && v !== null) filtered[k] = String(v);
+    }
+    location.href = `${scheme}://result/${nonce}?${new URLSearchParams(filtered)}`;
   };
   const timer = setTimeout(() => {
-    if (mode === 'session') send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-timeout' });
-    else if (mode === 'profile') send('muse-profile', emptyProfile('profile-timeout'));
+    if (mode === 'session' || mode === 'wake' || mode === 'onetap') {
+      send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-timeout' });
+    } else if (mode === 'profile') send('muse-profile', emptyProfile('profile-timeout'));
     else if (mode === 'diagnose') send('muse-diag', { paths: '', keys: '', hook: '0' });
     else send('muse-quota', unknownQuota('timeout'));
-  }, { session: 10000, profile: 18000, quota: 20000, diagnose: 8000 }[mode]);
+  }, { session: 10000, profile: 18000, quota: 20000, wake: 15000, onetap: 18000, diagnose: 8000 }[mode]);
 
   if (mode === 'diagnose') {
-    // Structural diagnostic only: which same-origin API paths the page used and the key names of their JSON answers.
     const diag = (typeof window !== 'undefined' && window.__museAccountDiagnostic) || { paths: [], keys: [] };
     const clean = list => (Array.isArray(list) ? list : []).filter(v => typeof v === 'string' && /^[A-Za-z0-9_./-]{1,64}$/.test(v)).slice(0, 40).join(',');
     const hook = typeof window !== 'undefined' && window.__museAccountIdentityHook ? '1' : '0';
@@ -42,9 +77,18 @@
       !document.querySelector('[data-testid="login-page"], [data-testid="login-form"], form[action="/login"], input[type="password"], input[autocomplete="one-time-code"]');
   }
 
+  function pageHealth() {
+    if (/\/blocked(?:\/|$)/i.test(location.pathname)) return 'blocked';
+    const text = (document.body?.textContent || '').slice(0, 4000);
+    if (/(?:Application Error|Something went wrong|出错了|加载失败)/i.test(text) && !document.querySelector('textarea')) return 'error';
+    return 'ok';
+  }
+
   // Session: /api/session only. A profile or quota result never changes it.
   async function readSession() {
     const session = { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unavailable' };
+    const health = pageHealth();
+    if (health === 'blocked') return send('muse-status', { ...session, detail: 'session-forbidden', health: 'blocked' });
     if (!profilePage()) return send('muse-status', { ...session, detail: 'login-surface' });
     try {
       const response = await request('/api/session');
@@ -61,10 +105,90 @@
           session.workspace = 'assigned';
           if (['RUNNING', 'STOPPED', 'DISABLED'].includes(body.vm_state)) session.vm = body.vm_state;
           session.detail = 'session-confirmed';
-        } else session.detail = 'session-unassigned';
+        } else {
+          session.workspace = 'notAssigned';
+          session.detail = 'session-unassigned';
+        }
       }
     } catch (_) { session.auth = 'error'; session.detail = 'session-network'; }
+    if (health === 'error' && session.auth !== 'reauthRequired') session.health = 'error';
     send('muse-status', session);
+  }
+
+  // Explicit VM wake: GET /api/session -> POST /api/hatch/vm/wake -> verify RUNNING.
+  async function wakeVm() {
+    const session = { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unavailable' };
+    if (!profilePage()) return send('muse-status', { ...session, detail: 'login-surface' });
+    try {
+      const initial = await request('/api/session');
+      if (initial.status === 401) return send('muse-status', { ...session, auth: 'reauthRequired', detail: 'session-unauthorized' });
+      if (initial.status === 403) return send('muse-status', { ...session, detail: 'session-forbidden' });
+      if (initial.status === 429) return send('muse-status', { ...session, detail: 'session-rate-limited' });
+      if (!initial.ok) return send('muse-status', session);
+      const body = await initial.json().catch(() => null);
+      if (!body || typeof body !== 'object') return send('muse-status', session);
+      if (body.status !== 'assigned') return send('muse-status', { ...session, workspace: 'notAssigned', detail: 'session-unassigned' });
+      const vmId = typeof body.vm_id === 'string' ? body.vm_id : '';
+      if (vmId && body.vm_state !== 'DISABLED' && body.vm_state !== 'RUNNING') {
+        const wakeResp = await request('/api/hatch/vm/wake', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vm_id: vmId, retry_count: 0, connect_attempt_id: crypto?.randomUUID?.() || nonce }),
+        });
+        if (wakeResp.status === 401) return send('muse-status', { ...session, auth: 'reauthRequired', detail: 'session-unauthorized' });
+      }
+      const verified = await request('/api/session');
+      if (verified.ok) {
+        const vBody = await verified.json().catch(() => null);
+        if (vBody && vBody.status === 'assigned') {
+          session.auth = 'confirmed';
+          session.workspace = 'assigned';
+          if (['RUNNING', 'STOPPED', 'DISABLED'].includes(vBody.vm_state)) session.vm = vBody.vm_state;
+          session.detail = 'session-confirmed';
+          return send('muse-status', session);
+        }
+      }
+      session.auth = 'confirmed';
+      session.workspace = 'assigned';
+      if (['RUNNING', 'STOPPED', 'DISABLED'].includes(body.vm_state)) session.vm = body.vm_state;
+      session.detail = 'session-confirmed';
+    } catch (_) {
+      session.auth = 'error';
+      session.detail = 'session-network';
+    }
+    send('muse-status', session);
+  }
+
+  // Optional One-Tap silent renewal (never bypasses 2FA or security challenges).
+  async function runOneTap() {
+    const out = { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unavailable' };
+    try {
+      const r1 = await request('/api/auth/native/restart', { method: 'POST', headers: { Accept: 'application/json' } });
+      if (!r1.ok) return send('muse-status', { ...out, detail: r1.status === 401 ? 'session-unauthorized' : 'session-unavailable', auth: r1.status === 401 ? 'reauthRequired' : 'unavailable' });
+      const csrf = r1.headers?.get?.('x-csrf-token') || '';
+      const r2 = await request('/api/auth/native/saved-accounts', { method: 'GET', headers: { Accept: 'application/json' } });
+      if (!r2.ok) return send('muse-status', out);
+      const saved = await r2.json().catch(() => null);
+      const list = Array.isArray(saved) ? saved : Array.isArray(saved?.accounts) ? saved.accounts : [];
+      const candidate = list.find(a => a && typeof a.saved_account_id === 'string' && a.saved_account_id);
+      if (!candidate) return send('muse-status', { ...out, auth: 'reauthRequired', detail: 'session-unauthorized' });
+      const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      if (csrf) headers['x-csrf-token'] = csrf;
+      const r3 = await request('/api/auth/native/one-tap-login', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ saved_account_id: candidate.saved_account_id, security_key_related_origins: false }),
+      });
+      if (!r3.ok) return send('muse-status', { ...out, auth: r3.status === 401 ? 'reauthRequired' : 'unavailable', detail: r3.status === 401 ? 'session-unauthorized' : 'session-unavailable' });
+      const j3 = await r3.json().catch(() => ({}));
+      if (j3?.one_tap === 'unavailable' || j3?.registration_state === 'two_factor_required') {
+        return send('muse-status', { ...out, auth: 'reauthRequired', detail: 'login-surface' });
+      }
+      await readSession();
+      return;
+    } catch (_) {
+      return send('muse-status', { ...out, auth: 'error', detail: 'session-network' });
+    }
   }
 
   const profileName = value => {
@@ -76,9 +200,11 @@
         (/\p{Nd}/u.test(normalized) && /^[\p{Nd}\s+().*#x•…\p{Pd}]+$/iu.test(normalized))) return '';
     return name;
   };
+  const stripCompanionStatus = raw => profileName(
+    String(raw || '').replace(/\s*[·|•-]?\s*(?:空闲中|正在预热|已连接|在线|idle|warming\s*up|connected|online)\s*$/iu, '').trim()
+  );
   function avatarSource(value, loaded = false) {
     if (typeof value !== 'string' || !value.trim()) return '';
-    // Local image sources are only for repainting a loaded, owner-scoped element. Never fetch or forward them.
     if (loaded && value.length <= 10000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
     if (value.length > 3000) return '';
     try {
@@ -89,7 +215,6 @@
         (host === 'muse.ai' || host.endsWith('.fbcdn.net') || host.endsWith('.cdninstagram.com') || host.endsWith('.fbsbx.com')) ? url.href : '';
     } catch (_) { return ''; }
   }
-  // Used for comparison within this invocation only; IDs are never reported or used to construct requests.
   const agentId = value => typeof value === 'string' && value.trim() ? value.trim() : Number.isSafeInteger(value) ? String(value) : '';
   function profileFromBody(body) {
     const roots = [body, body?.data].filter(root => root && typeof root === 'object' && !Array.isArray(root));
@@ -104,7 +229,6 @@
         .map(value => avatarSource(value)).find(Boolean) || '';
       return { name, url, id, siteOnly };
     }
-    // These are singleton slots of the two existing account checks, not a recursive search for people or agents.
     for (const key of ['current_agent', 'currentAgent', 'assigned_agent', 'assignedAgent', 'muse_agent', 'museAgent', 'agent_profile', 'agentProfile', 'agent']) {
       for (const root of roots) {
         const agent = record(root[key] ?? root.account?.[key]);
@@ -112,7 +236,6 @@
       }
     }
     if (expected) return { name: '', url: '', id: expected, siteOnly: false };
-    // Compatibility with the existing explicit Muse site profile. Never use a human profile as its fallback.
     if (roots.some(root => root.viewer || root.user || root.account?.user)) return null;
     for (const root of roots) {
       const site = record(root.muse_profile ?? root.museProfile ?? root.account?.muse_profile, true);
@@ -146,7 +269,7 @@
       const image = images[0];
       const url = avatarSource(image?.currentSrc || image?.src, image?.complete);
       if (!name && !url) continue;
-      if (found) return null; // No first-member/first-visible-profile heuristic.
+      if (found) return null;
       found = { name, url, image, control, id: agentId(control.getAttribute('data-agent-id')), siteOnly: false };
     }
     return found;
@@ -154,7 +277,6 @@
   function combine(first, other) {
     if (!first || !other) return first || other;
     if (first.siteOnly !== other.siteOnly) return first.siteOnly ? other : first;
-    // A name alone cannot override conflicting IDs. With no common key, never splice fields from two records.
     const bothIds = first.id && other.id;
     const bothNames = first.name && other.name;
     if ((bothIds && first.id !== other.id) || (bothNames && first.name !== other.name)) return first;
@@ -166,8 +288,8 @@
     return { ...first, name: first.name || other.name, id: first.id || other.id, url, image };
   }
   function thumbnail(image) {
-    const width = image.naturalWidth ?? image.width;
-    const height = image.naturalHeight ?? image.height;
+    const width = image.naturalWidth ?? image.videoWidth ?? image.width;
+    const height = image.naturalHeight ?? image.videoHeight ?? image.height;
     if (!width || !height) return '';
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 40;
@@ -179,7 +301,7 @@
     return png.length <= 10000 && png.startsWith('data:image/png;base64,') ? png : '';
   }
   async function readAvatar(url, image) {
-    if (image?.complete && avatarSource(image.currentSrc || image.src, true)) {
+    if (image && (image.tagName === 'CANVAS' || (image.tagName === 'VIDEO' && image.readyState >= 2) || (image.complete && avatarSource(image.currentSrc || image.src, true)))) {
       try { const png = thumbnail(image); if (png) return png; } catch (_) { /* May be cross-origin. */ }
     }
     if (!url || !url.startsWith('https://')) return '';
@@ -206,8 +328,6 @@
     finally { bitmap?.close(); }
   }
 
-  // Account identity: the signed-in account's own display name and avatar. Chat turns, participants and
-  // third-party integrations are never inspected, and no credential or message content is read.
   const IDENTITY_NAME_KEYS = ['display_name', 'displayName', 'full_name', 'fullName', 'username', 'user_name', 'userName', 'preferred_username'];
   const IDENTITY_AVATAR_KEYS = ['avatar_url', 'avatarUrl', 'picture', 'profile_picture_url', 'profilePictureUrl', 'profile_pic_url'];
   const IDENTITY_SKIP_KEYS = new Set([
@@ -255,14 +375,13 @@
   }
   function collectIdentityFromText(text, found) {
     if (typeof text !== 'string' || text.length < 2 || text.length > 180000) return;
-    try { collectIdentity(JSON.parse(text), 0, found); return; } catch (_) { /* Not one JSON document. */ }
+    try { collectIdentity(JSON.parse(text), 0, found); return; } catch (_) {}
     for (const line of text.split('\n').slice(0, 400)) {
       const start = line.search(/[[{]/);
       if (start < 0) continue;
-      try { collectIdentity(JSON.parse(line.slice(start)), 0, found); } catch (_) { /* Non-data row. */ }
+      try { collectIdentity(JSON.parse(line.slice(start)), 0, found); } catch (_) {}
     }
   }
-  // Same-origin API answers the app fetches itself; chat and file endpoints are never read.
   const IDENTITY_CHAT_PATH = /^\/api\/(?:chat|messages|conversations|threads|upload|files)\b/i;
   function watchAccountResponses(found) {
     const root = typeof window !== 'undefined' ? window : globalThis;
@@ -280,18 +399,18 @@
             response.clone().text().then(text => collectIdentityFromText(text, found)).catch(() => {});
           }).catch(() => {});
         }
-      } catch (_) { /* Never disturb the page's own request. */ }
+      } catch (_) {}
       return result;
     };
     root.fetch = wrapped;
     return () => { try { if (root.fetch === wrapped) root.fetch = original; } catch (_) {} };
   }
 
-  // DOM fallback, as the reference switcher does: exactly one loaded avatar in an account-shaped control.
   const AVATAR_SELECTORS = [
     '[data-hatch-media-owner="avatar-layer"]',
     '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) img',
     '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) video',
+    '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) canvas',
     '[data-hatch-avatar-media-static] img',
     '[data-hatch-avatar-media-static] video',
     '[class*="hatch-avatar"] img',
@@ -315,27 +434,26 @@
         if (!measured && !(el.getClientRects?.().length > 0)) continue;
         const trusted = avatarSource(el.currentSrc || el.src, false);
         const ready = el.tagName === 'IMG' ? (trusted || (el.complete && el.naturalWidth > 0))
-          : el.tagName === 'VIDEO' ? el.readyState >= 2 && el.videoWidth > 0 : false;
+          : el.tagName === 'VIDEO' ? el.readyState >= 2 && el.videoWidth > 0
+          : el.tagName === 'CANVAS' ? el.width > 0 && el.height > 0 : false;
         if (ready && !all.includes(el)) all.push(el);
       }
     }
     const records = all.map(image => {
       const control = image.closest('button, a, [role="button"], [role="link"], header, nav') || image.parentElement;
-      const label = control
-        ? [control.getAttribute?.('aria-label'), control.getAttribute?.('title'), control.textContent].map(value => profileName(value)).find(Boolean) || ''
+      const rawLabel = control
+        ? [control.getAttribute?.('aria-label'), control.getAttribute?.('title'), control.textContent].map(value => stripCompanionStatus(value)).find(Boolean) || ''
         : '';
+      const label = /^muse$/i.test(rawLabel) ? '' : rawLabel;
       return { name: label, url: avatarSource(image.currentSrc || image.src, image.complete), id: '', image, control, siteOnly: false };
     }).filter(record => record.name || record.url);
     if (!records.length) return null;
-    // A named control identifies the account; several named candidates stay ambiguous and are refused.
     const named = records.filter(record => record.name);
     const pool = named.length ? named : records;
     if (pool.length !== 1) return null;
     return pool[0];
   }
 
-  // Profile: only an explicit current-agent record or a unique owner-labelled control. Independent of the session result.
-  // A shell that reports a hydration marker must finish hydrating before its controls can be trusted.
   async function waitForHydration() {
     for (let i = 0; i < 8 && !sent; i++) {
       const marker = document.querySelector('[data-hatch-shell-hydration-state]');
@@ -347,7 +465,6 @@
   async function readProfile() {
     if (!profilePage()) return send('muse-profile', emptyProfile('login-surface'));
     const identity = { name: '', url: '' };
-    // The page's own load-time answers were recorded by the injected identity hook; validate them here.
     const seeded = (typeof window !== 'undefined' && window.__museAccountIdentity) || null;
     if (seeded) { identity.name = profileName(seeded.name); identity.url = avatarSource(seeded.url); }
     const stopWatching = watchAccountResponses(identity);
@@ -382,18 +499,16 @@
       name = next.name;
       if (next.url === previous?.url && (!next.image || next.image === previous.image || avatar)) return;
       if (next.url !== previous?.url) avatar = '';
-      if (next.url) avatarTask = readAvatar(next.url, next.image).then(png => {
+      if (next.url || next.image?.tagName === 'CANVAS') avatarTask = readAvatar(next.url, next.image).then(png => {
         if (!sent && profile.url === next.url && png) avatar = png;
       });
     }
-    // The account node only fills what an attributable record is still missing; it never overrides one.
     function applyApiIdentity() {
       const api = apiRecord();
       if (!api) return;
       if (!profile || profile.siteOnly !== false) { use(api); return; }
       if (!profile.name || !profile.url) use({ ...profile, name: profile.name || api.name, url: profile.url || api.url });
     }
-    // A single loaded avatar in an account-shaped control can still supply what the answers did not.
     function applyDomIdentity() {
       const dom = domAccountControl();
       if (!dom) return;
@@ -404,7 +519,6 @@
     applyApiIdentity();
     applyDomIdentity();
     if (!profile?.name || !profile.url) {
-      // The secondary check is bounded so a slow answer cannot discard already attributable fields.
       const response = await Promise.race([
         request('/api/auth/check', { method: 'POST', headers: { Accept: 'application/json' } }).catch(() => null),
         sleep(3000).then(() => null),
@@ -418,24 +532,21 @@
             const checked = combine(combine(fromSession, profileFromBody(body)), control || accountAgentControl());
             if (checked?.name || checked?.url) use(checked);
           }
-        } catch (_) { /* Keep independently confirmed fields, including an in-flight thumbnail. */ }
+        } catch (_) {}
       }
       applyApiIdentity();
       applyDomIdentity();
     }
-    // The account control often only renders once a panel is open; read it there, then close the panel again.
-    if (!sent && (!profile?.name || !profile.url) && await openPanel()) {
+    if (!sent && (!profile?.name || !profile.url) && await openPanel(false)) {
       const dialog = panelDialogs().at(-1);
-      // The panel renders its account area a moment after it opens; keep looking while it settles.
       for (let i = 0; i < 8 && !sent && (!profile?.name || !profile.url); i++) {
         const panelIdentity = dialog ? domAccountControl(dialog) : null;
         if (panelIdentity) { use(panelIdentity); break; }
         use(combine(profile, accountAgentControl()));
         await sleep(300);
       }
-      closeSettings();
+      closeOwnedPanel();
     }
-    // Search only owner-scoped controls while the authenticated shell finishes rendering.
     for (let i = 0; i < 20 && !sent && (!currentAgent || !profile?.name || !profile.url); i++) {
       await sleep(150);
       if (sent || !profilePage()) break;
@@ -453,13 +564,50 @@
     send('muse-profile', { detail, name: agent ? '' : name, avatar: agent ? '' : avatar, agentName: agent ? name : '', agentAvatar: agent ? avatar : '' });
   }
 
-  // Quota: the settings panel first, the RSC action only as an isolated fallback.
+  // Quota: 3-path fusion (shared/captured Server Action -> invisible React Fiber/DOM -> chunk scan fallback).
   const USAGE_TITLES = new Set(['使用情况', '用量', '使用量', 'Usage']);
   const GENERAL_LABELS = ['通用', '一般', 'General'];
   const SETTINGS_LABELS = ['设置', 'Settings', '設定'];
   const SETTINGS_ENTRY_LABELS = [...SETTINGS_LABELS, '更多'];
   const SHELL = '[data-hatch-boot-surface], [data-hatch-shell-hydration-state]';
-  const panelDialogs = () => Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')).filter(visible);
+  const panelDialogs = () => Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], [data-slot="dialog-content"]')).filter(visible);
+
+  function formatExtraB(label, balance) {
+    if (typeof label === 'string') {
+      const mYi = label.match(/(?:剩余|remaining\s*:?)?\s*(\d+(?:[.,]\d+)?)\s*亿/i);
+      if (mYi) {
+        const num = Number(mYi[1].replace(',', ''));
+        if (Number.isFinite(num) && num >= 0) return `${Number((num / 10).toFixed(1))}B`.replace(/\.0B$/, 'B');
+      }
+      const mB = label.match(/(\d+(?:[.,]\d+)?)\s*(?:B|billion)\b/i);
+      if (mB) {
+        const num = Number(mB[1].replace(',', ''));
+        if (Number.isFinite(num) && num >= 0) return `${Number(num.toFixed(1))}B`.replace(/\.0B$/, 'B');
+      }
+      const mM = label.match(/(\d+(?:[.,]\d+)?)\s*(?:M|million)\b/i);
+      if (mM) {
+        const num = Number(mM[1].replace(',', ''));
+        if (Number.isFinite(num) && num >= 0) return `${Number(num.toFixed(1))}M`.replace(/\.0M$/, 'M');
+      }
+      const mRaw = label.match(/(?:剩余|remaining)?\s*(\d[\d,]{6,})\s*(?:个?词元|tokens?)?/i);
+      if (mRaw) {
+        const num = Number(mRaw[1].replace(/,/g, ''));
+        if (Number.isFinite(num) && num >= 1e9) return `${Number((num / 1e9).toFixed(1))}B`.replace(/\.0B$/, 'B');
+      }
+    }
+    if (typeof balance === 'number' && Number.isFinite(balance) && balance >= 0) {
+      if (balance >= 1e9) return `${Number((balance / 1e9).toFixed(1))}B`.replace(/\.0B$/, 'B');
+      if (balance >= 1e6) return `${Number((balance / 1e6).toFixed(1))}M`.replace(/\.0M$/, 'M');
+    }
+    return '';
+  }
+
+  function cleanQuotaText(value, maxLen = 80) {
+    if (typeof value !== 'string') return '';
+    const cleaned = value.normalize('NFKC').replace(/\s+/g, ' ').trim();
+    return cleaned && cleaned.length <= maxLen ? cleaned : cleaned.slice(0, maxLen);
+  }
+
   function usageTitle() {
     for (const root of [...panelDialogs().reverse(), document.body].filter(Boolean)) {
       const title = Array.from(root.querySelectorAll('*')).find(el => el.children.length === 0 && visible(el) && USAGE_TITLES.has(norm(el.textContent)));
@@ -475,24 +623,117 @@
     }
     return null;
   }
-  function quotaFromUsed(used) {
+  function quotaFromUsed(used, extra = {}) {
     if (!Number.isFinite(used) || used < 0 || used > 100) return null;
-    return used >= 100 ? knownQuota('depleted', '0') : knownQuota('available', String(Math.max(1, Math.round(100 - used))));
+    const rounded = Math.round(used);
+    return used >= 100
+      ? knownQuota('depleted', '0', { ...extra, used: String(rounded) })
+      : knownQuota('available', String(Math.max(1, Math.round(100 - used))), { ...extra, used: String(rounded) });
+  }
+  function readFiberQuota(box) {
+    try {
+      const bar = box.querySelector('[role="progressbar"]');
+      if (!bar) return null;
+      const fkey = Object.keys(bar).find(k => k.startsWith('__reactFiber$'));
+      if (!fkey) return null;
+      let f = bar[fkey];
+      for (let i = 0; i < 16 && f; i++) {
+        const p = f.memoizedProps;
+        const mu = p && p.monthlyUsage;
+        const pu = p && p.purchasedUsage;
+        if (mu && typeof mu === 'object' && typeof mu.usedPercent === 'number') {
+          const extra = {};
+          const sub = typeof p.subtext === 'string' ? p.subtext : '';
+          const resetMatch = sub.match(/重置时[间間][：:]\s*(.+)$/) || sub.match(/将在\s*(.+?)\s*重置/) || sub.match(/resets?\s+on\s+(.+)$/i);
+          if (resetMatch) extra.reset = cleanQuotaText(resetMatch[1], 48);
+          if (pu && typeof pu === 'object') {
+            const vl = typeof pu.valueLabel === 'string' ? pu.valueLabel : '';
+            const pm = vl.match(/已(?:使)?用\s*(\d+(?:\.\d+)?)\s*%/) || vl.match(/(\d+(?:\.\d+)?)\s*%\s*used/i);
+            if (pm) {
+              const eUsed = Number(pm[1]);
+              extra.extraState = eUsed >= 100 ? 'depleted' : 'available';
+              extra.extraRemaining = String(Math.max(0, Math.min(100, Math.round(100 - eUsed))));
+            }
+            const lbl = formatExtraB(vl, pu.balance);
+            if (lbl) extra.extraLabel = lbl;
+            if (Number.isSafeInteger(pu.balance) && pu.balance >= 0) extra.extraBalance = String(pu.balance);
+            if (Number.isSafeInteger(pu.total) && pu.total >= 0) extra.extraTotal = String(pu.total);
+            if (!extra.extraState && (lbl || (typeof pu.balance === 'number' && pu.balance > 0))) extra.extraState = 'available';
+          }
+          return quotaFromUsed(mu.usedPercent, extra);
+        }
+        f = f.return;
+      }
+    } catch (_) {}
+    return null;
+  }
+  function parseTrilingualUsageText(raw) {
+    const normalized = (raw || '').normalize('NFKC');
+    const lines = normalized.split('\n').map(s => s.trim()).filter(Boolean);
+    const start = lines.findIndex(ln => /^(?:usage|用量|使用量)$/i.test(ln));
+    const sliced = start >= 0 ? lines.slice(start + 1) : lines;
+    const end = sliced.findIndex(ln => /^(?:language|语言|語言)$/i.test(ln));
+    const body = end >= 0 ? sliced.slice(0, end) : sliced;
+    const text = body.join('\n');
+    const extra = {};
+    for (const ln of body) {
+      if (/^.{1,60}?(?:\s+plan|計劃|计划|方案)$/i.test(ln)) { extra.plan = cleanQuotaText(ln, 48); break; }
+    }
+    const reset = text.match(/Weekly limit resets? on ([^\n]+)/i)
+      || text.match(/(?:每(?:週|周|星期)|週|周)(?:上限|限額|限额|額度|额度)(?:會|会|將|将)?(?:於|于|在)\s*([^\n]+?)\s*(?:重設|重置)/)
+      || text.match(/将在\s*(.+?)\s*重置/);
+    if (reset) extra.reset = cleanQuotaText(reset[1], 48);
+    const extraIdx = body.findIndex(ln => /^(?:(?:Additional|Extra)\s+tokens|(?:額外|额外)(?:的)?(?:符元|符記|代幣|代币|令牌|憑證|凭证|词元|tokens))/i.test(ln));
+    const weeklyLines = extraIdx >= 0 ? body.slice(0, extraIdx) : body;
+    const extraLines = extraIdx >= 0 ? body.slice(extraIdx) : [];
+    const pctFromLines = list => {
+      for (const ln of list) {
+        const m = ln.match(/(\d+(?:\.\d+)?)\s*%\s*(?:used\b|已(?:使)?用)/i) || ln.match(/已(?:使)?用\s*(\d+(?:\.\d+)?)\s*%/);
+        if (m) {
+          const val = Number(m[1]);
+          if (Number.isFinite(val) && val >= 0 && val <= 100) return val;
+        }
+      }
+      return null;
+    };
+    const extraPct = pctFromLines(extraLines);
+    const extraText = extraLines.join(' ');
+    const extraLbl = formatExtraB(extraText, undefined);
+    if (extraPct !== null) {
+      extra.extraState = extraPct >= 100 ? 'depleted' : 'available';
+      extra.extraRemaining = String(Math.max(0, Math.min(100, Math.round(100 - extraPct))));
+    }
+    if (extraLbl) {
+      extra.extraLabel = extraLbl;
+      if (!extra.extraState) extra.extraState = 'available';
+    }
+    const weeklyPct = pctFromLines(weeklyLines);
+    return { weeklyPct, extra };
   }
   function readUsageBox(box) {
-    // The first progress bar of the section is the weekly limit; the second one is extra tokens.
-    const value = norm(box.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow') ?? '');
-    if (/^\d+(?:\.\d+)?$/.test(value)) {
-      const quota = quotaFromUsed(Number(value));
+    const fiber = readFiberQuota(box);
+    if (fiber) return fiber;
+    const bars = Array.from(box.querySelectorAll('[role="progressbar"]'));
+    const text = norm(box.innerText || box.textContent);
+    const parsed = parseTrilingualUsageText(text);
+    const firstVal = norm(bars[0]?.getAttribute('aria-valuenow') ?? '');
+    const secondVal = norm(bars[1]?.getAttribute('aria-valuenow') ?? '');
+    if (/^\d+(?:\.\d+)?$/.test(secondVal) && !parsed.extra.extraState) {
+      const ev = Number(secondVal);
+      if (Number.isFinite(ev) && ev >= 0 && ev <= 100) {
+        parsed.extra.extraState = ev >= 100 ? 'depleted' : 'available';
+        parsed.extra.extraRemaining = String(Math.max(0, Math.min(100, Math.round(100 - ev))));
+      }
+    }
+    if (/^\d+(?:\.\d+)?$/.test(firstVal)) {
+      const quota = quotaFromUsed(Number(firstVal), parsed.extra);
       if (quota) return quota;
     }
-    const text = norm(box.textContent);
-    const match = text.match(/(?:已使用|已用)\s*(\d+(?:\.\d+)?)\s*%/) || text.match(/(\d+(?:\.\d+)?)\s*%\s*used/i);
-    if (match) {
-      const quota = quotaFromUsed(Number(match[1]));
+    if (parsed.weeklyPct !== null) {
+      const quota = quotaFromUsed(parsed.weeklyPct, parsed.extra);
       if (quota) return quota;
     }
-    return /无限|unlimited/i.test(text) ? knownQuota('unlimited') : null;
+    return /无限|unlimited/i.test(text) ? knownQuota('unlimited', '', parsed.extra) : null;
   }
   function settingsEntry() {
     const dock = Array.from(document.querySelectorAll('[data-testid="hatch-dock-more"]')).find(visible);
@@ -505,69 +746,77 @@
     return Array.from(document.querySelectorAll('[role="menuitem"]')).find(el => visible(el) && (exact(el) || Array.from(el.querySelectorAll('span, div')).some(exact)))
       || Array.from(document.querySelectorAll('[role="menu"] button, [role="menu"] span, [role="menu"] div')).find(el => visible(el) && exact(el));
   }
-async function waitForShell() {
-  if (!document.body) return false;
-  for (let i = 0; i < 8 && !sent; i++) {
-    const marker = document.querySelector('[data-hatch-shell-hydration-state]');
-    if (marker && marker.getAttribute('data-hatch-shell-hydration-state') !== 'hydrated') { await sleep(250); continue; }
-    if (document.querySelector('textarea') || settingsEntry() || marker) return true;
-    await sleep(250);
+  async function waitForShell() {
+    if (!document.body) return false;
+    for (let i = 0; i < 8 && !sent; i++) {
+      const marker = document.querySelector('[data-hatch-shell-hydration-state]');
+      if (marker && marker.getAttribute('data-hatch-shell-hydration-state') !== 'hydrated') { await sleep(250); continue; }
+      if (document.querySelector('textarea') || settingsEntry() || marker) return true;
+      await sleep(250);
+    }
+    return false;
   }
-  return false;
-}
+  function pressSettingsShortcut() {
+    if (typeof KeyboardEvent !== 'function' || typeof document.dispatchEvent !== 'function') return false;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
+    return true;
+  }
+  function installUsageMask() {
+    try {
+      if (document.getElementById?.(USAGE_MASK_ID) || typeof document.createElement !== 'function') return;
+      const head = document.head || document.documentElement;
+      if (!head || typeof head.appendChild !== 'function') return;
+      const style = document.createElement('style');
+      style.id = USAGE_MASK_ID;
+      style.textContent = '[role="dialog"],[data-slot="dialog-content"]{opacity:0 !important;pointer-events:none !important}';
+      head.appendChild(style);
+    } catch (_) {}
+  }
 
-function pressSettingsShortcut() {
-  if (typeof KeyboardEvent !== 'function' || typeof document.dispatchEvent !== 'function') return false;
-  // One bubbling event reaches both document and window listeners; meta and control cover either platform.
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
-  return true;
-}
-
-// The account control often only renders once a panel is open; this opens one without waiting for a section.
-async function openPanel() {
-  await waitForShell();
-  if (sent) return false;
-  const entry = settingsEntry();
-  if (entry) entry.click();
-  else if (!pressSettingsShortcut()) return false;
-  for (let i = 0; i < 8 && !sent && !panelDialogs().length; i++) {
-    await sleep(250);
+  async function openPanel(invisibleMask = true) {
+    await waitForShell();
     if (sent) return false;
-    const item = settingsMenuItem();
-    if (item) item.click();
+    probePrevFocus = document.activeElement || null;
+    if (invisibleMask) installUsageMask();
+    const entry = settingsEntry();
+    if (entry) entry.click();
+    else if (!pressSettingsShortcut()) { removeUsageMask(); return false; }
+    for (let i = 0; i < 8 && !sent && !panelDialogs().length; i++) {
+      await sleep(250);
+      if (sent) return false;
+      const item = settingsMenuItem();
+      if (item) item.click();
+    }
+    const opened = panelDialogs().length > 0;
+    if (opened) probeOpenedPanel = true;
+    else removeUsageMask();
+    return opened;
   }
-  return panelDialogs().length > 0;
-}
 
-async function openSettings() {
-  await waitForShell();
-  if (sent) return false;
-  const entry = settingsEntry();
-  if (entry) entry.click();
-  else if (!pressSettingsShortcut()) return false;
-  for (let i = 0; i < 40 && !sent && !usageTitle(); i++) {
-    await sleep(250);
+  async function openSettings() {
+    await waitForShell();
     if (sent) return false;
-    const item = settingsMenuItem();
-    if (item) item.click();
-    const dialog = panelDialogs().at(-1);
-    const general = dialog && Array.from(dialog.querySelectorAll('button, a, li, [role="menuitem"], [role="tab"]'))
-      .find(el => visible(el) && GENERAL_LABELS.includes(norm(el.textContent)));
-    if (general) general.click();
+    probePrevFocus = document.activeElement || null;
+    installUsageMask();
+    const entry = settingsEntry();
+    if (entry) entry.click();
+    else if (!pressSettingsShortcut()) { removeUsageMask(); return false; }
+    for (let i = 0; i < 40 && !sent && !usageTitle(); i++) {
+      await sleep(250);
+      if (sent) return false;
+      const item = settingsMenuItem();
+      if (item) item.click();
+      const dialog = panelDialogs().at(-1);
+      if (dialog) probeOpenedPanel = true;
+      const general = dialog && Array.from(dialog.querySelectorAll('button, a, li, [role="menuitem"], [role="tab"]'))
+        .find(el => visible(el) && GENERAL_LABELS.includes(norm(el.textContent)));
+      if (general) general.click();
+    }
+    const ok = !!usageTitle();
+    if (ok) probeOpenedPanel = true;
+    return ok;
   }
-  return !!usageTitle();
-}
 
-function closeSettings() {
-  if (sent) return;
-  const dialog = panelDialogs().at(-1);
-  const close = dialog && Array.from(dialog.querySelectorAll('button'))
-    .find(el => /close|关闭/i.test(`${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`));
-  if (close) close.click();
-  if (panelDialogs().length || Array.from(document.querySelectorAll('[role="menu"]')).some(visible)) {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-  }
-}
   async function readUsagePanel() {
     const wasOpen = !!usageTitle();
     try {
@@ -580,24 +829,51 @@ function closeSettings() {
       }
       return box ? readUsageBox(box) : null;
     } finally {
-      // A panel the user already had open is left exactly as it was.
-      if (!wasOpen) closeSettings();
+      if (!wasOpen) closeOwnedPanel();
     }
   }
-  function quotaFromResponse(body) {
+
+  function quotaFromResponse(body, discoveredAction = '') {
     function find(value, depth = 0) {
       if (!value || typeof value !== 'object' || depth > 5) return null;
-      const usage = value.subscription?.usage ?? value.usage;
+      const sub = value.subscription && typeof value.subscription === 'object' ? value.subscription : value;
+      const usage = sub.usage;
       if (usage && typeof usage === 'object') {
+        const extra = {};
+        if (validActionId(discoveredAction)) extra.actionId = discoveredAction;
+        const plan = cleanQuotaText(sub.tier?.name || sub.subscriptionType || sub.subscription_type || '', 48);
+        if (plan) extra.plan = plan;
+        const resetsAt = usage.resetsAt ?? usage.resets_at;
+        if (typeof resetsAt === 'string' && resetsAt.trim()) extra.reset = cleanQuotaText(resetsAt, 48);
+        else if (typeof usage.usageRowFooter === 'string' && usage.usageRowFooter.trim()) extra.reset = cleanQuotaText(usage.usageRowFooter, 48);
+        const topupLabel = typeof sub.topupRowValueLabel === 'string' ? sub.topupRowValueLabel : '';
+        const topupBal = typeof sub.topupBalance === 'number' ? sub.topupBalance : undefined;
+        const topupTotal = typeof sub.topupTotal === 'number' ? sub.topupTotal : undefined;
+        const extraB = formatExtraB(topupLabel, topupBal);
+        if (extraB) extra.extraLabel = extraB;
+        if (typeof topupBal === 'number' && Number.isSafeInteger(topupBal) && topupBal >= 0) extra.extraBalance = String(topupBal);
+        if (typeof topupTotal === 'number' && Number.isSafeInteger(topupTotal) && topupTotal >= 0) extra.extraTotal = String(topupTotal);
+        if (topupLabel) {
+          const pm = topupLabel.match(/已(?:使)?用\s*(\d+(?:\.\d+)?)\s*%/) || topupLabel.match(/(\d+(?:\.\d+)?)\s*%\s*used/i);
+          if (pm) {
+            const eu = Number(pm[1]);
+            extra.extraState = eu >= 100 ? 'depleted' : 'available';
+            extra.extraRemaining = String(Math.max(0, Math.min(100, Math.round(100 - eu))));
+          }
+        }
+        if (!extra.extraState && (extraB || (typeof topupBal === 'number' && topupBal > 0))) extra.extraState = 'available';
+
         const status = usage.quotaStatus ?? usage.quota_status;
-        if (usage.state === 'UNLIMITED') return knownQuota('unlimited');
-        if (status === 'DEPLETED') return knownQuota('depleted', '0');
+        if (usage.state === 'UNLIMITED') return knownQuota('unlimited', '', extra);
+        if (status === 'DEPLETED') return knownQuota('depleted', '0', { ...extra, used: '100' });
         const raw = usage.percentUsed ?? usage.percent_used;
         const used = typeof raw === 'number' || (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw)) ? Number(raw) : NaN;
         if (Number.isFinite(used) && used >= 0) {
-          return used >= 100 ? knownQuota('depleted', '0') : knownQuota('available', String(Math.max(1, Math.round(100 - used))));
+          return quotaFromUsed(used, extra);
         }
-        if (status === 'LOW' || status === 'NORMAL') return knownQuota('available');
+        if (status === 'LOW' || status === 'NORMAL') {
+          return knownQuota('available', '', { ...extra, tier: status === 'LOW' ? 'low' : 'normal' });
+        }
       }
       for (const child of Object.values(value)) {
         const result = find(child, depth + 1);
@@ -608,18 +884,35 @@ function closeSettings() {
     for (const line of body.split('\n')) {
       const start = line.search(/[\[{]/);
       if (start < 0) continue;
-      try { const result = find(JSON.parse(line.slice(start))); if (result) return result; } catch (_) { /* Non-data row. */ }
+      try { const result = find(JSON.parse(line.slice(start))); if (result) return result; } catch (_) {}
     }
     return unknownQuota('unsupported');
   }
+
+  async function callSubscriptionAction(actionId) {
+    const response = await request('/', {
+      method: 'POST',
+      headers: { Accept: 'text/x-component', 'Content-Type': 'text/plain;charset=UTF-8', 'Next-Action': actionId },
+      body: '[{"includeAgreement":true}]',
+    });
+    if (response.status === 401) return unknownQuota('reauth');
+    if (!response.ok) return unknownQuota('network');
+    return quotaFromResponse(await response.text(), actionId);
+  }
+
   async function readQuotaAction() {
     try {
+      const seeded = validActionId(cachedActionId) ? cachedActionId
+        : (typeof window !== 'undefined' && validActionId(window.__museSubActionId) ? window.__museSubActionId : '');
+      if (seeded) {
+        const direct = await callSubscriptionAction(seeded).catch(() => null);
+        if (direct && (direct.state !== 'unknown' || direct.code === 'reauth')) return direct;
+      }
       const home = await request('/');
       if (home.status === 401) return unknownQuota('reauth');
       if (!home.ok) return unknownQuota('network');
       const html = await home.text();
       const paths = new Set();
-      // Prefer scripts already loaded by the active Muse page (including lazy chunks), then the site entry page.
       for (const src of [...performance.getEntriesByType('resource').slice(-150).reverse().map(item => item.name),
         ...Array.from(document.scripts, tag => tag.src), ...(html.match(/\/_next\/static\/[\w./~-]+\.js/g) || [])]) {
         if (!src || !URL.canParse(src, origin)) continue;
@@ -634,24 +927,29 @@ function closeSettings() {
             const response = await request(path, { cache: 'force-cache' });
             if (!response.ok) return '';
             const js = await response.text();
-            return js.match(/\bcreateServerReference\)?\(\s*["']([a-f0-9]{32,64})["'][^);\r\n]{0,240}?["']fetchSubscriptionAction["']\s*\)/)?.[1] || '';
+            return js.match(ACTION_RE)?.[1] || '';
           } catch (_) { return ''; }
         }));
         const action = actions.find(Boolean);
         if (!action) continue;
+        if (typeof window !== 'undefined') window.__museSubActionId = action;
         if (controller.signal.aborted) return unknownQuota('timeout');
-        const response = await request('/', {
-          method: 'POST', headers: { Accept: 'text/x-component', 'Content-Type': 'text/plain;charset=UTF-8', 'Next-Action': action },
-          body: '[{"includeAgreement":true}]',
-        });
-        if (response.status === 401) return unknownQuota('reauth');
-        if (!response.ok) return unknownQuota('network');
-        return quotaFromResponse(await response.text());
+        return await callSubscriptionAction(action);
       }
       return unknownQuota('unsupported');
     } catch (_) { return unknownQuota('network'); }
   }
+
   async function readQuota() {
+    const fastActionId = validActionId(cachedActionId) ? cachedActionId
+      : (typeof window !== 'undefined' && validActionId(window.__museSubActionId) ? window.__museSubActionId : '');
+    if (fastActionId) {
+      const direct = await callSubscriptionAction(fastActionId).catch(() => null);
+      if (direct && (direct.state !== 'unknown' || direct.code === 'reauth')) {
+        send('muse-quota', direct);
+        return;
+      }
+    }
     const panel = Promise.resolve().then(() => readUsagePanel()).catch(() => null);
     const primary = await Promise.race([panel, sleep(2500).then(() => null)]);
     if (primary?.state !== 'unknown' && primary) {
@@ -663,12 +961,15 @@ function closeSettings() {
     const fallback = Promise.all([panel, action]).then(([panelResult, actionResult]) => panelResult ?? actionResult ?? unknownQuota('unsupported'));
     send('muse-quota', await Promise.race([known(panel), known(action), fallback]));
   }
+
   try {
     if (mode === 'session') await readSession();
+    else if (mode === 'wake') await wakeVm();
+    else if (mode === 'onetap') await runOneTap();
     else if (mode === 'profile') await readProfile();
     else await readQuota();
   } catch (_) {
-    if (mode === 'session') send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-network' });
+    if (mode === 'session' || mode === 'wake' || mode === 'onetap') send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-network' });
     else if (mode === 'profile') send('muse-profile', emptyProfile('profile-network'));
     else send('muse-quota', unknownQuota('network'));
   }

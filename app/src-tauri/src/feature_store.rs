@@ -501,7 +501,7 @@ pub async fn proxy_pool_bind(
         route.safe_message = Some("尚未检查代理线路；新网页将阻止直连。".into());
     } else {
         store.proxy_routes.push(AccountProxyRoute {
-            account_id,
+            account_id: account_id.clone(),
             pool_id: Some(pool_id),
             selected_node_id: None,
             state: "unassigned".into(),
@@ -510,6 +510,7 @@ pub async fn proxy_pool_bind(
         });
     }
     save(&app, &mut store)?;
+    browser::clear_region_cooldown_for_account(&app, &account_id);
     Ok(snapshot(store))
 }
 #[tauri::command]
@@ -529,6 +530,7 @@ pub async fn proxy_pool_unbind(
         .proxy_routes
         .retain(|route| route.account_id != account_id);
     save(&app, &mut store)?;
+    browser::clear_region_cooldown_for_account(&app, &account_id);
     Ok(snapshot(store))
 }
 
