@@ -262,6 +262,7 @@ pub fn run() {
             creative::creative_generate_video_for_account,
             creative::creative_get_task,
             creative::creative_recover_task,
+            creative::creative_cancel_task,
             creative::creative_save_result,
             creative::creative_save_local_result,
             feature_store::proxy_pool_snapshot,

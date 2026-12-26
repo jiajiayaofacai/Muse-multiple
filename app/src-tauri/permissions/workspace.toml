@@ -21,7 +21,7 @@ commands.allow = ["workspace_layout_begin"]
 [[permission]]
 identifier = "allow-creative-studio"
 description = "Manage account-backed creative tasks from the trusted local shell"
-commands.allow = ["creative_generate_image", "creative_generate_video", "creative_generate_image_for_account", "creative_generate_video_for_account", "creative_get_task", "creative_recover_task", "creative_save_result", "creative_save_local_result"]
+commands.allow = ["creative_generate_image", "creative_generate_video", "creative_generate_image_for_account", "creative_generate_video_for_account", "creative_get_task", "creative_recover_task", "creative_cancel_task", "creative_save_result", "creative_save_local_result"]
 
 [[permission]]
 identifier = "allow-local-feature-expansion"

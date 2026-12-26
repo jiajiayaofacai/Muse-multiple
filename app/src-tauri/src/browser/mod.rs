@@ -23,6 +23,7 @@ pub(crate) mod workdata_transfer;
 
 pub use audit::{AuditOutcome, AuditRecord, AuditRequest, AuditSnapshot};
 pub(crate) use download_folder::{download_folder, prepare_download_picker};
+pub(crate) use model::Runtime;
 pub use model::{Action, AppError, ContentBounds, Snapshot};
 use registry::{BrowserState, Registry};
 use std::{

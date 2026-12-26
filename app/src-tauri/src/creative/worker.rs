@@ -25,6 +25,9 @@ fn timeout() -> AppError {
         false,
     )
 }
+fn cancelled_error() -> AppError {
+    error("creative_cancelled", "任务已取消。", false)
+}
 fn eval(view: &Webview, expression: &str, max: usize, until: Instant) -> Result<String, AppError> {
     let remaining = until
         .checked_duration_since(Instant::now())
@@ -53,7 +56,29 @@ fn status_error(s: &str) -> AppError {
     match s {
         "attachment" => error(
             "creative_attachment_unconfirmed",
-            "网页未确认附加参考图，未发送生成请求。",
+            "网页未确认附加参考素材，未发送生成请求。",
+            false,
+        ),
+        "attach_reject" => error(
+            "creative_attachment_rejected",
+            "网页提示参考素材过大或格式不支持，请压缩或更换素材。",
+            false,
+        ),
+        "video_weekly_limit" => error(
+            "video_weekly_limit",
+            "此账号已达 7 天周视频生成上限。",
+            true,
+        ),
+        "video_24h_limit" => error("video_24h_limit", "此账号已达 24 小时视频生成上限。", true),
+        "video_region_limit" => error("video_region_limit", "当前线路地区暂不支持视频生成。", true),
+        "refusal" => error(
+            "creative_refusal",
+            "Muse 拒绝了本次生成请求，请调整提示词后重试。",
+            false,
+        ),
+        "undelivered" => error(
+            "creative_undelivered",
+            "消息未能送达 Muse 服务器，请检查网络与账号状态。",
             false,
         ),
         "source" => error(
@@ -66,16 +91,25 @@ fn status_error(s: &str) -> AppError {
         _ => composer_error(),
     }
 }
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     view: &Webview,
     mode: Mode,
     prompt: &str,
-    reference: Option<&str>,
+    references: &[media::ReferenceInput],
+    ref_digests: &[Vec<u8>],
+    cancel: &AtomicBool,
     mut capture_thread: impl FnMut(&str) -> Result<(), AppError>,
+    mut on_stage: impl FnMut(&'static str),
 ) -> Result<media::Media, AppError> {
     let end = Instant::now() + Duration::from_secs(300);
     let ready = Instant::now() + Duration::from_secs(40);
+    on_stage("preparing");
     loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(cancelled_error());
+        }
         if Instant::now() >= ready {
             return Err(composer_error());
         }
@@ -90,7 +124,17 @@ pub(super) fn run(
         }
         pause();
     }
-    let args = serde_json::json!({"mode":mode,"prompt":prompt,"reference":reference,"limit":media::MAX_MEDIA});
+    let first_ref = references.first().map(|r| r.data_url.as_str());
+    let args = serde_json::json!({
+        "mode": mode,
+        "prompt": prompt,
+        "reference": first_ref,
+        "references": references,
+        "limit": media::MAX_MEDIA,
+    });
+    if !references.is_empty() {
+        on_stage("attaching");
+    }
     let start = format!("{}({args})", include_str!("composer.js"));
     let status = eval(view, &start, 32, end)?;
     if status != "started" {
@@ -98,12 +142,17 @@ pub(super) fn run(
     }
     let mut thread_id: Option<String> = None;
     let mut submitted = false;
+    on_stage("submitting");
     let size = loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(cancelled_error());
+        }
         let args = serde_json::json!({"threadId":thread_id,"prompt":prompt,"submitted":submitted});
         let expression = format!("{}({args})", include_str!("capture.js"));
         let s = eval(view, &expression, 160, end)?;
         if s == "submitted" {
             submitted = true;
+            on_stage("generating");
             continue;
         }
         if let Some(id) = s.strip_prefix("thread:") {
@@ -131,6 +180,7 @@ pub(super) fn run(
                     }
                 }
                 thread_id = Some(id.to_owned());
+                on_stage("generating");
             }
             continue;
         }
@@ -154,9 +204,13 @@ pub(super) fn run(
     if size > media::MAX_MEDIA {
         return Err(media::too_large());
     }
+    on_stage("extracting");
     let thread_id = thread_id.ok_or_else(composer_error)?;
     let mut bytes = Vec::with_capacity(size);
     while bytes.len() < size {
+        if cancel.load(Ordering::Acquire) {
+            return Err(cancelled_error());
+        }
         let offset = bytes.len();
         let n = (size - offset).min(48 * 1024);
         let encoded_len = n.div_ceil(3) * 4;
@@ -177,7 +231,7 @@ pub(super) fn run(
         }
         bytes.extend_from_slice(&chunk);
     }
-    media::Media::new(mode, bytes, reference)
+    media::Media::new_with_digests(mode, bytes, ref_digests)
 }
 
 fn recovery_error(message: &str) -> AppError {

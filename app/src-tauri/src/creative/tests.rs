@@ -136,6 +136,45 @@ fn prompts_options_and_references_validate_independently() {
     assert!(media::validate_reference(&PNG.replace("image/png", "image/jpeg")).is_err());
     assert!(media::validate_reference("https://muse.ai/image.png").is_err());
     assert!(media::validate_reference("data:image/svg+xml;base64,PHN2Zz4=").is_err());
+
+    let video_opts = GenerateOptions {
+        duration: Some(12),
+        video_mode: Some("edit".into()),
+        brief: Some(BriefOptions {
+            camera: Some("慢速推轨".into()),
+            ..BriefOptions::default()
+        }),
+        ..GenerateOptions::default()
+    };
+    let (built, _) = request_v2(
+        Mode::Video,
+        "将背景改为黄昏",
+        "21:9",
+        &[media::ReferenceInput {
+            kind: "image".into(),
+            data_url: PNG.into(),
+            file_name: Some("ref.png".into()),
+        }],
+        &video_opts,
+    )
+    .unwrap();
+    assert!(built.contains("时长约 12 秒"));
+    assert!(built.contains("Edit @Video1, do not continue it."));
+    assert!(built.contains("@Image1[图1]"));
+    assert!(built.contains("镜头：慢速推轨"));
+    assert!(
+        request_v2(
+            Mode::Video,
+            "超长",
+            "16:9",
+            &[],
+            &GenerateOptions {
+                duration: Some(31),
+                ..GenerateOptions::default()
+            }
+        )
+        .is_err()
+    );
 }
 #[test]
 fn previews_and_saves_use_the_validated_bytes_not_page_paths() {

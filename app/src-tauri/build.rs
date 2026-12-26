@@ -11,6 +11,7 @@ fn main() {
             "creative_generate_video_for_account",
             "creative_get_task",
             "creative_recover_task",
+            "creative_cancel_task",
             "creative_save_result",
             "creative_save_local_result",
             "proxy_pool_snapshot",
