@@ -303,6 +303,7 @@ mod tests {
                 account_id: owner.into(),
                 opener_tab_id: None,
                 purpose: "normal",
+                group_id: None,
                 title: String::new(),
                 display_url: "https://muse.ai".into(),
                 load_state: LoadState::Ready,

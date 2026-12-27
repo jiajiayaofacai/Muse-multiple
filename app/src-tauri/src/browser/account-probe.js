@@ -191,18 +191,27 @@
     }
   }
 
+  const PLACEHOLDER_AVATAR_RE = /(?:虚拟形象|虛擬形象|虚拟替身|虛擬替身|agent\s*avatar|virtual\s*avatar|companion\s*avatar)/iu;
+  const GENERIC_COMPANION_NAMES = /^(?:muse|meta|muse\s*ai|聊天|对话|對話|资源库|資源庫|设置|設定|更多|首页|首頁|主页|主頁|我的|账号|帳號|账户|帳戶|个人资料|個人資料|资料|資料|头像|頭像|虚拟形象|虛擬形象|智能体虚拟形象|智能體虛擬形象|我的虚拟形象|代理虚拟替身|代理虛擬替身|虚拟替身|虛擬替身|智能体|智能體|助手|登录|登入|chat|chats|library|settings|more|home|profile|account|avatar|agent\s*avatar|companion\s*avatar|virtual\s*avatar|agent|assistant|companion|login|sign\s*in)$/iu;
   const profileName = value => {
     if (typeof value !== 'string') return '';
     const name = value.trim();
     const normalized = name.normalize('NFKC');
     if (!name || Array.from(name).length > 80 || /[@\u0000-\u001f\u007f-\u009f]/u.test(normalized) ||
         /^(?:https?:\/\/|data:|blob:|tel:|mailto:)/i.test(normalized) ||
-        (/\p{Nd}/u.test(normalized) && /^[\p{Nd}\s+().*#x•…\p{Pd}]+$/iu.test(normalized))) return '';
+        (/\p{Nd}/u.test(normalized) && /^[\p{Nd}\s+().*#x•…\p{Pd}]+$/iu.test(normalized)) ||
+        PLACEHOLDER_AVATAR_RE.test(normalized) || /^(?:头像|頭像|avatar)$/iu.test(normalized)) return '';
     return name;
   };
-  const stripCompanionStatus = raw => profileName(
-    String(raw || '').replace(/\s*[·|•-]?\s*(?:空闲中|正在预热|已连接|在线|idle|warming\s*up|connected|online)\s*$/iu, '').trim()
-  );
+  const stripCompanionStatus = raw => {
+    let text = String(raw || '').normalize('NFKC').trim();
+    text = text.replace(/\s*[·|•-]?\s*(?:空闲中|正在预热|已连接|在线|离线|忙碌|思考中|生成中|idle|warming\s*up|connected|online|offline|busy|thinking)\s*$/iu, '').trim();
+    text = text.replace(/\s*(?:\(your\s+muse\)|（你的\s*muse）)\s*$/iu, '').trim();
+    const possessive = text.match(/^(.+?)(?:的\s*(?:智能体|智能體|代理)?(?:虚拟形象|虛擬形象|虚拟替身|虛擬替身|头像|頭像)|'s\s+(?:agent\s+|virtual\s+|companion\s+)?avatar)\s*$/iu);
+    if (possessive) text = possessive[1].trim();
+    const cleaned = profileName(text);
+    return cleaned && !GENERIC_COMPANION_NAMES.test(cleaned) ? cleaned : '';
+  };
   function avatarSource(value, loaded = false) {
     if (typeof value !== 'string' || !value.trim()) return '';
     if (loaded && value.length <= 10000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
@@ -444,9 +453,9 @@
     const records = all.map(image => {
       const control = image.closest('button, a, [role="button"], [role="link"], header, nav') || image.parentElement;
       const rawLabel = control
-        ? [control.getAttribute?.('aria-label'), control.getAttribute?.('title'), control.textContent].map(value => stripCompanionStatus(value)).find(Boolean) || ''
+        ? [control.getAttribute?.('aria-label'), control.getAttribute?.('title'), control.textContent].map(value => companionNameFromValue(value)).find(Boolean) || ''
         : '';
-      const label = /^muse$/i.test(rawLabel) ? '' : rawLabel;
+      const label = rawLabel;
       return { name: label, url: avatarSource(image.currentSrc || image.src, image.complete), id: '', image, control, siteOnly: false };
     }).filter(record => record.name || record.url);
     if (!records.length) return null;
@@ -455,10 +464,8 @@
     if (pool.length !== 1) return null;
     return pool[0];
   }
-  const GENERIC_COMPANION_NAMES = /^(?:muse|meta|muse\s*ai|聊天|设置|更多|chat|settings|more)$/iu;
   function companionNameFromValue(raw) {
-    const cleaned = stripCompanionStatus(raw);
-    return cleaned && !GENERIC_COMPANION_NAMES.test(cleaned) ? cleaned : '';
+    return stripCompanionStatus(raw);
   }
   function mediaReady(el) {
     if (!el) return false;
@@ -502,7 +509,10 @@
       const dockNames = [];
       for (const link of root.querySelectorAll?.('a[href="/"], a[href="https://muse.ai/"]') || []) {
         if (link.closest?.(AVATAR_EXCLUDED) || !(link.getClientRects?.().length > 0) || link.checkVisibility?.({ visibilityProperty: true }) === false) continue;
-        const match = String(link.getAttribute?.('aria-label') || '').trim().match(/^打开与(.+?)的完整聊天$/u);
+        const aria = String(link.getAttribute?.('aria-label') || '').trim();
+        const match = aria.match(/^打开与(.+?)的完整聊天$/u)
+          || aria.match(/^開啟與(.+?)的完整聊天$/u)
+          || aria.match(/^Open full chat with (.+?)$/iu);
         const candidate = match ? companionNameFromValue(match[1]) : '';
         if (candidate && !dockNames.includes(candidate)) {
           dockNames.push(candidate);
@@ -512,13 +522,12 @@
       if (dockNames.length > 1) return null;
       if (dockNames.length === 1) name = dockNames[0];
     }
-    if (!name && !image && root === document && profilePage()) {
+    if (!name && root === document && profilePage()) {
       const title = typeof document.title === 'string' ? document.title.trim() : '';
-      const match = title.match(/^(?:聊天|资源库|对话|Chat|Library)\s*[—–]\s*(.+)$/u);
-      const candidate = match ? profileName(match[1]) : '';
-      if (candidate && !/^(?:muse|meta|muse\s*ai)$/iu.test(candidate)) {
-        return { name: candidate, url: '', id: '', image: null, control: null, siteOnly: false };
-      }
+      const match = title.match(/^(?:聊天|资源库|資源庫|对话|對話|Chat|Library)\s*[—–\-|]\s*(.+)$/u)
+        || title.match(/^(.+?)\s*[—–\-|]\s*(?:Muse|Muse\s*AI)$/iu);
+      const candidate = match ? companionNameFromValue(match[1]) : '';
+      if (candidate) name = candidate;
     }
     if (!name && !image) return null;
     const url = image ? avatarSource(image.currentSrc || image.src, image.complete) : '';

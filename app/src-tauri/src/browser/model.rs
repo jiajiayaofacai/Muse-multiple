@@ -68,6 +68,8 @@ pub struct Tab {
     pub account_id: String,
     pub opener_tab_id: Option<String>,
     pub purpose: &'static str,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
     pub title: String,
     pub display_url: String,
     pub load_state: LoadState,
@@ -410,6 +412,20 @@ pub enum Action {
         account_id: String,
         url: String,
     },
+    OpenGroupTab {
+        group_id: String,
+        account_id: String,
+        url: String,
+    },
+    ResetGroupTab {
+        group_id: String,
+        account_id: String,
+        url: String,
+    },
+    CloseGroupTab {
+        group_id: String,
+        account_id: String,
+    },
     ActivateTab {
         account_id: String,
         tab_id: String,
@@ -496,6 +512,16 @@ pub enum ProjectLink {
     Releases,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SlotBounds {
+    pub tab_id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContentBounds {
@@ -505,6 +531,10 @@ pub struct ContentBounds {
     pub height: f64,
     pub visible: bool,
     pub layout_seq: u64,
+    #[serde(default)]
+    pub slots: Vec<SlotBounds>,
+    #[serde(default)]
+    pub active_group_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -571,6 +601,16 @@ mod proxy_compat_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn content_bounds_defaults_active_group_id_to_none() {
+        let bounds: ContentBounds = serde_json::from_str(
+            r#"{"x":0,"y":0,"width":800,"height":600,"visible":true,"layoutSeq":1}"#,
+        )
+        .unwrap();
+        assert_eq!(bounds.active_group_id, None);
+        assert!(bounds.slots.is_empty());
     }
 }
 

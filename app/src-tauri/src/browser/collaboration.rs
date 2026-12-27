@@ -343,6 +343,425 @@ pub(crate) async fn group_delivery_send(
     .map_err(|_| unknown())?
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct GroupRoomSendTarget {
+    pub account_id: String,
+    pub tab_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GroupRoomSendResult {
+    pub account_id: String,
+    pub tab_id: String,
+    pub status: &'static str,
+    pub message: &'static str,
+}
+
+fn send_result(
+    account_id: String,
+    tab_id: String,
+    status: &'static str,
+    message: &'static str,
+) -> GroupRoomSendResult {
+    GroupRoomSendResult {
+        account_id,
+        tab_id,
+        status,
+        message,
+    }
+}
+
+fn send_one_room_target(
+    app: &AppHandle,
+    group_id: &str,
+    target: GroupRoomSendTarget,
+    prompt: &str,
+) -> GroupRoomSendResult {
+    let GroupRoomSendTarget { account_id, tab_id } = target;
+    let check = (|| {
+        let r = registry::lock(app).map_err(|_| ("not_ready", "工作区正忙，未发送。"))?;
+        let acc_idx = r
+            .account(&account_id)
+            .map_err(|_| ("not_ready", "账号不存在或已被移除，未发送。"))?;
+        if r.snapshot.accounts[acc_idx].hibernated {
+            return Err(("not_ready", "账号已休眠，不会自动唤醒。"));
+        }
+        let tab_idx = r
+            .tab(&account_id, &tab_id)
+            .map_err(|_| ("not_ready", "群聊标签未打开或已关闭。"))?;
+        let tab = &r.snapshot.tabs[tab_idx];
+        if tab.purpose != "group" || tab.group_id.as_deref() != Some(group_id) {
+            return Err(("not_ready", "目标标签不属于此群聊。"));
+        }
+        if r.active_popup_for_opener(&tab_id).is_some() {
+            return Err(("busy_or_modal", "连接器授权窗口打开中，已跳过发送。"));
+        }
+        if tab.display_url != "https://muse.ai" || !matches!(tab.load_state, LoadState::Ready) {
+            return Err(("not_ready", "页面尚未就绪，未发送。"));
+        }
+        let reauth = r
+            .snapshot
+            .runtimes
+            .iter()
+            .any(|rt| rt.account_id == account_id && rt.session_status == "reauthRequired");
+        if reauth {
+            return Err(("reauth_required", "会话需要重新登录，未发送。"));
+        }
+        Ok(())
+    })();
+    if let Err((status, message)) = check {
+        return send_result(account_id, tab_id, status, message);
+    }
+    let Ok(view) = views::get(app, &account_id, &tab_id) else {
+        return send_result(account_id, tab_id, "not_ready", "原生视图不可用，未发送。");
+    };
+    let nonce = Uuid::new_v4().to_string();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let expires_at = super::now().saturating_add(3_000);
+    let args = serde_json::json!({
+        "nonce": nonce,
+        "prompt": prompt,
+        "expiresAt": expires_at,
+    });
+    let start = format!("({})({args})", include_str!("group-room-send.js"));
+    let mut status = match eval(&view, start, deadline) {
+        Ok(value) => value,
+        Err(_) => {
+            return send_result(
+                account_id,
+                tab_id,
+                "unknown",
+                "未能确认注入状态，请检查该列原页，未自动重发。",
+            );
+        }
+    };
+    if status == "prepared" {
+        let Ok(nonce_json) = serde_json::to_string(&nonce) else {
+            return send_result(account_id, tab_id, "unknown", "发送校验失败，未重试。");
+        };
+        let poll = format!(
+            "window.__museGroupRoomPoll ? window.__museGroupRoomPoll({nonce_json}) : 'unknown'"
+        );
+        while Instant::now() < deadline {
+            match eval(&view, poll.clone(), deadline) {
+                Ok(next) => {
+                    status = next;
+                    if status != "waiting" {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    return send_result(
+                        account_id,
+                        tab_id,
+                        "unknown",
+                        "发送回执超时，请检查该列原页，未自动重发。",
+                    );
+                }
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+    }
+    match status.as_str() {
+        "dispatched" => send_result(account_id, tab_id, "dispatched", "已触发发送"),
+        "busy_or_modal" => send_result(
+            account_id,
+            tab_id,
+            "busy_or_modal",
+            "存在待处理卡片、弹窗或正在生成，已跳过",
+        ),
+        "draft_exists" => send_result(
+            account_id,
+            tab_id,
+            "draft_exists",
+            "输入框已有草稿或附件，未覆盖",
+        ),
+        "not_ready" => send_result(account_id, tab_id, "not_ready", "页面尚未就绪，未发送"),
+        _ => send_result(
+            account_id,
+            tab_id,
+            "unknown",
+            "发送结果未知，请核对该列原页，未自动重发",
+        ),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn group_room_send(
+    webview: Webview,
+    app: AppHandle,
+    group_id: String,
+    targets: Vec<GroupRoomSendTarget>,
+    prompt: String,
+) -> Result<Vec<GroupRoomSendResult>, AppError> {
+    crate::authorize(&webview)?;
+    let trimmed = prompt.trim();
+    if !super::valid_uuid(&group_id)
+        || trimmed.is_empty()
+        || prompt.chars().count() > 40_000
+        || targets.is_empty()
+        || targets.len() > 12
+    {
+        return Err(AppError::new(
+            "group_send_invalid",
+            "群聊发送参数无效；消息非空且最多并发 12 个成员。",
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut unique = Vec::with_capacity(targets.len());
+    for target in targets {
+        if !super::valid_uuid(&target.account_id) || !super::valid_uuid(&target.tab_id) {
+            return Err(AppError::new(
+                "group_send_invalid",
+                "目标账号或标签编号无效。",
+            ));
+        }
+        if seen.insert((target.account_id.clone(), target.tab_id.clone())) {
+            unique.push(target);
+        }
+    }
+    let text = trimmed.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let handles = unique
+            .into_iter()
+            .map(|target| {
+                let app_clone = app.clone();
+                let group_clone = group_id.clone();
+                let text_clone = text.clone();
+                thread::spawn(move || {
+                    send_one_room_target(&app_clone, &group_clone, target, &text_clone)
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|_| unknown())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct GroupRoomObserveTarget {
+    pub account_id: String,
+    pub tab_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GroupRoomObserveResult {
+    pub account_id: String,
+    pub tab_id: String,
+    pub ready: bool,
+    pub generating: bool,
+    pub agent_count: usize,
+    pub user_count: usize,
+    pub latest_text: String,
+    pub media_count: usize,
+    pub media_kinds: Vec<String>,
+    pub interactive_card: Option<String>,
+    pub card_summary: String,
+    pub has_popup: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawObservePayload {
+    #[serde(default)]
+    ready: bool,
+    #[serde(default)]
+    generating: bool,
+    #[serde(default)]
+    agent_count: usize,
+    #[serde(default)]
+    user_count: usize,
+    #[serde(default)]
+    latest_text: String,
+    #[serde(default)]
+    media_count: usize,
+    #[serde(default)]
+    media_kinds: Vec<String>,
+    #[serde(default)]
+    interactive_card: Option<String>,
+    #[serde(default)]
+    card_summary: String,
+}
+
+fn empty_observe(account_id: String, tab_id: String, has_popup: bool) -> GroupRoomObserveResult {
+    let (interactive_card, card_summary) = if has_popup {
+        (
+            Some("connector".to_owned()),
+            "连接器授权窗口已打开，请在右侧原生面板中完成授权".to_owned(),
+        )
+    } else {
+        (None, String::new())
+    };
+    GroupRoomObserveResult {
+        account_id,
+        tab_id,
+        ready: false,
+        generating: false,
+        agent_count: 0,
+        user_count: 0,
+        latest_text: String::new(),
+        media_count: 0,
+        media_kinds: Vec::new(),
+        interactive_card,
+        card_summary,
+        has_popup,
+    }
+}
+
+fn eval_json(view: &Webview, script: String, deadline: Instant) -> Result<String, AppError> {
+    let budget = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or_else(unknown)?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    view.eval_with_callback(script, move |raw| {
+        let value = (raw.len() <= 128 * 1024)
+            .then(|| serde_json::from_str::<String>(&raw).ok())
+            .flatten();
+        let _ = tx.try_send(value);
+    })
+    .map_err(|_| unknown())?;
+    rx.recv_timeout(budget.min(Duration::from_millis(1500)))
+        .ok()
+        .flatten()
+        .ok_or_else(unknown)
+}
+
+fn observe_one_room_target(
+    app: &AppHandle,
+    group_id: &str,
+    target: GroupRoomObserveTarget,
+) -> GroupRoomObserveResult {
+    let GroupRoomObserveTarget { account_id, tab_id } = target;
+    let check = (|| {
+        let r = registry::lock(app).ok()?;
+        let acc_idx = r.account(&account_id).ok()?;
+        if r.snapshot.accounts[acc_idx].hibernated {
+            return None;
+        }
+        let tab_idx = r.tab(&account_id, &tab_id).ok()?;
+        let tab = &r.snapshot.tabs[tab_idx];
+        if tab.purpose != "group" || tab.group_id.as_deref() != Some(group_id) {
+            return None;
+        }
+        let has_popup = r.active_popup_for_opener(&tab_id).is_some();
+        let ready =
+            tab.display_url == "https://muse.ai" && matches!(tab.load_state, LoadState::Ready);
+        Some((ready, has_popup))
+    })();
+    let Some((page_ready, has_popup)) = check else {
+        return empty_observe(account_id, tab_id, false);
+    };
+    if !page_ready {
+        return empty_observe(account_id, tab_id, has_popup);
+    }
+    let Ok(view) = views::get(app, &account_id, &tab_id) else {
+        return empty_observe(account_id, tab_id, has_popup);
+    };
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    let Ok(json_text) = eval_json(
+        &view,
+        include_str!("group-room-observe.js").to_owned(),
+        deadline,
+    ) else {
+        return empty_observe(account_id, tab_id, has_popup);
+    };
+    let Ok(parsed) = serde_json::from_str::<RawObservePayload>(&json_text) else {
+        return empty_observe(account_id, tab_id, has_popup);
+    };
+    let (interactive_card, card_summary) = if has_popup {
+        (
+            Some("connector".to_owned()),
+            "连接器授权窗口已打开，请在右侧原生面板中完成授权".to_owned(),
+        )
+    } else {
+        let valid_card = parsed
+            .interactive_card
+            .filter(|k| matches!(k.as_str(), "approval" | "security" | "connector"));
+        let summary = if valid_card.is_some() {
+            parsed.card_summary.chars().take(120).collect()
+        } else {
+            String::new()
+        };
+        (valid_card, summary)
+    };
+    let media_kinds = parsed
+        .media_kinds
+        .into_iter()
+        .filter(|k| k == "image" || k == "video")
+        .take(2)
+        .collect();
+    GroupRoomObserveResult {
+        account_id,
+        tab_id,
+        ready: parsed.ready,
+        generating: parsed.generating,
+        agent_count: parsed.agent_count,
+        user_count: parsed.user_count,
+        latest_text: parsed.latest_text.chars().take(12_000).collect(),
+        media_count: parsed.media_count.min(20),
+        media_kinds,
+        interactive_card,
+        card_summary,
+        has_popup,
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn group_room_observe(
+    webview: Webview,
+    app: AppHandle,
+    group_id: String,
+    targets: Vec<GroupRoomObserveTarget>,
+) -> Result<Vec<GroupRoomObserveResult>, AppError> {
+    crate::authorize(&webview)?;
+    if !super::valid_uuid(&group_id) || targets.len() > 12 {
+        return Err(AppError::new(
+            "group_observe_invalid",
+            "群聊状态读取参数无效。",
+        ));
+    }
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut unique = Vec::with_capacity(targets.len());
+    for target in targets {
+        if !super::valid_uuid(&target.account_id) || !super::valid_uuid(&target.tab_id) {
+            return Err(AppError::new(
+                "group_observe_invalid",
+                "目标账号或标签编号无效。",
+            ));
+        }
+        if seen.insert((target.account_id.clone(), target.tab_id.clone())) {
+            unique.push(target);
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let handles = unique
+            .into_iter()
+            .map(|target| {
+                let app_clone = app.clone();
+                let group_clone = group_id.clone();
+                thread::spawn(move || observe_one_room_target(&app_clone, &group_clone, target))
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|_| unknown())
+}
+
 #[cfg(test)]
 #[path = "collaboration_tests.rs"]
 mod tests;

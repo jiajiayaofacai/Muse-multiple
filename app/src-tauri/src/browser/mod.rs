@@ -494,6 +494,8 @@ pub fn begin_layout(app: &AppHandle) -> Result<u64, AppError> {
             height: 0.,
             visible: false,
             layout_seq: seq,
+            slots: Vec::new(),
+            active_group_id: None,
         });
         seq
     };
@@ -514,16 +516,34 @@ pub fn layout(app: &AppHandle, mut bounds: ContentBounds) -> Result<(), AppError
         .map_err(AppError::native)?
         .to_logical::<f64>(window.scale_factor().map_err(AppError::native)?);
     {
+        if let Some(ref gid) = bounds.active_group_id
+            && !valid_uuid(gid)
+        {
+            return Err(AppError::new("invalid_layout", "群聊编号无效"));
+        }
         let mut r = registry::lock(app)?;
-        let clipped = logic::clipped_layout_bounds(
-            [bounds.x, bounds.y, bounds.width, bounds.height],
-            [size.width, size.height],
-            bounds.layout_seq,
-            r.bounds.as_ref().map(|b| b.layout_seq),
-        )
-        .ok_or_else(|| AppError::new("invalid_layout", "原生布局请求无效；未读取网页内容"))?;
-        [bounds.x, bounds.y, bounds.width, bounds.height] = clipped;
-        bounds.visible &= bounds.width > 0. && bounds.height > 0.;
+        let previous_seq = r.bounds.as_ref().map(|b| b.layout_seq);
+        if bounds.slots.is_empty() {
+            let clipped = logic::clipped_layout_bounds(
+                [bounds.x, bounds.y, bounds.width, bounds.height],
+                [size.width, size.height],
+                bounds.layout_seq,
+                previous_seq,
+            )
+            .ok_or_else(|| AppError::new("invalid_layout", "原生布局请求无效；未读取网页内容"))?;
+            [bounds.x, bounds.y, bounds.width, bounds.height] = clipped;
+            bounds.visible &= bounds.width > 0. && bounds.height > 0.;
+        } else {
+            let clipped = logic::clipped_slots(
+                &bounds.slots,
+                [size.width, size.height],
+                bounds.layout_seq,
+                previous_seq,
+            )
+            .ok_or_else(|| AppError::new("invalid_layout", "群聊多视图布局请求无效"))?;
+            bounds.slots = clipped;
+            bounds.visible &= !bounds.slots.is_empty();
+        }
         r.bounds = Some(bounds);
     }
     views::apply_layout(app)

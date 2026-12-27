@@ -46,13 +46,12 @@ export function createProbeScheduler(callbacks: ProbeSchedulerCallbacks): ProbeS
         list.push(target);
         groups.set(key, list);
       }
-      let first = true;
-      for (const list of groups.values()) {
-        for (const target of list) {
-          if (disposed) return processed;
-          if (!first) await sleep(STAGGER_MS);
-          first = false;
-          if (disposed) return processed;
+      await Promise.all([...groups.values()].map(async list => {
+        for (let index = 0; index < list.length; index += 1) {
+          const target = list[index];
+          if (disposed) return;
+          if (index > 0) await sleep(STAGGER_MS);
+          if (disposed) return;
           if (includeSession) {
             await callbacks.runSession(target.accountId, target.tabId);
           }
@@ -61,7 +60,7 @@ export function createProbeScheduler(callbacks: ProbeSchedulerCallbacks): ProbeS
           }
           processed += 1;
         }
-      }
+      }));
     } finally {
       running = false;
     }

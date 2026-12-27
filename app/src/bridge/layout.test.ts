@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContentBounds } from '../../contracts/workspace';
-import { NativeLayout, slotGeometry } from './layout';
+import { multiSlotGeometry, NativeLayout, slotGeometry } from './layout';
 
 describe('原生 slot 布局（不创建真实 WebView）', () => {
   let notifyResize: () => void;
@@ -174,5 +174,54 @@ describe('原生 slot 布局（不创建真实 WebView）', () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1][0].layoutSeq).toBeGreaterThan(send.mock.calls[0][0].layoutSeq);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('multiSlotGeometry 裁切越界槽位、过滤过小或重叠槽位并在隐藏时清空', () => {
+    const container = { x: 200, y: 100, width: 800, height: 500 };
+    const viewport = { width: 950, height: 600 };
+    const out = multiSlotGeometry([
+      { tabId: 't1', rect: { x: 200, y: 100, width: 390, height: 500 } },
+      { tabId: 't2', rect: { x: 600, y: 100, width: 420, height: 500 } },
+      { tabId: 't3', rect: { x: 210, y: 100, width: 200, height: 200 } },
+      { tabId: 'tiny', rect: { x: 930, y: 100, width: 40, height: 200 } },
+    ], container, true, viewport);
+    expect(out.visible).toBe(true);
+    expect(out.slots).toEqual([
+      { tabId: 't1', x: 200, y: 100, width: 390, height: 500 },
+      { tabId: 't2', x: 600, y: 100, width: 350, height: 500 },
+    ]);
+    expect(multiSlotGeometry([{ tabId: 't1', rect: { x: 200, y: 100, width: 300, height: 300 } }], container, false, viewport)).toEqual({
+      x: 0, y: 0, width: 0, height: 0, visible: false, slots: [],
+    });
+  });
+
+  it('NativeLayout setMultiSlots 切换多槽与清空隐藏', async () => {
+    const send = vi.fn<(bounds: ContentBounds) => Promise<void>>().mockResolvedValue();
+    const container = { getBoundingClientRect: () => ({ x: 0, y: 0, width: 1000, height: 600 }) } as HTMLElement;
+    const col1 = { getBoundingClientRect: () => ({ x: 0, y: 0, width: 490, height: 600 }) } as HTMLElement;
+    const col2 = { getBoundingClientRect: () => ({ x: 500, y: 0, width: 490, height: 600 }) } as HTMLElement;
+    reporter = new NativeLayout(slot, send, vi.fn(), { initialSequence: 0 });
+    await reporter.setMultiSlots(() => [{ tabId: 'a', element: col1 }, { tabId: 'b', element: col2 }], container);
+    expect(send).toHaveBeenLastCalledWith({
+      x: 0, y: 0, width: 0, height: 0, visible: true, layoutSeq: 1,
+      slots: [
+        { tabId: 'a', x: 0, y: 0, width: 490, height: 600 },
+        { tabId: 'b', x: 500, y: 0, width: 490, height: 600 },
+      ],
+    });
+    await reporter.setMultiSlots(null);
+    expect(send).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 0, height: 0, visible: false, layoutSeq: 2 });
+  });
+
+  it('NativeLayout setActiveGroupId 透传并清空离屏群聊 ID', async () => {
+    const send = vi.fn<(bounds: ContentBounds) => Promise<void>>().mockResolvedValue();
+    reporter = new NativeLayout(slot, send, vi.fn(), { initialSequence: 0 });
+    await reporter.setActiveGroupId('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    expect(send).toHaveBeenLastCalledWith({
+      x: 0, y: 0, width: 0, height: 0, visible: false, layoutSeq: 1,
+      activeGroupId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    });
+    await reporter.setActiveGroupId(null);
+    expect(send).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 0, height: 0, visible: false, layoutSeq: 2 });
   });
 });

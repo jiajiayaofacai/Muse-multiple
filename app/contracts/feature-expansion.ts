@@ -10,10 +10,38 @@ export interface ProxyPoolSnapshot { revision: number; pools: ProxyPool[]; route
 export interface ProxyNodeResult { nodeId: string; reachable: boolean; latencyMs: number | null; message: string }
 
 export interface CollaborationMember { accountId: string; role: string }
-export interface CollaborationGroup { id: string; name: string; members: CollaborationMember[]; sharedContext: string; createdAt: number; updatedAt: number }
+export interface CollaborationGroup {
+  id: string;
+  name: string;
+  members: CollaborationMember[];
+  sharedContext: string;
+  createdAt: number;
+  updatedAt: number;
+  memberThreads?: Record<string, string>;
+  columns?: 2 | 3;
+}
 export interface GroupMessagePreview { accountId: string; accountName: string; role: string; prompt: string }
 export interface GroupDeliveryPreview { id: string; accountId: string; accountName: string; tabId: string; destination: string; prompt: string; expiresAt: number }
 export interface GroupDeliveryResult { id: string; status: 'dispatched' | 'blocked' }
+export interface GroupRoomSendTarget { accountId: string; tabId: string }
+export type GroupRoomSendStatus = 'dispatched' | 'busy_or_modal' | 'draft_exists' | 'not_ready' | 'reauth_required' | 'unknown';
+export interface GroupRoomSendResult { accountId: string; tabId: string; status: GroupRoomSendStatus; message: string }
+export type GroupRoomInteractiveCard = 'approval' | 'security' | 'connector';
+export interface GroupRoomObserveTarget { accountId: string; tabId: string }
+export interface GroupRoomObserveResult {
+  accountId: string;
+  tabId: string;
+  ready: boolean;
+  generating: boolean;
+  agentCount: number;
+  userCount: number;
+  latestText: string;
+  mediaCount: number;
+  mediaKinds: Array<'image' | 'video'>;
+  interactiveCard: GroupRoomInteractiveCard | null;
+  cardSummary: string;
+  hasPopup: boolean;
+}
 
 export type CanvasNodeKind = 'text' | 'image' | 'video';
 export type CanvasTaskState = 'idle' | 'queued' | 'processing' | 'completed' | 'failed' | 'unknown';

@@ -262,7 +262,10 @@ export function quotaRefreshTargets(snapshot: WorkspaceSnapshot | null): QuotaRe
   return snapshot.accounts.flatMap(account => {
     if (account.hibernated) return [];
     const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
-    const tab = snapshot.tabs.find(item => item.accountId === account.id && item.id === runtime?.activeTabId);
+    const activeTab = snapshot.tabs.find(item => item.accountId === account.id && item.id === runtime?.activeTabId);
+    const tab = activeTab && isReadyMuseTab(activeTab)
+      ? activeTab
+      : snapshot.tabs.find(item => item.accountId === account.id && item.purpose === 'group' && isReadyMuseTab(item));
     if (!tab || !isReadyMuseTab(tab) || runtime?.quota?.state === 'checking') return [];
     return [{ accountId: account.id, tabId: tab.id }];
   });

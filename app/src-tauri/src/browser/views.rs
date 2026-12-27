@@ -390,6 +390,7 @@ fn build_with_features(
                 return false;
             }
             let mut allowed = url(target.as_str()).is_ok();
+            let mut group_thread_to_record: Option<(String, String)> = None;
             update(
                 &navigation_app,
                 &navigation_account,
@@ -405,6 +406,15 @@ fn build_with_features(
                         r.navigated(&navigation_tab);
                         r.snapshot.tabs[i].display_url = display_url(target);
                         r.snapshot.tabs[i].load_state = LoadState::Loading;
+                        if let Some(group_id) = r.snapshot.tabs[i].group_id.clone()
+                            && r.snapshot.tabs[i].purpose == "group"
+                            && target.origin().ascii_serialization() == "https://muse.ai"
+                            && target.query().is_none()
+                            && target.fragment().is_none()
+                            && crate::feature_store::valid_thread_path(target.path())
+                        {
+                            group_thread_to_record = Some((group_id, target.path().to_owned()));
+                        }
                     } else {
                         r.diagnostic(
                             Some(&navigation_account),
@@ -413,7 +423,18 @@ fn build_with_features(
                         );
                     }
                 },
-            ) && allowed
+            ) && {
+                if let Some((group_id, path)) = group_thread_to_record {
+                    let app_save = navigation_app.clone();
+                    let acc_save = navigation_account.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        crate::feature_store::record_group_member_thread(
+                            &app_save, &group_id, &acc_save, &path,
+                        );
+                    });
+                }
+                allowed
+            }
         })
         .on_new_window(move |target, features| {
             #[cfg(windows)]
@@ -544,7 +565,7 @@ pub(super) fn get(app: &AppHandle, account: &str, tab: &str) -> Result<Webview, 
 }
 
 pub(super) fn apply_layout(app: &AppHandle) -> Result<(), AppError> {
-    let (tabs, active, bounds) = {
+    let (tabs, active_group_tabs, active, bounds, resolved_slots) = {
         let r = registry::lock(app)?;
         let active = r
             .snapshot
@@ -557,21 +578,74 @@ pub(super) fn apply_layout(app: &AppHandle) -> Result<(), AppError> {
                     .filter(|id| r.tab(&rt.account_id, id).is_ok())
                     .cloned()
             });
-        (
-            r.snapshot
-                .tabs
+        let all_tabs = r
+            .snapshot
+            .tabs
+            .iter()
+            // A background probe view keeps its own visibility; the workspace layout never touches it.
+            .filter(|t| t.purpose != super::background::PURPOSE)
+            .map(|t| t.id.clone())
+            .collect::<Vec<_>>();
+        let active_gid = r.bounds.as_ref().and_then(|b| b.active_group_id.as_deref());
+        let active_group_tabs = r
+            .snapshot
+            .tabs
+            .iter()
+            .filter(|t| {
+                active_gid.is_some() && t.purpose == "group" && t.group_id.as_deref() == active_gid
+            })
+            .map(|t| t.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let resolved = r.bounds.as_ref().map(|b| {
+            b.slots
                 .iter()
-                // A background probe view keeps its own visibility; the workspace layout never touches it.
-                .filter(|t| t.purpose != super::background::PURPOSE)
-                .map(|t| t.id.clone())
-                .collect::<Vec<_>>(),
+                .filter_map(|slot| {
+                    let exists =
+                        r.snapshot.tabs.iter().any(|t| {
+                            t.id == slot.tab_id && t.purpose != super::background::PURPOSE
+                        });
+                    if !exists {
+                        return None;
+                    }
+                    // Connector OAuth popups spawned from a group tab render inside that member's drawer.
+                    let render_tab_id = r
+                        .active_popup_for_opener(&slot.tab_id)
+                        .unwrap_or_else(|| slot.tab_id.clone());
+                    Some(super::model::SlotBounds {
+                        tab_id: render_tab_id,
+                        x: slot.x,
+                        y: slot.y,
+                        width: slot.width,
+                        height: slot.height,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        (
+            all_tabs,
+            active_group_tabs,
             active,
             r.bounds.clone(),
+            resolved,
         )
     };
-    let Some(bounds) = bounds.filter(|b| b.visible && b.width > 0. && b.height > 0.) else {
+    let park_offscreen = |id: &str| -> Result<(), AppError> {
+        if let Some(view) = app.get_webview(&label(id)) {
+            view.set_bounds(Rect {
+                position: LogicalPosition::new(-10000., -10000.).into(),
+                size: LogicalSize::new(960., 760.).into(),
+            })
+            .map_err(AppError::native)?;
+            view.show().map_err(AppError::native)?;
+        }
+        Ok(())
+    };
+    let in_group_room = bounds.as_ref().is_some_and(|b| b.active_group_id.is_some());
+    let Some(bounds) = bounds.filter(|b| b.visible) else {
         for id in &tabs {
-            if let Some(view) = app.get_webview(&label(id)) {
+            if in_group_room && active_group_tabs.contains(id) {
+                park_offscreen(id)?;
+            } else if let Some(view) = app.get_webview(&label(id)) {
                 view.hide().map_err(AppError::native)?;
             }
         }
@@ -584,12 +658,62 @@ pub(super) fn apply_layout(app: &AppHandle) -> Result<(), AppError> {
         .inner_size()
         .map_err(AppError::native)?
         .to_logical::<f64>(window.scale_factor().map_err(AppError::native)?);
-    if !logic::valid_bounds(
-        [bounds.x, bounds.y, bounds.width, bounds.height],
-        [size.width, size.height],
-        bounds.layout_seq,
-        None,
-    ) {
+    if !bounds.slots.is_empty() {
+        let slots = resolved_slots.unwrap_or_default();
+        if logic::clipped_slots(&slots, [size.width, size.height], bounds.layout_seq, None)
+            .is_none()
+        {
+            for id in &tabs {
+                if in_group_room && active_group_tabs.contains(id) {
+                    park_offscreen(id)?;
+                } else if let Some(view) = app.get_webview(&label(id)) {
+                    view.hide().map_err(AppError::native)?;
+                }
+            }
+            return Ok(());
+        }
+        let mut shown = std::collections::HashSet::new();
+        for slot in &slots {
+            shown.insert(slot.tab_id.as_str());
+            if let Some(view) = app.get_webview(&label(&slot.tab_id)) {
+                view.set_bounds(Rect {
+                    position: LogicalPosition::new(slot.x, slot.y).into(),
+                    size: LogicalSize::new(slot.width, slot.height).into(),
+                })
+                .map_err(AppError::native)?;
+                view.show().map_err(AppError::native)?;
+            }
+        }
+        for id in &tabs {
+            if !shown.contains(id.as_str()) {
+                if in_group_room && active_group_tabs.contains(id) {
+                    park_offscreen(id)?;
+                } else if let Some(view) = app.get_webview(&label(id)) {
+                    view.hide().map_err(AppError::native)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    if in_group_room {
+        for id in &tabs {
+            if active_group_tabs.contains(id) {
+                park_offscreen(id)?;
+            } else if let Some(view) = app.get_webview(&label(id)) {
+                view.hide().map_err(AppError::native)?;
+            }
+        }
+        return Ok(());
+    }
+    if bounds.width <= 0.
+        || bounds.height <= 0.
+        || !logic::valid_bounds(
+            [bounds.x, bounds.y, bounds.width, bounds.height],
+            [size.width, size.height],
+            bounds.layout_seq,
+            None,
+        )
+    {
         // A resize may invalidate the last accepted bounds. Stay hidden until a fresh layout.
         for id in &tabs {
             if let Some(view) = app.get_webview(&label(id)) {

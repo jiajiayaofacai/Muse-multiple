@@ -1,0 +1,510 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  CollaborationGroup,
+  GroupRoomObserveResult,
+  GroupRoomSendResult,
+} from '../../contracts/feature-expansion';
+import type { WorkspaceSnapshot } from '../../contracts/workspace';
+import type { NativeBridge } from '../bridge/native';
+import {
+  buildGroupRelayPrompt,
+  createGroupRoomPage,
+  detectMentionQuery,
+  insertMention,
+  parseGroupMentions,
+} from './group-room';
+
+const accounts = [
+  { id: '11111111-1111-4111-8111-111111111111', name: '千问', note: '', lastUsedAt: 1 },
+  { id: '22222222-2222-4222-8222-222222222222', name: '小美', note: '', lastUsedAt: 2 },
+  { id: '33333333-3333-4333-8333-333333333333', name: '阿明', note: '', lastUsedAt: 3, hibernated: true },
+];
+
+const group: CollaborationGroup = {
+  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  name: '核心群',
+  members: accounts.map(a => ({ accountId: a.id, role: '' })),
+  sharedContext: '',
+  createdAt: 1,
+  updatedAt: 1,
+  memberThreads: {},
+};
+
+const tabA = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const tabB = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+function makeSnapshot(sessionStatus: 'unknown' | 'confirmed' = 'confirmed'): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    accounts,
+    tabs: [
+      { id: tabA, accountId: accounts[0].id, openerTabId: null, purpose: 'group', groupId: group.id, title: 'Muse', displayUrl: 'https://muse.ai', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: tabB, accountId: accounts[1].id, openerTabId: null, purpose: 'group', groupId: group.id, title: 'Muse', displayUrl: 'https://muse.ai', loadState: 'ready', canGoBack: false, canGoForward: false },
+    ],
+    runtimes: accounts.map(a => ({
+      accountId: a.id,
+      lifecycle: a.hibernated ? 'sleeping' : 'background',
+      sessionStatus: a.hibernated ? 'unknown' : sessionStatus,
+      activeTabId: null,
+      protectionReasons: [],
+      quota: a.id === accounts[0].id ? { state: 'available', remainingPercent: 94, checkedAt: Date.now(), safeMessage: null, extraLabel: '1B' } : null,
+    })),
+    settings: { closeBehavior: 'exit', theme: 'light', uiZoomPercent: 100, webZoomPercent: 100, autoSleepMinutes: 15, proxy: { enabled: false, scheme: 'http', host: '', port: 0 } },
+    diagnostics: [],
+    activeAccountId: null,
+    gateStatus: 'ok',
+  };
+}
+
+function emptyObserve(accountId: string, tabId: string, overrides: Partial<GroupRoomObserveResult> = {}): GroupRoomObserveResult {
+  return {
+    accountId,
+    tabId,
+    ready: true,
+    generating: false,
+    agentCount: 0,
+    userCount: 0,
+    latestText: '',
+    mediaCount: 0,
+    mediaKinds: [],
+    interactiveCard: null,
+    cardSummary: '',
+    hasPopup: false,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = '';
+});
+
+describe('group-room pure helpers', () => {
+  it('检测并插入 @ 成员联想', () => {
+    const q = detectMentionQuery('请帮忙 @千', 6);
+    expect(q).toEqual({ start: 4, end: 6, query: '千' });
+    expect(insertMention('请帮忙 @千', q!, '千问')).toEqual({ text: '请帮忙 @千问 ', cursor: 8 });
+    expect(detectMentionQuery('email@example.com', 17)).toBeNull();
+  });
+
+  it('解析 @成员 / @全体 默认保留 @ 前缀', () => {
+    expect(parseGroupMentions('@千问 总结一下', accounts)).toEqual({
+      mentionAll: false,
+      mentionedIds: [accounts[0].id],
+      cleanedPrompt: '@千问 总结一下',
+    });
+    expect(parseGroupMentions('@全体 报告进度', accounts)).toEqual({
+      mentionAll: true,
+      mentionedIds: [],
+      cleanedPrompt: '@全体 报告进度',
+    });
+  });
+
+  it('buildGroupRelayPrompt 始终为全体成员生成统一共享上下文', () => {
+    const timeline = [
+      { id: '1', kind: 'user' as const, createdAt: 1, text: '先记住项目叫 Muse' },
+      { id: '2', kind: 'member' as const, createdAt: 2, accountId: accounts[0].id, authorName: '千问', status: 'done' as const, text: '收到' },
+    ];
+    const relayed = buildGroupRelayPrompt('@小美 复述一下', '核心群', timeline, accounts, '产品评审');
+    expect(relayed).toContain('[群聊「核心群」最近上下文]');
+    expect(relayed).toContain('群背景：产品评审');
+    expect(relayed).toContain('用户：先记住项目叫 Muse');
+    expect(relayed).toContain('千问：收到');
+    expect(relayed).toContain('@小美 复述一下');
+    expect(relayed).not.toContain('（你）');
+    expect(buildGroupRelayPrompt('首条消息', '核心群', [], accounts, '')).toBe('首条消息');
+  });
+});
+
+describe('createGroupRoomPage (WeChat single-stream + Option A/B + auto session check)', () => {
+  it('移除发送给按钮与两个复选框，未 @ 时仅记录共享上下文，@全体 单次并发且无空占位气泡', async () => {
+    vi.useFakeTimers();
+    try {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const sendGroupRoomMessage = vi.fn(async (_gid: string, _targets: Array<{ accountId: string; tabId: string }>, _prompt: string): Promise<GroupRoomSendResult[]> => [
+        { accountId: accounts[0].id, tabId: tabA, status: 'dispatched', message: '已触发发送' },
+        { accountId: accounts[1].id, tabId: tabB, status: 'dispatched', message: '已触发发送' },
+      ]);
+      const observeGroupRoom = vi.fn()
+        .mockResolvedValueOnce([emptyObserve(accounts[0].id, tabA), emptyObserve(accounts[1].id, tabB)])
+        .mockResolvedValueOnce([emptyObserve(accounts[0].id, tabA), emptyObserve(accounts[1].id, tabB)])
+        .mockResolvedValueOnce([
+          emptyObserve(accounts[0].id, tabA, { generating: true, agentCount: 1, latestText: '千问回复' }),
+          emptyObserve(accounts[1].id, tabB),
+        ])
+        .mockResolvedValueOnce([
+          emptyObserve(accounts[0].id, tabA, { generating: false, agentCount: 1, latestText: '千问回复' }),
+          emptyObserve(accounts[1].id, tabB, { generating: false, agentCount: 1, latestText: '小美回复' }),
+        ])
+        .mockResolvedValueOnce([
+          emptyObserve(accounts[0].id, tabA, { generating: false, agentCount: 1, latestText: '千问回复' }),
+          emptyObserve(accounts[1].id, tabB, { generating: false, agentCount: 1, latestText: '小美回复' }),
+        ]);
+      const bridge = { sendGroupRoomMessage, observeGroupRoom } as unknown as NativeBridge;
+      const room = createGroupRoomPage(host, bridge, {
+        onLayoutChanged: vi.fn(),
+        onEditGroup: vi.fn(),
+        onOpenAdvancedGroups: vi.fn(),
+        onOpenGroupTab: vi.fn(async () => true),
+        onResetGroupTab: vi.fn(async () => {}),
+        onReloadTab: vi.fn(async () => {}),
+        onClosePopup: vi.fn(async () => true),
+        onUnhibernate: vi.fn(async () => {}),
+        onUpdateGroup: vi.fn(async () => {}),
+      });
+
+      room.show(group, makeSnapshot(), true);
+      expect(host.querySelector('.group-composer-targets')).toBeNull();
+      expect(host.querySelector('input[name="stripMentions"]')).toBeNull();
+      expect(host.querySelector('input[name="relayContext"]')).toBeNull();
+
+      // 普通消息（无 @）：记入群聊共享上下文，不触发任何成员发送
+      const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+      ta.value = '背景：今天只讨论首页';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sendGroupRoomMessage).not.toHaveBeenCalled();
+      expect(host.querySelector('.wechat-timeline')?.textContent).toContain('背景：今天只讨论首页');
+      expect(host.querySelector('.group-dispatch-bar')?.textContent).toContain('记入共享上下文');
+
+      // @全体：单次并发调用 sendGroupRoomMessage，保留 @全体 且带上共享上下文；输出到达前不生成空成员气泡
+      const ta2 = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+      ta2.value = '@全体 说出你的建议';
+      ta2.dispatchEvent(new Event('input', { bubbles: true }));
+      host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1);
+      const [gid, targets, sentPrompt] = sendGroupRoomMessage.mock.calls[0] as [string, Array<{ accountId: string; tabId: string }>, string];
+      expect(gid).toBe(group.id);
+      expect(targets).toEqual([
+        { accountId: accounts[0].id, tabId: tabA },
+        { accountId: accounts[1].id, tabId: tabB },
+      ]);
+      expect(sentPrompt).toContain('背景：今天只讨论首页');
+      expect(sentPrompt).toContain('@全体 说出你的建议');
+      expect(host.querySelectorAll('.wechat-row.member')).toHaveLength(0);
+      expect(host.querySelector('.group-dispatch-bar')?.textContent).toContain('正在思考');
+
+      // 观察到实际输出后才生成对应成员气泡
+      await vi.advanceTimersByTimeAsync(2500);
+      const memberRows = [...host.querySelectorAll('.wechat-row.member')].map(el => el.textContent ?? '');
+      expect(memberRows.some(t => t.includes('千问回复'))).toBe(true);
+      expect(memberRows.some(t => t.includes('小美回复'))).toBe(true);
+
+      // 清空记录
+      host.querySelector<HTMLButtonElement>('[data-room-action="clear-history"]')!.click();
+      expect(host.querySelector('.wechat-empty')).not.toBeNull();
+      room.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('就绪群标签在 sessionStatus=unknown 时自动串行触发 checkAccountSession', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const snap = makeSnapshot('unknown');
+    const onCheckSession = vi.fn(async (_accountId: string, _tabId: string) => {
+      const rt = snap.runtimes.find(r => r.accountId === _accountId);
+      if (rt) rt.sessionStatus = 'confirmed';
+      return true;
+    });
+    const room = createGroupRoomPage(host, { sendGroupRoomMessage: vi.fn() } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn(async () => true),
+      onResetGroupTab: vi.fn(async () => {}),
+      onReloadTab: vi.fn(async () => {}),
+      onClosePopup: vi.fn(async () => true),
+      onUnhibernate: vi.fn(async () => {}),
+      onUpdateGroup: vi.fn(async () => {}),
+      onCheckSession,
+    });
+    room.show(group, snap, true);
+    await vi.waitFor(() => expect(onCheckSession).toHaveBeenCalledTimes(2));
+    expect(onCheckSession).toHaveBeenNthCalledWith(1, accounts[0].id, tabA);
+    expect(onCheckSession).toHaveBeenNthCalledWith(2, accounts[1].id, tabB);
+    room.dispose();
+  });
+
+  it('检测到原生审批/安全卡片时插入提醒并自动展开右侧原页，关闭后不重复弹出', async () => {
+    vi.useFakeTimers();
+    try {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const observeGroupRoom = vi.fn().mockResolvedValue([
+        emptyObserve(accounts[0].id, tabA),
+        emptyObserve(accounts[1].id, tabB, {
+          interactiveCard: 'security',
+          cardSummary: '需要填写原生安全卡片（密码 / 验证码），请展开原页填写',
+        }),
+      ]);
+      const room = createGroupRoomPage(host, { sendGroupRoomMessage: vi.fn(), observeGroupRoom } as unknown as NativeBridge, {
+        onLayoutChanged: vi.fn(),
+        onEditGroup: vi.fn(),
+        onOpenAdvancedGroups: vi.fn(),
+        onOpenGroupTab: vi.fn(async () => true),
+        onResetGroupTab: vi.fn(async () => {}),
+        onReloadTab: vi.fn(async () => {}),
+        onClosePopup: vi.fn(async () => true),
+        onUnhibernate: vi.fn(async () => {}),
+        onUpdateGroup: vi.fn(async () => {}),
+      });
+
+      room.show(group, makeSnapshot(), true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.querySelector('.wechat-card-callout.security')?.textContent).toContain('安全卡片');
+      expect(host.querySelector<HTMLElement>('.group-native-drawer')!.hidden).toBe(false);
+      expect(room.getSlots()[0]?.tabId).toBe(tabB);
+
+      host.querySelector<HTMLButtonElement>('[data-room-action="close-drawer"]')!.click();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(host.querySelector<HTMLElement>('.group-native-drawer')!.hidden).toBe(true);
+      room.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('串行打开多列后台群标签，返回 false 时允许重试，并覆盖空群与跳过气泡', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const threeActive = accounts.map((a, idx) => ({ ...a, hibernated: false, name: `成员${idx + 1}` }));
+    const g3: CollaborationGroup = { ...group, members: threeActive.map(a => ({ accountId: a.id, role: '' })) };
+    const snap: WorkspaceSnapshot = {
+      ...makeSnapshot(),
+      accounts: threeActive,
+      tabs: [],
+      runtimes: threeActive.map(a => ({
+        accountId: a.id,
+        lifecycle: 'background',
+        sessionStatus: 'confirmed',
+        activeTabId: null,
+        protectionReasons: [],
+        quota: null,
+      })),
+    };
+    const openedOrder: string[] = [];
+    let inFlight = false;
+    let concurrentDropped = false;
+    let failSecondOnce = true;
+    const onOpenGroupTab = vi.fn(async (_gid: string, accountId: string) => {
+      if (inFlight) { concurrentDropped = true; return false; }
+      inFlight = true;
+      try {
+        await Promise.resolve();
+        if (failSecondOnce && accountId === threeActive[1].id) {
+          failSecondOnce = false;
+          return false;
+        }
+        openedOrder.push(accountId);
+        snap.tabs = [
+          ...snap.tabs,
+          {
+            id: `00000000-0000-4000-8000-00000000000${openedOrder.length}`,
+            accountId,
+            openerTabId: null,
+            purpose: 'group',
+            groupId: g3.id,
+            title: 'Muse',
+            displayUrl: 'https://muse.ai',
+            loadState: 'ready',
+            canGoBack: false,
+            canGoForward: false,
+          },
+        ];
+        return true;
+      } finally {
+        inFlight = false;
+      }
+    });
+    const sendGroupRoomMessage = vi.fn().mockResolvedValueOnce([
+      { accountId: threeActive[0].id, tabId: '00000000-0000-4000-8000-000000000001', status: 'draft_exists', message: '输入框已有草稿' },
+    ]);
+    const room = createGroupRoomPage(host, { sendGroupRoomMessage } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab,
+      onResetGroupTab: vi.fn(async () => {}),
+      onReloadTab: vi.fn(async () => {}),
+      onClosePopup: vi.fn(async () => true),
+      onUnhibernate: vi.fn(async () => {}),
+      onUpdateGroup: vi.fn(async () => {}),
+    });
+
+    room.show(null, snap, true);
+    expect(host.textContent).toContain('尚未选择群聊');
+
+    room.show(g3, snap, true);
+    await vi.waitFor(() => expect(onOpenGroupTab).toHaveBeenCalledTimes(2));
+    expect(concurrentDropped).toBe(false);
+    expect(openedOrder).toEqual([threeActive[0].id]);
+
+    room.update(g3, snap, true);
+    await vi.waitFor(() => expect(openedOrder).toEqual(threeActive.map(a => a.id)));
+    expect(concurrentDropped).toBe(false);
+
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '@成员1 你好';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1));
+    expect(host.querySelector('.wechat-timeline')?.textContent).toContain('输入框已有草稿');
+    room.dispose();
+  });
+
+  it('覆盖 @ 联想键盘/点击、右侧抽屉成员操作、休眠跳过与异常回显', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const snap = makeSnapshot();
+    snap.tabs.push({
+      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      accountId: accounts[0].id,
+      openerTabId: tabA,
+      purpose: 'normal',
+      groupId: group.id,
+      title: 'OAuth',
+      displayUrl: 'https://oauth.example',
+      loadState: 'ready',
+      canGoBack: false,
+      canGoForward: false,
+    });
+    const sendGroupRoomMessage = vi.fn().mockRejectedValueOnce({ code: 'group_send_invalid', safeMessage: '发送失败提示' });
+    const onResetGroupTab = vi.fn(async () => {});
+    const onReloadTab = vi.fn(async () => {});
+    const onClosePopup = vi.fn(async () => true);
+    const onEditGroup = vi.fn();
+    const onOpenAdvancedGroups = vi.fn();
+    const onUnhibernate = vi.fn(async () => {});
+    const onOpenGroupTab = vi.fn(async () => true);
+
+    const room = createGroupRoomPage(host, { sendGroupRoomMessage } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup,
+      onOpenAdvancedGroups,
+      onOpenGroupTab,
+      onResetGroupTab,
+      onReloadTab,
+      onClosePopup,
+      onUnhibernate,
+      onUpdateGroup: vi.fn(async () => {}),
+    });
+
+    room.show(group, snap, true);
+
+    // 抽屉打开与全部按钮动作
+    host.querySelector<HTMLButtonElement>(`[data-room-action="open-drawer"][data-id="${accounts[0].id}"]`)!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="new-thread"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="main-chat"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="reload-member"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="close-popup"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="edit-group"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="advanced-groups"]')!.click();
+    expect(onResetGroupTab).toHaveBeenCalledWith(group.id, accounts[0].id, 'https://muse.ai/thread/new');
+    expect(onResetGroupTab).toHaveBeenCalledWith(group.id, accounts[0].id, 'https://muse.ai/');
+    expect(onReloadTab).toHaveBeenCalledWith(accounts[0].id, tabA);
+    expect(onClosePopup).toHaveBeenCalledWith(accounts[0].id, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+    expect(onEditGroup).toHaveBeenCalled();
+    expect(onOpenAdvancedGroups).toHaveBeenCalled();
+
+    // 休眠成员抽屉与唤醒按钮
+    host.querySelector<HTMLButtonElement>(`[data-room-action="open-drawer"][data-id="${accounts[2].id}"]`)!.click();
+    expect(host.querySelector('.group-native-drawer')?.textContent).toContain('休眠组');
+    host.querySelector<HTMLButtonElement>('[data-room-action="unhibernate"]')!.click();
+    expect(onUnhibernate).toHaveBeenCalledWith(accounts[2].id);
+
+    // @ 联想：ArrowDown / ArrowUp / Enter / Esc / 点击
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '@';
+    ta.selectionStart = 1;
+    ta.selectionEnd = 1;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(host.querySelector<HTMLElement>('.group-mention-popover')!.hidden).toBe(true);
+
+    ta.value = '@千';
+    ta.selectionStart = 2;
+    ta.selectionEnd = 2;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(ta.value).toBe('@千问 ');
+
+    ta.value = '@小';
+    ta.selectionStart = 2;
+    ta.selectionEnd = 2;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-mention-label]')?.click();
+
+    // 发送异常回显 + 保留草稿 + @休眠成员跳过提示
+    ta.value = '@阿明 @千问 测异常';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1));
+    expect(host.textContent).toContain('发送失败提示');
+
+    // Enter 键触发发送（无 Shift）
+    const ta2 = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta2.value = '记入共享背景';
+    ta2.dispatchEvent(new Event('input', { bubbles: true }));
+    ta2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(host.querySelector('.wechat-timeline')?.textContent).toContain('记入共享背景');
+    room.dispose();
+  });
+
+  it('@ 候选弹窗按「加粗名称 + 普通账号」展示，无名称时不重复显示账号', () => {
+    const richAccounts = [
+      { id: '11111111-1111-4111-8111-111111111111', name: '大肥鱼', accountIdentifier: 'alpha@example.test', note: '', lastUsedAt: 1 },
+      { id: '22222222-2222-4222-8222-222222222222', name: 'beta@example.test', accountIdentifier: 'beta@example.test', note: '', lastUsedAt: 2 },
+      { id: '33333333-3333-4333-8333-333333333333', name: 'gamma@example.test', accountIdentifier: 'gamma@example.test', note: '', lastUsedAt: 3, hibernated: true },
+    ];
+    const richGroup: CollaborationGroup = { ...group, members: richAccounts.map(a => ({ accountId: a.id, role: '' })) };
+    const snap: WorkspaceSnapshot = {
+      ...makeSnapshot('confirmed'),
+      accounts: richAccounts,
+      runtimes: [
+        { accountId: richAccounts[0].id, lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [] },
+        { accountId: richAccounts[1].id, lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], museProfile: { displayName: '小青蛙', avatarDataUrl: null } },
+        { accountId: richAccounts[2].id, lifecycle: 'sleeping', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] },
+      ],
+    };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, {} as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    room.show(richGroup, snap, true);
+
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '@';
+    ta.selectionStart = 1;
+    ta.selectionEnd = 1;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const items = [...host.querySelectorAll<HTMLButtonElement>('.group-mention-item')].map(btn => ({
+      strong: btn.querySelector('strong')?.textContent ?? '',
+      small: btn.querySelector('small')?.textContent ?? '',
+    }));
+    expect(items).toEqual([
+      { strong: '@全体', small: '并发通知所有未休眠成员' },
+      { strong: '@大肥鱼', small: 'alpha@example.test' },
+      { strong: '@小青蛙', small: 'beta@example.test' },
+      { strong: '@gamma@example.test', small: '已休眠' },
+    ]);
+    room.dispose();
+  });
+});

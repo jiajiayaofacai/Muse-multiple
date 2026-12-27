@@ -677,12 +677,23 @@ impl Registry {
         }
         self.background_since.remove(account);
         self.snapshot.active_account_id = Some(account.into());
+        let group_accounts: std::collections::HashSet<String> = self
+            .snapshot
+            .tabs
+            .iter()
+            .filter(|t| t.purpose == "group")
+            .map(|t| t.account_id.clone())
+            .collect();
         for runtime in &mut self.snapshot.runtimes {
             if runtime.account_id == account {
                 runtime.active_tab_id = tab.clone();
             }
             runtime.lifecycle = if !self.opened.contains(&runtime.account_id) {
-                "unopened"
+                if group_accounts.contains(&runtime.account_id) {
+                    "background"
+                } else {
+                    "unopened"
+                }
             } else if runtime.account_id == account {
                 "active"
             } else {
@@ -761,8 +772,17 @@ impl Registry {
             .retain(|diagnostic| diagnostic.account_id.as_deref() != Some(account));
         if self.snapshot.active_account_id.as_deref() == Some(account) {
             self.snapshot.active_account_id = None;
+            let group_accounts: std::collections::HashSet<String> = self
+                .snapshot
+                .tabs
+                .iter()
+                .filter(|t| t.purpose == "group")
+                .map(|t| t.account_id.clone())
+                .collect();
             for runtime in &mut self.snapshot.runtimes {
-                runtime.lifecycle = if self.opened.contains(&runtime.account_id) {
+                runtime.lifecycle = if self.opened.contains(&runtime.account_id)
+                    || group_accounts.contains(&runtime.account_id)
+                {
                     "background"
                 } else {
                     "unopened"
@@ -799,11 +819,18 @@ impl Registry {
         if self.snapshot.tabs.len() >= 100 {
             return Err(AppError::new("tab_limit", "M0 同时打开标签上限为 100"));
         }
+        let group_id = self
+            .snapshot
+            .tabs
+            .iter()
+            .find(|t| t.account_id == account && t.id == opener)
+            .and_then(|t| t.group_id.clone());
         self.snapshot.tabs.push(Tab {
             id: id.into(),
             account_id: account.into(),
             opener_tab_id: Some(opener.into()),
             purpose: "normal",
+            group_id,
             title: String::new(),
             display_url,
             load_state: LoadState::Loading,
@@ -823,19 +850,86 @@ impl Registry {
             return false;
         }
         let opener = self.snapshot.tabs[index].opener_tab_id.clone();
+        let is_group_popup = self.snapshot.tabs[index].group_id.is_some();
         // Never select the global account, or overwrite a newer tab selection.
-        // A surviving child can complete even when its opener has already closed.
-        if let Some(runtime) = self
-            .snapshot
-            .runtimes
-            .iter_mut()
-            .find(|r| r.account_id == account)
+        // Group popups stay routed inside their owning group column without altering single-view active tab.
+        if !is_group_popup
+            && let Some(runtime) = self
+                .snapshot
+                .runtimes
+                .iter_mut()
+                .find(|r| r.account_id == account)
             && (runtime.active_tab_id == opener || runtime.active_tab_id.is_none())
         {
             runtime.active_tab_id = Some(tab.into());
         }
         self.changed();
         true
+    }
+
+    pub(super) fn register_group_tab(
+        &mut self,
+        account: &str,
+        id: &str,
+        group_id: &str,
+        display_url: String,
+    ) -> Result<(), AppError> {
+        self.account(account)?;
+        if !logic::canonical_id(id)
+            || !logic::canonical_id(group_id)
+            || self.snapshot.tabs.iter().any(|t| t.id == id)
+        {
+            return Err(AppError::new("invalid_tab_id", "群聊标签 ID 非法或已存在"));
+        }
+        if self.snapshot.tabs.len() >= 100 {
+            return Err(AppError::new("tab_limit", "M0 同时打开标签上限为 100"));
+        }
+        self.snapshot.tabs.push(Tab {
+            id: id.into(),
+            account_id: account.into(),
+            opener_tab_id: None,
+            purpose: "group",
+            group_id: Some(group_id.into()),
+            title: String::new(),
+            display_url,
+            load_state: LoadState::Loading,
+            can_go_back: false,
+            can_go_forward: false,
+        });
+        if let Ok(runtime) = self.runtime_mut(account)
+            && matches!(runtime.lifecycle, "unopened" | "sleeping")
+        {
+            runtime.lifecycle = "background";
+        }
+        // Keep single-view `opened` untouched so opening the account in "对话" still creates its main tab.
+        self.changed();
+        Ok(())
+    }
+
+    pub(super) fn group_tab_id(&self, group_id: &str, account: &str) -> Option<String> {
+        self.snapshot
+            .tabs
+            .iter()
+            .find(|t| {
+                t.account_id == account
+                    && t.purpose == "group"
+                    && t.group_id.as_deref() == Some(group_id)
+                    && !self.closing.contains(&t.id)
+            })
+            .map(|t| t.id.clone())
+    }
+
+    pub(super) fn active_popup_for_opener(&self, opener: &str) -> Option<String> {
+        self.snapshot
+            .tabs
+            .iter()
+            .rev()
+            .find(|t| {
+                t.opener_tab_id.as_deref() == Some(opener)
+                    && !self.closing.contains(&t.id)
+                    && !self.pending_popups.contains(&t.id)
+            })
+            .map(|t| t.id.clone())
     }
 
     pub fn record_new_window_blocked(&mut self, account: &str, tab: &str) -> bool {
@@ -980,6 +1074,7 @@ mod tests {
                 account_id: account.into(),
                 opener_tab_id: None,
                 purpose: "normal",
+                group_id: None,
                 title: String::new(),
                 display_url: "about:blank".into(),
                 load_state: LoadState::Loading,
@@ -1912,6 +2007,7 @@ mod tests {
             account_id: A.into(),
             opener_tab_id: None,
             purpose: "normal",
+            group_id: None,
             title: String::new(),
             display_url: "about:blank".into(),
             load_state: LoadState::Loading,
@@ -1957,5 +2053,66 @@ mod tests {
         assert_eq!(r.snapshot.runtimes[0].lifecycle, "sleeping");
         r.select(A, None);
         assert!(!r.mark_sleeping(A));
+    }
+
+    #[test]
+    fn group_tab_and_its_popup_stay_isolated_from_single_view_active_tab() {
+        let mut r = two_accounts_with_tabs();
+        let group_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let group_tab = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let popup_tab = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        r.register_group_tab(A, group_tab, group_id, "https://muse.ai".into())
+            .unwrap();
+        assert_eq!(r.group_tab_id(group_id, A).as_deref(), Some(group_tab));
+        assert_eq!(r.snapshot.runtimes[0].active_tab_id.as_deref(), Some(T));
+
+        r.register_popup(A, group_tab, popup_tab, "https://oauth.example".into())
+            .unwrap();
+        assert_eq!(
+            r.snapshot
+                .tabs
+                .iter()
+                .find(|t| t.id == popup_tab)
+                .and_then(|t| t.group_id.as_deref()),
+            Some(group_id)
+        );
+        assert!(r.active_popup_for_opener(group_tab).is_none());
+        assert!(r.complete_popup(A, popup_tab));
+        assert_eq!(
+            r.active_popup_for_opener(group_tab).as_deref(),
+            Some(popup_tab)
+        );
+        assert_eq!(r.snapshot.runtimes[0].active_tab_id.as_deref(), Some(T));
+    }
+
+    #[test]
+    fn group_tab_keeps_single_view_unopened_so_dialog_activation_creates_tab() {
+        let mut r = Registry::new(
+            [A, B]
+                .into_iter()
+                .map(|id| Account {
+                    id: id.into(),
+                    name: "合成账号".into(),
+                    note: String::new(),
+                    account_identifier: None,
+                    avatar_data_url: None,
+                    last_used_at: 0,
+                    tags: Vec::new(),
+                    group_name: None,
+                    pinned: false,
+                    sort_order: 0,
+                    hibernated: false,
+                    last_quota_summary: None,
+                })
+                .collect(),
+        );
+        let group_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let group_tab = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        r.register_group_tab(A, group_tab, group_id, "https://muse.ai".into())
+            .unwrap();
+        assert!(!r.opened.contains(A));
+        assert_eq!(r.snapshot.runtimes[0].lifecycle, "background");
+        r.select(B, None);
+        assert_eq!(r.snapshot.runtimes[0].lifecycle, "background");
     }
 }

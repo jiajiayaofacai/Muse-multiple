@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-group-room-observe"
+description = "Enables the group_room_observe command without any pre-configured scope."
+commands.allow = ["group_room_observe"]
+
+[[permission]]
+identifier = "deny-group-room-observe"
+description = "Denies the group_room_observe command without any pre-configured scope."
+commands.deny = ["group_room_observe"]
