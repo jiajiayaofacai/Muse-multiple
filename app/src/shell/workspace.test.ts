@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
+import type { CollaborationGroup } from '../../contracts/feature-expansion';
 import type { CreativeMode, CreativeTask } from '../../contracts/creative';
 
 const runtime = vi.hoisted(() => ({
@@ -19,6 +20,8 @@ const runtime = vi.hoisted(() => ({
   creativeTask: vi.fn(),
   saveCreativeResult: vi.fn(),
   taskHistory: vi.fn(),
+  groups: vi.fn(async () => [] as CollaborationGroup[]),
+  saveGroup: vi.fn(async (group: CollaborationGroup) => [group]),
   auditEvents: [] as Array<{ action: string; outcome: string }>,
   auditSnapshot: { available: true, records: [] as Array<{ sequence: number; timestamp: number; action: string; outcome: string }> },
   clearAuditCalls: 0,
@@ -77,6 +80,8 @@ vi.mock('../bridge/native', () => ({
       return runtime.auditSnapshot;
     };
     taskHistory = runtime.taskHistory;
+    groups = () => runtime.groups();
+    saveGroup = (group: CollaborationGroup) => runtime.saveGroup(group);
     updateAccountOrganization = vi.fn(async (entries: Array<{ accountId: string; tags: string[]; groupName: string | null; pinned: boolean; sortOrder: number }>) => {
       if (runtime.failActions.includes('updateAccountOrganization')) {
         throw { code: 'invalid_account_organization', safeMessage: '组织保存失败' };
@@ -103,6 +108,8 @@ vi.mock('../bridge/native', () => ({
 vi.mock('../bridge/layout', () => ({
   NativeLayout: class {
     setVisible = async () => { if (runtime.layoutError) throw runtime.layoutError; };
+    setMultiSlots = async () => {};
+    setActiveGroupId = async () => {};
     schedule = vi.fn();
     initialize = vi.fn();
     dispose = vi.fn();
@@ -518,7 +525,7 @@ describe('工作台活动标签与账号菜单', () => {
     expect(runtime.snapshot!.accounts[0].name).toBe(email);
   });
 
-  it('仪表盘批量刷新等待每个账号的额度回执后才启动下一个', async () => {
+  it('仪表盘批量刷新并行发起多个账号的额度探测并等待全部完成', async () => {
     await mount(true);
     const snapshot = { ...baseSnapshot(), revision: runtime.snapshot!.revision + 1 };
     snapshot.tabs = [
@@ -535,10 +542,11 @@ describe('工作台活动标签与账号菜单', () => {
     click(root, '.top-actions [data-action="dashboard"]');
     await settle();
     click(root, '[data-action="refresh-all-quotas"]');
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('全部成功');
+    });
     expect(runtime.quotaStartStates[0]).toBe(null);
-    expect(runtime.quotaStartStates[1]).toBe('available');
-    expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('全部成功');
+    expect(runtime.quotaStartStates[1]).toBe('checking');
   });
 
   it('批量额度刷新只触及就绪账号，失败后继续并按终态显示失败', async () => {
@@ -867,9 +875,8 @@ describe('创意台导航与生成流程', () => {
     await mount(true);
     const accountList = root.querySelector('#account-list')!;
     const studio = root.querySelector('.creative-group')!;
-    const add = root.querySelector('.add-nav')!;
-    expect(accountList.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(add.compareDocumentPosition(studio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(accountList.compareDocumentPosition(studio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(root.querySelector('.sidebar .add-nav')).toBeNull();
     click(root, '[data-action="toggle-creative"]');
     expect((root.querySelector<HTMLElement>('.creative-subnav'))?.hidden).toBe(false);
     click(root, '[data-action="creative-image"]');
@@ -1338,7 +1345,7 @@ describe('累计本机功能导航', () => {
     expect(nameInput.value).toBe('手动名称');
   });
 
-  it('批量巡检已打开账号执行完整三项探测，刷新全部额度仅探测额度', async () => {
+  it('批量巡检已打开账号并行执行完整探测，刷新全部额度仅探测额度', async () => {
     await mount(true);
     const snapshot = { ...baseSnapshot(), revision: runtime.snapshot!.revision + 1 };
     snapshot.accounts.push({ id: 'c', name: 'C', note: '', lastUsedAt: 0 });
@@ -1357,10 +1364,13 @@ describe('累计本机功能导航', () => {
     await settle();
     click(root, '[data-action="batch-probe-accounts"]');
     await vi.waitFor(() => expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('批量巡检完成'));
-    expect(runtime.actions).toEqual([
+    expect(runtime.actions).toHaveLength(6);
+    expect(runtime.actions.filter(item => 'accountId' in item && item.accountId === 'a')).toEqual([
       { type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' },
       { type: 'detectAccountProfile', accountId: 'a', tabId: 'tab-a' },
       { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
+    ]);
+    expect(runtime.actions.filter(item => 'accountId' in item && item.accountId === 'b')).toEqual([
       { type: 'checkAccountSession', accountId: 'b', tabId: 'tab-b' },
       { type: 'detectAccountProfile', accountId: 'b', tabId: 'tab-b' },
       { type: 'refreshQuota', accountId: 'b', tabId: 'tab-b' },
@@ -1369,9 +1379,43 @@ describe('累计本机功能导航', () => {
     runtime.actions.length = 0;
     click(root, '[data-action="refresh-all-quotas"]');
     await vi.waitFor(() => expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('额度刷新完成'));
-    expect(runtime.actions).toEqual([
+    expect(runtime.actions).toEqual(expect.arrayContaining([
       { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
       { type: 'refreshQuota', accountId: 'b', tabId: 'tab-b' },
+    ]));
+    expect(runtime.actions).toHaveLength(2);
+  });
+
+  it('探测账号在 VM STOPPED 时自动触发 wakeAccountVm，RUNNING 时不重复唤醒', async () => {
+    await mount(true);
+    const stopped = snapshotWithActiveTab();
+    stopped.runtimes[0] = { ...stopped.runtimes[0], sessionStatus: 'confirmed', vmState: 'STOPPED' };
+    runtime.snapshot = { ...stopped, revision: 2 };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '.account-menu-trigger[data-id="a"]');
+    click(root, '#account-menu [data-action="check-account-session"]');
+    await settle();
+    expect(runtime.actions).toEqual([
+      { type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' },
+      { type: 'wakeAccountVm', accountId: 'a', tabId: 'tab-a' },
+      { type: 'detectAccountProfile', accountId: 'a', tabId: 'tab-a' },
+      { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
+    ]);
+
+    runtime.actions.length = 0;
+    runtime.snapshot = {
+      ...runtime.snapshot!,
+      revision: runtime.snapshot!.revision + 1,
+      runtimes: runtime.snapshot!.runtimes.map(item => item.accountId === 'a' ? { ...item, vmState: 'RUNNING' } : item),
+    };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '.account-menu-trigger[data-id="a"]');
+    click(root, '#account-menu [data-action="check-account-session"]');
+    await settle();
+    expect(runtime.actions).toEqual([
+      { type: 'checkAccountSession', accountId: 'a', tabId: 'tab-a' },
+      { type: 'detectAccountProfile', accountId: 'a', tabId: 'tab-a' },
+      { type: 'refreshQuota', accountId: 'a', tabId: 'tab-a' },
     ]);
   });
 
@@ -1422,5 +1466,29 @@ describe('累计本机功能导航', () => {
     expect(root.querySelector<HTMLElement>('#account-list')!.scrollTop).toBe(180);
     click(root, '[data-action="toggle-sidebar-folder"][data-folder="分组一"]');
     expect(root.querySelector<HTMLElement>('#account-list')!.scrollTop).toBe(180);
+  });
+
+  it('侧栏对话栏并排展示新建分组与新增账号，新建群聊进入微信群式单流', async () => {
+    const savedGroups: CollaborationGroup[] = [];
+    runtime.groups = vi.fn(async () => savedGroups);
+    runtime.saveGroup = vi.fn(async (group: CollaborationGroup) => { savedGroups.push(group); return [...savedGroups]; });
+    await mount(true);
+    const header = root.querySelector('.account-group .account-group-head')!;
+    expect(header.querySelector('[data-action="create-group"]')).not.toBeNull();
+    expect(header.querySelector('[data-action="add-account"]')).not.toBeNull();
+    expect(root.querySelector('.sidebar .add-nav')).toBeNull();
+    click(root, '[data-action="create-group-room"]');
+    await settle();
+    const nameInput = root.querySelector<HTMLInputElement>('#dialog-input')!;
+    nameInput.value = '核心群聊';
+    const checks = [...root.querySelectorAll<HTMLInputElement>('input[name="groupMember"]')];
+    expect(checks.length).toBeGreaterThanOrEqual(2);
+    checks[0].checked = true;
+    checks[1].checked = true;
+    submit(root.querySelector<HTMLFormElement>('.dialog-form')!);
+    await settle();
+    expect(root.querySelector('.group-room-title h1')?.textContent).toBe('核心群聊');
+    expect(root.querySelector('.group-room-nav')?.textContent).toContain('核心群聊');
+    expect(root.querySelector('.wechat-timeline')).not.toBeNull();
   });
 });

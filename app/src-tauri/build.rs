@@ -27,6 +27,8 @@ fn main() {
             "group_prepare_messages",
             "group_delivery_prepare",
             "group_delivery_send",
+            "group_room_send",
+            "group_room_observe",
             "account_organization_snapshot",
             "task_history_snapshot",
             "open_download_location",

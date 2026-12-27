@@ -282,4 +282,29 @@ describe('五态健康度、视频冷却与双层额度摘要', () => {
     expect(videoReadyAccounts(state, now).map(a => a.id)).toEqual(['a', 'b', 'c']);
     expect(poolQuotaSummary(state, now)).toEqual({ total: 6, ready: 3, cooling: 1, hibernated: 1, avgRemaining: 80 });
   });
+
+  it('quotaRefreshTargets 在无单视图活动标签时回退到已就绪群聊标签', () => {
+    const state = snapshot(1);
+    state.accounts = [{ id: 'g', name: 'G', note: '', lastUsedAt: 0 }];
+    state.tabs = [{
+      id: 'gt-1',
+      accountId: 'g',
+      openerTabId: null,
+      purpose: 'group',
+      groupId: 'grp-1',
+      title: 'Muse',
+      displayUrl: 'https://muse.ai',
+      loadState: 'ready',
+      canGoBack: false,
+      canGoForward: false,
+    }];
+    state.runtimes = [{
+      accountId: 'g',
+      lifecycle: 'background',
+      sessionStatus: 'unknown',
+      activeTabId: null,
+      protectionReasons: [],
+    }];
+    expect(quotaRefreshTargets(state)).toEqual([{ accountId: 'g', tabId: 'gt-1' }]);
+  });
 });

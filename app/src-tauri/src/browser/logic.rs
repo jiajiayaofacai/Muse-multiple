@@ -199,6 +199,110 @@ pub(crate) fn valid_bounds(
         && y + height <= window[1]
 }
 
+pub(crate) fn clipped_slots(
+    slots: &[super::model::SlotBounds],
+    window: [f64; 2],
+    seq: u64,
+    previous: Option<u64>,
+) -> Option<Vec<super::model::SlotBounds>> {
+    if slots.len() > 6
+        || !window.iter().all(|v| v.is_finite() && *v >= 0.)
+        || previous.is_some_and(|old| seq <= old)
+        || seq > 9_007_199_254_740_991
+    {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<super::model::SlotBounds> = Vec::with_capacity(slots.len());
+    for slot in slots {
+        if !canonical_id(&slot.tab_id) || !seen.insert(slot.tab_id.as_str()) {
+            return None;
+        }
+        let values = [slot.x, slot.y, slot.width, slot.height];
+        if !values.iter().all(|v| v.is_finite() && *v >= 0.) {
+            return None;
+        }
+        let x = slot.x.min(window[0]);
+        let y = slot.y.min(window[1]);
+        let width = slot.width.min(window[0] - x);
+        let height = slot.height.min(window[1] - y);
+        if width <= 0. || height <= 0. {
+            continue;
+        }
+        for prev in &out {
+            let overlap_x = x < prev.x + prev.width && x + width > prev.x;
+            let overlap_y = y < prev.y + prev.height && y + height > prev.y;
+            if overlap_x && overlap_y {
+                return None;
+            }
+        }
+        out.push(super::model::SlotBounds {
+            tab_id: slot.tab_id.clone(),
+            x,
+            y,
+            width,
+            height,
+        });
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    use crate::browser::model::SlotBounds;
+
+    const T1: &str = "11111111-1111-4111-8111-111111111111";
+    const T2: &str = "22222222-2222-4222-8222-222222222222";
+    const T3: &str = "33333333-3333-4333-8333-333333333333";
+
+    fn slot(tab_id: &str, x: f64, y: f64, width: f64, height: f64) -> SlotBounds {
+        SlotBounds {
+            tab_id: tab_id.into(),
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn clipped_slots_accepts_non_overlapping_and_clips_edges() {
+        let input = vec![slot(T1, 0., 0., 400., 600.), slot(T2, 408., 0., 500., 600.)];
+        let out = clipped_slots(&input, [800., 600.], 2, Some(1)).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].width, 392.);
+    }
+
+    #[test]
+    fn clipped_slots_rejects_overlap_duplicate_bad_id_and_over_cap() {
+        let overlap = vec![slot(T1, 0., 0., 410., 600.), slot(T2, 400., 0., 400., 600.)];
+        assert!(clipped_slots(&overlap, [1000., 600.], 2, Some(1)).is_none());
+        let dup = vec![slot(T1, 0., 0., 200., 200.), slot(T1, 300., 0., 200., 200.)];
+        assert!(clipped_slots(&dup, [1000., 600.], 2, Some(1)).is_none());
+        let bad_id = vec![slot("bad", 0., 0., 200., 200.)];
+        assert!(clipped_slots(&bad_id, [1000., 600.], 2, Some(1)).is_none());
+        let seven = (0..7)
+            .map(|i| {
+                let id = format!("{i}1111111-1111-4111-8111-111111111111");
+                slot(&id, i as f64 * 100., 0., 90., 90.)
+            })
+            .collect::<Vec<_>>();
+        assert!(clipped_slots(&seven, [1000., 600.], 2, Some(1)).is_none());
+        let ok3 = vec![
+            slot(T1, 0., 0., 300., 500.),
+            slot(T2, 310., 0., 300., 500.),
+            slot(T3, 620., 0., 300., 500.),
+        ];
+        assert_eq!(
+            clipped_slots(&ok3, [1000., 600.], 2, Some(1))
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+}
+
 pub(crate) fn valid_settings(settings: &super::model::Settings) -> bool {
     matches!(settings.close_behavior.as_str(), "exit" | "tray")
         && matches!(settings.theme.as_str(), "system" | "light" | "dark")

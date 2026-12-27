@@ -634,3 +634,31 @@ test('quota probe parses live Chinese usage panel wording', async t => {
   assert.equal(res.wire.extraState, 'available');
   assert.equal(res.wire.extraRemaining, '100');
 });
+
+test('companion probe rejects generic 虚拟形象 / avatar placeholders and extracts 大肥鱼', async t => {
+  const siblingDoc = page(t, `<div class="group/status-avatar">
+    <div role="button" aria-label="虚拟形象"><img id="avatar-a" data-fixture-src="${face}"></div>
+    <div role="button" aria-label="大肥鱼"><span>大肥鱼</span></div>
+  </div>`);
+  const siblingRes = await probe({ mode: 'profile', session: assigned, doc: siblingDoc });
+  assert.deepEqual(identity(siblingRes.wire), { name: '大肥鱼', avatar });
+  assert.deepEqual(siblingRes.drawn, ['avatar-a']);
+
+  const titleFallbackDoc = page(t, `<header><button aria-label="虚拟形象"><span data-hatch-avatar-host><img id="avatar-b" data-fixture-src="${face}"></span></button></header>`);
+  titleFallbackDoc.title = '聊天 — 大肥鱼';
+  const titleRes = await probe({ mode: 'profile', session: assigned, doc: titleFallbackDoc });
+  assert.deepEqual(identity(titleRes.wire), { name: '大肥鱼', avatar });
+  assert.deepEqual(titleRes.drawn, ['avatar-b']);
+
+  const possessiveDoc = page(t, `<div class="group/status-avatar">
+    <div role="button" aria-label="大肥鱼的虚拟形象"><img id="avatar-c" data-fixture-src="${face}"></div>
+  </div>`);
+  const possessiveRes = await probe({ mode: 'profile', session: assigned, doc: possessiveDoc });
+  assert.deepEqual(identity(possessiveRes.wire), { name: '大肥鱼', avatar });
+
+  for (const label of ['虚拟形象', '智能体虚拟形象', 'Agent avatar', '虛擬形象']) {
+    const onlyPlaceholderDoc = page(t, `<div class="group/status-avatar"><div role="button" aria-label="${label}"><span>${label}</span></div></div>`);
+    const res = await probe({ mode: 'profile', session: assigned, doc: onlyPlaceholderDoc });
+    assert.equal(res.wire.agentName, '', `should reject placeholder ${label}`);
+  }
+});

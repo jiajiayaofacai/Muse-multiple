@@ -75,6 +75,22 @@ pub struct CollaborationMember {
     pub account_id: String,
     pub role: String,
 }
+fn default_group_columns() -> u8 {
+    2
+}
+
+pub(crate) fn valid_thread_path(path: &str) -> bool {
+    let Some(id) = path.strip_prefix("/thread/") else {
+        return false;
+    };
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.eq_ignore_ascii_case("new")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CollaborationGroup {
@@ -84,6 +100,10 @@ pub struct CollaborationGroup {
     pub shared_context: String,
     pub created_at: u64,
     pub updated_at: u64,
+    #[serde(default)]
+    pub member_threads: HashMap<String, String>,
+    #[serde(default = "default_group_columns")]
+    pub columns: u8,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -807,6 +827,21 @@ pub async fn group_save(
             ));
         }
     }
+    if !matches!(group.columns, 2 | 3) {
+        return Err(error("group_invalid", "群聊列数仅支持 2 或 3。", false));
+    }
+    if group.member_threads.len() > 30
+        || group
+            .member_threads
+            .iter()
+            .any(|(acc_id, path)| !ids.contains(acc_id.as_str()) || !valid_thread_path(path))
+    {
+        return Err(error(
+            "group_invalid",
+            "群聊成员线程映射无效；仅允许保存本群成员的 Muse 旁聊路径。",
+            false,
+        ));
+    }
     let (_workspace, _operation) = browser::feature_change_operation(&app)?;
     for member in &group.members {
         if !account_exists(&app, &member.account_id)? {
@@ -825,6 +860,59 @@ pub async fn group_save(
     }
     save(&app, &mut store)?;
     Ok(store.groups)
+}
+
+pub(crate) fn record_group_member_thread(
+    app: &AppHandle,
+    group_id: &str,
+    account_id: &str,
+    path: &str,
+) {
+    if !browser::valid_uuid(group_id)
+        || !browser::valid_uuid(account_id)
+        || !valid_thread_path(path)
+    {
+        return;
+    }
+    let Ok(_operation) = browser::feature_operation(app) else {
+        return;
+    };
+    let Ok(mut store) = load(app) else {
+        return;
+    };
+    let Some(group) = store.groups.iter_mut().find(|g| g.id == group_id) else {
+        return;
+    };
+    if !group.members.iter().any(|m| m.account_id == account_id) {
+        return;
+    }
+    if group.member_threads.get(account_id).map(String::as_str) == Some(path) {
+        return;
+    }
+    group
+        .member_threads
+        .insert(account_id.to_owned(), path.to_owned());
+    group.updated_at = browser::now();
+    let _ = save(app, &mut store);
+}
+
+pub(crate) fn clear_group_member_thread(app: &AppHandle, group_id: &str, account_id: &str) {
+    if !browser::valid_uuid(group_id) || !browser::valid_uuid(account_id) {
+        return;
+    }
+    let Ok(_operation) = browser::feature_operation(app) else {
+        return;
+    };
+    let Ok(mut store) = load(app) else {
+        return;
+    };
+    let Some(group) = store.groups.iter_mut().find(|g| g.id == group_id) else {
+        return;
+    };
+    if group.member_threads.remove(account_id).is_some() {
+        group.updated_at = browser::now();
+        let _ = save(app, &mut store);
+    }
 }
 #[tauri::command]
 pub async fn group_delete(
@@ -1117,6 +1205,8 @@ mod tests {
             shared_context: "  只用于本轮  ".into(),
             created_at: 1,
             updated_at: 1,
+            member_threads: HashMap::new(),
+            columns: 2,
         };
         let names = HashMap::from([("a".into(), "Alpha".into()), ("b".into(), "Beta".into())]);
         let recipients = vec!["a".into(), "b".into()];
@@ -1146,6 +1236,8 @@ mod tests {
             shared_context: String::new(),
             created_at: 1,
             updated_at: 1,
+            member_threads: HashMap::new(),
+            columns: 2,
         };
         let names = HashMap::from([("a".into(), "Alpha".into())]);
         assert_eq!(

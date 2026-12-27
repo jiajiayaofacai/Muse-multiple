@@ -28,6 +28,7 @@ fn fixture() -> (Registry, Pending) {
         account_id: A.into(),
         opener_tab_id: None,
         purpose: "normal",
+        group_id: None,
         title: String::new(),
         display_url: "https://muse.ai".into(),
         load_state: LoadState::Ready,

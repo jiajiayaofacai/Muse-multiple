@@ -947,6 +947,7 @@ fn open_probe_view(app: &AppHandle, account: &str) -> Result<String, AppError> {
             account_id: account.to_owned(),
             opener_tab_id: None,
             purpose: PURPOSE,
+            group_id: None,
             title: String::new(),
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,

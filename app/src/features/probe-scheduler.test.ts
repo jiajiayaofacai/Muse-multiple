@@ -58,4 +58,31 @@ describe('probe-scheduler', () => {
     await vi.advanceTimersByTimeAsync(6 * 60 * 60_000 + 5000);
     expect(runQuota).toHaveBeenCalledTimes(4);
   });
+
+  it('不同代理分组并发巡检，同代理分组保持错峰', async () => {
+    vi.useFakeTimers();
+    const order: string[] = [];
+    let releaseA!: () => void;
+    const gateA = new Promise<void>(resolve => { releaseA = resolve; });
+    const runQuota = vi.fn(async (id: string) => {
+      order.push(`start:${id}`);
+      if (id === 'a') await gateA;
+      order.push(`end:${id}`);
+    });
+    const runSession = vi.fn().mockResolvedValue(undefined);
+    const snap = makeSnapshot(0, 0);
+    const scheduler = createProbeScheduler({
+      getSnapshot: () => snap,
+      getProxyGroup: id => id === 'a' ? 'proxy-a' : 'proxy-b',
+      runQuota,
+      runSession,
+    });
+    const batch = scheduler.runBatchNow(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['start:a', 'start:b', 'end:b']);
+    releaseA();
+    expect(await batch).toBe(2);
+    expect(order).toEqual(['start:a', 'start:b', 'end:b', 'end:a']);
+    scheduler.dispose();
+  });
 });

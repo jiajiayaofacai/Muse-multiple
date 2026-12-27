@@ -156,7 +156,7 @@ describe('仪表盘额度状态', () => {
     const probed = dashboardPage(withReadyTab, true, { mode: 'probe', completed: 2, total: 2, failed: 1, done: true });
     expect(probed).toContain('批量巡检完成：1/2 个账号，1 个结果失败。');
     const refreshing = dashboardPage(withReadyTab, true, { mode: 'quota', completed: 1, total: 2, failed: 0, done: false });
-    expect(refreshing).toContain('发起中 1/2');
+    expect(refreshing).toContain('刷新中 1/2');
     expect(refreshing).toContain('正在刷新额度并等待页面回执：1/2 个账号已处理。');
   });
 });

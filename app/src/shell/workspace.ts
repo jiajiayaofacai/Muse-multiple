@@ -1,3 +1,4 @@
+import type { CollaborationGroup } from '../../contracts/feature-expansion';
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
@@ -8,6 +9,7 @@ import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
 import { createVideoCanvas } from '../features/video-canvas';
 import { createGroupCollaborationPage } from '../features/group-collaboration';
+import { createGroupRoomPage } from '../features/group-room';
 import { createProxyPoolPage } from '../features/proxy-pool-page';
 import { accountRequestNotice, accountTabStrip, browserEmptyState } from '../features/browser-content';
 import { checkLatestRelease } from '../features/update';
@@ -41,7 +43,7 @@ import { createDeviceTransferPage } from '../features/device-transfer';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import './workspace.css';
 
-type Route = 'home' | 'dashboard' | 'settings' | 'account' | 'creative-image' | 'creative-video' | 'video-canvas' | 'proxy-pools' | 'groups' | 'account-organizer' | 'task-history' | 'creative-library' | 'local-queue' | 'device-transfer';
+type Route = 'home' | 'dashboard' | 'settings' | 'account' | 'group-room' | 'creative-image' | 'creative-video' | 'video-canvas' | 'proxy-pools' | 'groups' | 'account-organizer' | 'task-history' | 'creative-library' | 'local-queue' | 'device-transfer';
 
 export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const bridge = new NativeBridge();
@@ -51,6 +53,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let selectedAccountId: string | null = null;
   let ready = false;
   let busy = false;
+  let actionQueue: Promise<unknown> = Promise.resolve();
   let disposed = false;
   let accountsExpanded = true;
   let consoleOpen = false;
@@ -69,7 +72,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let folderMenuName: string | null = null;
   let folderDialogName: string | null = null;
   let moveGroupAccountId: string | null = null;
-  let dialogKind: 'account' | 'tab' | 'edit-account' | 'create-group' | 'rename-group' | 'move-group' = 'account';
+  let dialogKind: 'account' | 'tab' | 'edit-account' | 'create-group' | 'rename-group' | 'move-group' | 'group-room-edit' = 'account';
+  let groupsCache: CollaborationGroup[] = [];
+  let selectedGroupId: string | null = null;
+  let editingGroupId: string | null = null;
+  let groupRoomsExpanded = true;
   let editingAccountId: string | null = null;
   let editNameDirty = false;
   let probeFeedbackId: string | null = null;
@@ -108,6 +115,36 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const studio = createCreativeWorkbench(page, bridge);
   const videoCanvas = createVideoCanvas(page, bridge);
   const groupsPage = createGroupCollaborationPage(page, bridge, id => { void selectAccount(id); });
+  const groupRoom = createGroupRoomPage(page, bridge, {
+    onLayoutChanged: () => { syncLayout(); },
+    onEditGroup: group => { void openDialog('group-room-edit', group.id); },
+    onOpenAdvancedGroups: () => { void navigatePage('groups'); },
+    onOpenGroupTab(groupId, accountId, url) {
+      return perform({ type: 'openGroupTab', groupId, accountId, url });
+    },
+    async onResetGroupTab(groupId, accountId, url) {
+      await perform({ type: 'resetGroupTab', groupId, accountId, url });
+    },
+    async onReloadTab(accountId, tabId) {
+      await perform({ type: 'reload', accountId, tabId });
+    },
+    onClosePopup(accountId, tabId) {
+      return perform({ type: 'closeTab', accountId, tabId });
+    },
+    onCheckSession(accountId, tabId) {
+      return perform({ type: 'checkAccountSession', accountId, tabId });
+    },
+    async onUnhibernate(accountId) {
+      await perform({ type: 'setAccountHibernated', accountId, hibernated: false });
+    },
+    async onUpdateGroup(group) {
+      if (!bridge.available || typeof bridge.saveGroup !== 'function') return;
+      try {
+        groupsCache = await bridge.saveGroup(group);
+        renderSidebar();
+      } catch (error) { showError(error); }
+    },
+  });
   const proxyPoolsPage = createProxyPoolPage(page, bridge);
   const accountOrganizer = createAccountOrganizer(page, {
     load: () => bridge.accountOrganization(),
@@ -238,9 +275,42 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     return snapshot?.tabs.find(tab => tab.id === runtime?.activeTabId && tab.accountId === selectedAccountId);
   }
 
+  async function refreshGroupsCache(): Promise<void> {
+    if (!bridge.available || typeof bridge.groups !== 'function') return;
+    try {
+      const next = await bridge.groups();
+      if (Array.isArray(next) && !disposed) {
+        groupsCache = next;
+        if (selectedGroupId && !groupsCache.some(g => g.id === selectedGroupId)) {
+          selectedGroupId = null;
+          if (route === 'group-room') route = 'home';
+        }
+        renderSidebar();
+        if (route === 'group-room') {
+          const active = groupsCache.find(g => g.id === selectedGroupId) ?? null;
+          groupRoom.update(active, snapshot, ready);
+        }
+      }
+    } catch { /* Sidebar group list stays empty if unavailable. */ }
+  }
+
   function syncLayout(): void {
+    const blockedByDialog = dialog.open || openingDialog;
+    if (ready && route === 'group-room' && selectedGroupId) {
+      void layout.setActiveGroupId(selectedGroupId).catch(showLayoutError);
+      if (!blockedByDialog && groupRoom.getSlots().length > 0) {
+        const drawerHost = groupRoom.getDrawerElement();
+        void layout.setMultiSlots(() => groupRoom.getSlots(), drawerHost).catch(showLayoutError);
+      } else {
+        void layout.setMultiSlots(null).catch(showLayoutError);
+        void layout.setVisible(false).catch(showLayoutError);
+      }
+      return;
+    }
     const visible = ready && route === 'account' && snapshot?.activeAccountId === selectedAccountId
-      && !!currentTab() && !dialog.open && !openingDialog;
+      && !!currentTab() && !blockedByDialog;
+    void layout.setActiveGroupId(null).catch(showLayoutError);
+    void layout.setMultiSlots(null).catch(showLayoutError);
     void layout.setVisible(visible).catch(showLayoutError);
   }
 
@@ -433,6 +503,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     list.scrollTop = prevScrollTop;
   }
 
+  function groupRoomsMarkup(): string {
+    const items = groupsCache.map(group => `<button type="button" class="nav-button group-room-nav ${route === 'group-room' && selectedGroupId === group.id ? 'active' : ''}" data-action="open-group-room" data-id="${esc(group.id)}" title="${esc(group.name)}" ${ready ? '' : 'disabled'}>${icon('groups')}<span class="nav-label">${esc(group.name)}</span><span class="nav-count">${group.members.length}</span></button>`).join('');
+    return `<div class="group-rooms-section"><div class="account-group-head"><button type="button" class="group-toggle" data-action="toggle-group-rooms" aria-expanded="${groupRoomsExpanded}" aria-controls="group-room-list"><span class="group-chevron ${groupRoomsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">群聊</span><span class="nav-count">${groupsCache.length}</span></button><button type="button" class="icon-button sidebar-add-folder" data-action="create-group-room" title="新建群聊" aria-label="新建群聊" ${ready ? '' : 'disabled'}>${icon('plus')}</button></div><div id="group-room-list" class="group-room-list" ${groupRoomsExpanded ? '' : 'hidden'}>${items || '<p class="sidebar-empty">暂无群聊</p>'}</div></div>`;
+  }
+
   function renderSidebar(): void {
     if (composingAccountSearch && document.activeElement === sidebar.querySelector('.account-search')) return;
     const prevAccountsScrollTop = sidebar.querySelector<HTMLElement>('#account-list')?.scrollTop ?? 0;
@@ -442,10 +517,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const menu = find<HTMLElement>('#account-menu');
     const folderMenu = find<HTMLElement>('#folder-menu');
     sidebar.innerHTML = `<button class="nav-button ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
-      <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button><button type="button" class="icon-button sidebar-add-folder" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button></div>
+      <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button><div class="account-group-actions"><button type="button" class="icon-button sidebar-add-folder" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button><button type="button" class="icon-button sidebar-add-account" data-action="add-account" title="新增账号${ready ? '' : '（需连接原生运行时）'}" aria-label="新增账号" ${ready ? '' : 'disabled'}>${icon('plus')}</button></div></div>
       ${accounts.length ? `<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索…" value="${esc(accountSearch)}">` : ''}
       <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
-      <button class="nav-button add-nav" data-action="add-account" title="添加 Muse 账号${ready ? '' : '（需连接原生运行时）'}" ${ready ? '' : 'disabled'}>${icon('plus')}<span class="nav-label">添加 Muse 账号</span></button>
+      ${groupRoomsMarkup()}
       <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
       <button class="nav-button ${route === 'groups' ? 'active' : ''}" data-action="groups" aria-current="${route === 'groups' ? 'page' : 'false'}" title="共享知识与角色">${icon('groups')}<span class="nav-label">协作组</span></button>
       <button class="nav-button ${route === 'proxy-pools' ? 'active' : ''}" data-action="proxy-pools" aria-current="${route === 'proxy-pools' ? 'page' : 'false'}" title="代理池">${icon('proxy')}<span class="nav-label">代理池</span></button>
@@ -513,11 +588,16 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (route === 'account' && !page.hidden) page.replaceChildren();
     page.hidden = route === 'account';
     browser.hidden = route !== 'account';
+    page.classList.toggle('group-room-host', route === 'group-room');
     if (route === 'creative-image' || route === 'creative-video') {
       studio.show(route === 'creative-image' ? 'image' : 'video', ready, snapshot?.accounts.length ?? 0, snapshot);
     } else {
       studio.show(null, ready, snapshot?.accounts.length ?? 0, snapshot);
-      if (route === 'video-canvas') videoCanvas.show(ready);
+      if (route === 'group-room') {
+        const activeGroup = groupsCache.find(g => g.id === selectedGroupId) ?? null;
+        if (page.firstElementChild !== groupRoom.element) groupRoom.show(activeGroup, snapshot, ready);
+        else groupRoom.update(activeGroup, snapshot, ready);
+      } else if (route === 'video-canvas') videoCanvas.show(ready);
       else if (route === 'groups') groupsPage.show(snapshot?.accounts ?? []);
       else if (route === 'device-transfer') {
         if (page.firstElementChild !== deviceTransferPage.element) void deviceTransferPage.show(snapshot).catch(showError);
@@ -613,6 +693,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   async function selectAccount(accountId: string): Promise<void> {
     if (!ready || busy || !snapshot?.accounts.some(account => account.id === accountId)) return;
     try {
+      await layout.setActiveGroupId(null);
+      await layout.setMultiSlots(null);
       await layout.setVisible(false);
       probeFeedbackId = null;
       accountFeedback();
@@ -623,14 +705,33 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       render();
     } catch (error) { showLayoutError(error); }
   }
-  async function openDialog(kind: 'account' | 'tab' | 'edit-account' | 'create-group' | 'rename-group' | 'move-group', targetId?: string): Promise<void> {
+  async function openDialog(kind: 'account' | 'tab' | 'edit-account' | 'create-group' | 'rename-group' | 'move-group' | 'group-room-edit', targetId?: string): Promise<void> {
     if (!ready || busy || dialog.open || openingDialog) return;
     openingDialog = true;
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     try {
+      await layout.setMultiSlots(null);
       await layout.setVisible(false);
       if (disposed) return;
       dialogKind = kind;
+      if (kind === 'group-room-edit') {
+        editingGroupId = targetId ?? null;
+        const existing = editingGroupId ? groupsCache.find(g => g.id === editingGroupId) : undefined;
+        const currentMembers = new Set(existing?.members.map(m => m.accountId) ?? []);
+        const accountsHtml = (snapshot?.accounts ?? []).map(acc =>
+          `<label class="folder-choice"><input type="checkbox" name="groupMember" value="${esc(acc.id)}" ${currentMembers.has(acc.id) ? 'checked' : ''}><span>${esc(accountLabel(acc))}${acc.hibernated ? '（休眠）' : ''}</span></label>`
+        ).join('');
+        dialog.innerHTML = `<form class="dialog-form" novalidate><header><span class="eyebrow">GROUP CHAT</span><button type="button" class="icon-button" data-action="close-dialog" aria-label="取消">${icon('close')}</button></header>
+          <h2 id="dialog-title">${existing ? '管理群聊成员' : '新建群聊'}</h2>
+          <p>每个成员在群内使用独立的真实 Muse 页面，审批卡、安全卡片与连接器均直接原生填写。</p>
+          <label for="dialog-input">群聊名称（必填）</label><input id="dialog-input" name="groupRoomName" value="${esc(existing?.name ?? '')}" maxlength="64" required autocomplete="off" spellcheck="false" placeholder="例如：核心研发群">
+          <label>选择群成员（建议 2–6 个账号）</label><div class="folder-choice-list">${accountsHtml || '<p class="sidebar-empty">请先添加 Muse 账号</p>'}</div>
+          <p id="dialog-error" class="input-error" role="alert"></p>
+          <footer>${existing ? '<button type="button" class="danger-button" data-action="delete-group-room">删除群聊</button>' : ''}<button type="button" class="secondary" data-action="close-dialog">取消</button><button class="primary" type="submit">${existing ? '保存群聊' : '创建并进入'}</button></footer></form>`;
+        dialog.showModal();
+        find<HTMLInputElement>('#dialog-input').focus();
+        return;
+      }
       if (kind === 'create-group' || kind === 'rename-group') {
         folderDialogName = kind === 'rename-group' ? (targetId ?? null) : null;
         if (kind === 'rename-group' && !folderDialogName) return;
@@ -739,22 +840,44 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     await recordAudit(`probe:${kind}`, code ? 'failed' : 'succeeded', code);
   }
 
+  function performQueued(action: WorkspaceAction): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      while (busy && !disposed) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      return perform(action);
+    };
+    const task = actionQueue.then(run, run);
+    actionQueue = task.catch(() => {});
+    return task;
+  }
+
   async function runFullAccountProbe(accountId: string, tabId: string): Promise<{ failed: boolean }> {
-    // Session, profile and quota are independent probes; a rejected command must not skip the others.
+    // Session, VM wake (when stopped), profile and quota run sequentially per tab; different accounts run in parallel.
     let failed = false;
+    const sessionSent = await performQueued({ type: 'checkAccountSession', accountId, tabId });
+    await waitForProbeResult(accountId, tabId, 'session');
+    await recordProbeResult(accountId, 'session');
+    if (!sessionSent || probeErrorCode(accountId, 'session')) failed = true;
+    const afterSession = snapshot?.runtimes.find(item => item.accountId === accountId);
+    if (afterSession?.sessionStatus === 'reauthRequired') {
+      return { failed: true };
+    }
+    if (afterSession?.sessionStatus === 'confirmed' && afterSession.vmState === 'STOPPED') {
+      const wakeSent = await performQueued({ type: 'wakeAccountVm', accountId, tabId });
+      await waitForProbeResult(accountId, tabId, 'session');
+      await recordProbeResult(accountId, 'session');
+      if (!wakeSent || probeErrorCode(accountId, 'session')) failed = true;
+    }
     for (const probe of [
-      { type: 'checkAccountSession', accountId, tabId },
       { type: 'detectAccountProfile', accountId, tabId },
       { type: 'refreshQuota', accountId, tabId },
     ] as const) {
-      const sent = await perform(probe);
-      const kind = probe.type === 'checkAccountSession' ? 'session' : probe.type === 'detectAccountProfile' ? 'profile' : 'quota';
+      const sent = await performQueued(probe);
+      const kind = probe.type === 'detectAccountProfile' ? 'profile' : 'quota';
       await waitForProbeResult(accountId, tabId, kind);
       await recordProbeResult(accountId, kind);
       if (!sent || probeErrorCode(accountId, kind)) failed = true;
-      if (probe.type === 'checkAccountSession' && snapshot?.runtimes.find(item => item.accountId === accountId)?.sessionStatus === 'reauthRequired') {
-        return { failed: true };
-      }
     }
     return { failed };
   }
@@ -792,14 +915,14 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (!targets.length) return;
       dashboardQuotaRefresh = { mode: 'quota', completed: 0, total: targets.length, failed: 0, done: false };
       render();
-      for (const target of targets) {
-        const sent = await perform({ type: 'refreshQuota', ...target });
+      await Promise.all(targets.map(async target => {
+        const sent = await performQueued({ type: 'refreshQuota', ...target });
         await waitForProbeResult(target.accountId, target.tabId, 'quota');
         await recordProbeResult(target.accountId, 'quota');
-        dashboardQuotaRefresh.completed++;
-        if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh.failed++;
+        dashboardQuotaRefresh!.completed++;
+        if (!sent || probeErrorCode(target.accountId, 'quota')) dashboardQuotaRefresh!.failed++;
         if (!disposed) render();
-      }
+      }));
       dashboardQuotaRefresh.done = true;
       if (!disposed) render();
       return;
@@ -813,12 +936,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (!targets.length) return;
       dashboardQuotaRefresh = { mode: 'probe', completed: 0, total: targets.length, failed: 0, done: false };
       render();
-      for (const target of targets) {
+      await Promise.all(targets.map(async target => {
         const { failed } = await runFullAccountProbe(target.accountId, target.tabId);
-        dashboardQuotaRefresh.completed++;
-        if (failed) dashboardQuotaRefresh.failed++;
+        dashboardQuotaRefresh!.completed++;
+        if (failed) dashboardQuotaRefresh!.failed++;
         if (!disposed) render();
-      }
+      }));
       dashboardQuotaRefresh.done = true;
       if (!disposed) render();
       return;
@@ -906,19 +1029,6 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         await perform({ type: 'setKeepAwake', accountId: id, enabled: !model.runtime?.protectionReasons.includes('manual') });
         return;
       }
-      if (action === 'sync-muse-profile' && model.tab && isReadyMuseTab(model.tab)) {
-        await perform({ type: 'syncMuseProfile', accountId: id, tabId: model.tab.id });
-        await waitForProbeResult(id, model.tab.id, 'profile');
-        await recordProbeResult(id, 'profile');
-        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
-        return;
-      }
-      if (action === 'wake-account-vm' && model.tab && isReadyMuseTab(model.tab)) {
-        await perform({ type: 'wakeAccountVm', accountId: id, tabId: model.tab.id });
-        await waitForProbeResult(id, model.tab.id, 'session');
-        accountFeedback(accountProbeMessage(snapshot, id) ?? '');
-        return;
-      }
       if (action === 'onetap-renewal' && model.tab && isReadyMuseTab(model.tab)) {
         await perform({ type: 'triggerOneTapRenewal', accountId: id, tabId: model.tab.id });
         await waitForProbeResult(id, model.tab.id, 'session');
@@ -977,7 +1087,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         return;
       }
       if (action === 'check-account-session' && model.tab && isReadyMuseTab(model.tab)) {
-        if (!window.confirm(`探测账号「${model.label}」的登录状态、智能体资料和额度？三项分别查询，仅读取此账号的 Muse 页面。`)) return;
+        if (!window.confirm(`探测账号「${model.label}」的登录状态、工作区 VM（若已停止则自动唤醒）、智能体名称与头像以及额度？仅读取此账号的 Muse 页面。`)) return;
         probeFeedbackId = id;
         accountFeedback(`正在探测账号「${model.label}」…`);
         await runFullAccountProbe(id, model.tab.id);
@@ -1051,6 +1161,27 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         showError(error);
         renderConsole();
       }
+      return;
+    }
+    if (action === 'toggle-group-rooms') { groupRoomsExpanded = !groupRoomsExpanded; renderSidebar(); return; }
+    if (action === 'create-group-room') return openDialog('group-room-edit');
+    if (action === 'open-group-room' && button.dataset.id) {
+      selectedGroupId = button.dataset.id;
+      route = 'group-room';
+      await layout.setMultiSlots(null);
+      await layout.setVisible(false);
+      render();
+      return;
+    }
+    if (action === 'delete-group-room' && editingGroupId) {
+      const target = groupsCache.find(g => g.id === editingGroupId);
+      if (!target || !window.confirm(`删除群聊「${target.name}」？账号资料和登录态不会受影响。`)) return;
+      try {
+        groupsCache = await bridge.deleteGroup(target.id);
+        if (selectedGroupId === target.id) { selectedGroupId = null; if (route === 'group-room') route = 'home'; }
+        dialog.close();
+        render();
+      } catch (error) { showError(error); }
       return;
     }
     if (action === 'toggle-accounts') { accountsExpanded = !accountsExpanded; renderSidebar(); return; }
@@ -1128,6 +1259,43 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       return;
     }
     if (!form.matches('.dialog-form') || busy) return;
+    if (dialogKind === 'group-room-edit') {
+      const input = find<HTMLInputElement>('#dialog-input');
+      const error = find('#dialog-error');
+      const name = input.value.trim();
+      const memberIds = [...form.querySelectorAll<HTMLInputElement>('input[name="groupMember"]:checked')].map(el => el.value);
+      if (!name || name.length > 64) { error.textContent = '请填写 1–64 个字符的群聊名称。'; input.focus(); return; }
+      if (!memberIds.length || memberIds.length > 30) { error.textContent = '请至少选择 1 个账号加入群聊。'; return; }
+      const existing = editingGroupId ? groupsCache.find(g => g.id === editingGroupId) : undefined;
+      const now = Date.now();
+      const payload: CollaborationGroup = {
+        id: existing?.id ?? crypto.randomUUID(),
+        name,
+        sharedContext: existing?.sharedContext ?? '',
+        members: memberIds.map(accountId => ({
+          accountId,
+          role: existing?.members.find(m => m.accountId === accountId)?.role ?? '',
+        })),
+        memberThreads: existing?.memberThreads ?? {},
+        columns: existing?.columns ?? 2,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      submit.disabled = true;
+      try {
+        groupsCache = await bridge.saveGroup(payload);
+        selectedGroupId = payload.id;
+        route = 'group-room';
+        dialog.close();
+        render();
+      } catch (err) {
+        error.textContent = safeError(err);
+      } finally {
+        submit.disabled = false;
+      }
+      return;
+    }
     if (dialogKind === 'create-group' || dialogKind === 'rename-group') {
       const input = find<HTMLInputElement>('#dialog-input');
       const error = find('#dialog-error');
@@ -1335,6 +1503,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       connection.hidden = true;
       connection.classList.add('connected');
       render();
+      void refreshGroupsCache();
       void localQueuePage.start().catch(showError);
       void checkForUpdates();
     }
@@ -1370,6 +1539,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     studio.dispose();
     videoCanvas.dispose();
     groupsPage.dispose();
+    groupRoom.dispose();
     proxyPoolsPage.dispose();
     accountOrganizer.dispose();
     taskHistoryPage.dispose();

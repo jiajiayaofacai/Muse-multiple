@@ -17,7 +17,8 @@ export interface TabDto {
   id: string;
   accountId: string;
   openerTabId: string | null;
-  purpose: 'normal' | 'authentication' | 'prewarm';
+  purpose: 'normal' | 'authentication' | 'prewarm' | 'group';
+  groupId?: string | null;
   title: string;
   displayUrl: string;
   loadState: 'loading' | 'ready' | 'error';
@@ -139,6 +140,14 @@ export interface CommandError {
   retryable: boolean;
 }
 
+export interface SlotBounds {
+  tabId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ContentBounds {
   x: number;
   y: number;
@@ -146,6 +155,8 @@ export interface ContentBounds {
   height: number;
   visible: boolean;
   layoutSeq: number;
+  slots?: SlotBounds[];
+  activeGroupId?: string | null;
 }
 
 export type WorkspaceAction =
@@ -154,6 +165,9 @@ export type WorkspaceAction =
   | { type: 'prewarmAccount'; accountId: string }
   | { type: 'updateAccount'; accountId: string; accountIdentifier: string; name: string; note: string }
   | { type: 'createTab'; accountId: string; url: string }
+  | { type: 'openGroupTab'; groupId: string; accountId: string; url: string }
+  | { type: 'resetGroupTab'; groupId: string; accountId: string; url: string }
+  | { type: 'closeGroupTab'; groupId: string; accountId: string }
   | { type: 'deleteAccount'; accountId: string }
   | { type: 'closeAllTabs'; accountId: string }
   | { type: 'updateSettings'; settings: Omit<SettingsDto, 'customDownloadFolder'>; chooseFolder?: boolean }

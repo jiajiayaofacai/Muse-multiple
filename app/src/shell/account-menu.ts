@@ -22,8 +22,6 @@ export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string)
     { action: 'edit-account', label: '编辑账号、名称和备注', short: '编辑', enabled: true },
     { action: 'move-account-group', label: '移至分组…', short: '分组', enabled: true },
     { action: 'check-account-session', label: !canProbe ? '探测账号：请先打开此账号的 Muse 页并等待就绪' : checking ? '探测账号：查询进行中' : '探测账号', short: '探测', enabled: canProbe && !checking },
-    { action: 'sync-muse-profile', label: '同步智能体头像与名称', short: '同步', enabled: canProbe && !checking },
-    { action: 'wake-account-vm', label: '唤醒工作区 VM', short: '唤VM', enabled: canProbe && !checking },
     ...(oneTapEnabled ? [{ action: 'onetap-renewal', label: 'One-Tap 静默续期', short: '续期', enabled: canProbe && !checking }] : []),
     ...(cooling ? [{ action: 'clear-video-cooldown', label: '解除视频通道冷却', short: '解冷', enabled: true }] : []),
     { action: 'import-cookies', label: '导入 Cookie', short: '导入', enabled: !!tab },

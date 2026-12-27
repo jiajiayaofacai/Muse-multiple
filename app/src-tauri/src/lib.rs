@@ -276,6 +276,8 @@ pub fn run() {
             feature_store::group_prepare_messages,
             browser::collaboration::group_delivery_prepare,
             browser::collaboration::group_delivery_send,
+            browser::collaboration::group_room_send,
+            browser::collaboration::group_room_observe,
             browser::product_store::account_organization_snapshot,
             browser::product_store::task_history_snapshot,
             browser::product_store::open_download_location,

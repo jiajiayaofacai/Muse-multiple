@@ -18,7 +18,7 @@ export function tabLabel(tab: TabDto): string {
 export function accountTabStrip(snapshot: WorkspaceSnapshot | null, accountId: string | null): string {
   if (!snapshot || !accountId) return '';
   const activeTabId = snapshot.runtimes.find(item => item.accountId === accountId)?.activeTabId;
-  return snapshot.tabs.filter(tab => tab.accountId === accountId).map(tab => `<div class="tab ${tab.id === activeTabId ? 'active' : ''}"><button class="tab-select" data-action="activate-tab" data-id="${esc(tab.id)}" ${tab.id === activeTabId ? 'aria-current="page"' : ''} title="${esc(tabLabel(tab))}">${tab.purpose === 'authentication' ? icon('shield') : icon('globe')}<span>${esc(tabLabel(tab))}</span></button><button class="icon-button" data-action="close-tab" data-id="${esc(tab.id)}" aria-label="关闭标签：${esc(tabLabel(tab))}">${icon('close')}</button></div>`).join('');
+  return snapshot.tabs.filter(tab => tab.accountId === accountId && tab.purpose !== 'group' && !tab.groupId).map(tab => `<div class="tab ${tab.id === activeTabId ? 'active' : ''}"><button class="tab-select" data-action="activate-tab" data-id="${esc(tab.id)}" ${tab.id === activeTabId ? 'aria-current="page"' : ''} title="${esc(tabLabel(tab))}">${tab.purpose === 'authentication' ? icon('shield') : icon('globe')}<span>${esc(tabLabel(tab))}</span></button><button class="icon-button" data-action="close-tab" data-id="${esc(tab.id)}" aria-label="关闭标签：${esc(tabLabel(tab))}">${icon('close')}</button></div>`).join('');
 }
 
 export function browserEmptyState(hasTabs: boolean, ready: boolean): string {

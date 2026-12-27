@@ -22,6 +22,8 @@ describe('账号菜单操作模型', () => {
     expect(model?.items.find(item => item.action === 'refresh-account')?.enabled).toBe(true);
     expect(model?.items.find(item => item.action === 'sleep-account')?.enabled).toBe(false);
     expect(model?.items.find(item => item.action === 'check-account-session')?.enabled).toBe(true);
+    expect(model?.items.find(item => item.action === 'sync-muse-profile')).toBeUndefined();
+    expect(model?.items.find(item => item.action === 'wake-account-vm')).toBeUndefined();
   });
   it('休眠账号提供唤醒入口且不能误用其他账号标签', () => {
     const model = accountMenuModel(snapshot, 'b');

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-group-room-send"
+description = "Enables the group_room_send command without any pre-configured scope."
+commands.allow = ["group_room_send"]
+
+[[permission]]
+identifier = "deny-group-room-send"
+description = "Denies the group_room_send command without any pre-configured scope."
+commands.deny = ["group_room_send"]

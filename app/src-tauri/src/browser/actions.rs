@@ -31,6 +31,20 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
         Action::ActivateAccount { account_id } => activate_account(app, &account_id),
         Action::PrewarmAccount { account_id } => prewarm_account(app, &account_id),
         Action::CreateTab { account_id, url } => create_tab(app, &account_id, &url),
+        Action::OpenGroupTab {
+            group_id,
+            account_id,
+            url,
+        } => open_group_tab(app, &group_id, &account_id, &url),
+        Action::ResetGroupTab {
+            group_id,
+            account_id,
+            url,
+        } => reset_group_tab(app, &group_id, &account_id, &url),
+        Action::CloseGroupTab {
+            group_id,
+            account_id,
+        } => close_group_tab(app, &group_id, &account_id),
         Action::RetryProfileCleanup => retry_profile_cleanup(app),
         Action::ActivateTab { account_id, tab_id } => {
             let is_prewarm = {
@@ -644,6 +658,100 @@ fn prewarm_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
     open_tab(app, account, views::url("about:blank")?, PREWARM_PURPOSE)
 }
 
+fn validated_group_url(raw: &str) -> Result<tauri::Url, AppError> {
+    let parsed = views::url(raw)?;
+    if parsed.origin().ascii_serialization() != "https://muse.ai"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(AppError::new(
+            "group_url_denied",
+            "群聊仅支持打开无参数纯净的 Muse 主站或旁聊地址。",
+        ));
+    }
+    let path = parsed.path();
+    let ok = path == "/" || path == "/thread/new" || crate::feature_store::valid_thread_path(path);
+    if !ok {
+        return Err(AppError::new(
+            "group_url_denied",
+            "群聊仅支持打开 Muse 主对话（/）或旁聊（/thread/...）。",
+        ));
+    }
+    Ok(parsed)
+}
+
+fn open_group_tab(
+    app: &AppHandle,
+    group_id: &str,
+    account: &str,
+    raw_url: &str,
+) -> Result<(), AppError> {
+    if !super::valid_uuid(group_id) || !super::valid_uuid(account) {
+        return Err(AppError::new("group_invalid", "群聊或账号编号无效。"));
+    }
+    let url = validated_group_url(raw_url)?;
+    {
+        let r = registry::lock(app)?;
+        let index = r.account(account)?;
+        if r.snapshot.accounts[index].hibernated {
+            return Err(AppError::new(
+                "account_hibernated",
+                "账号当前处于休眠组；群聊不会自动唤醒休眠账号。",
+            ));
+        }
+        if r.group_tab_id(group_id, account).is_some() {
+            return Ok(());
+        }
+    }
+    let id = Uuid::new_v4().to_string();
+    {
+        let mut r = registry::lock(app)?;
+        r.register_group_tab(account, &id, group_id, views::display_url(&url))?;
+    }
+    if let Err(error) = views::build(app, account, &id, url) {
+        views::discard(app, account, &id);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn reset_group_tab(
+    app: &AppHandle,
+    group_id: &str,
+    account: &str,
+    raw_url: &str,
+) -> Result<(), AppError> {
+    if !super::valid_uuid(group_id) || !super::valid_uuid(account) {
+        return Err(AppError::new("group_invalid", "群聊或账号编号无效。"));
+    }
+    let url = validated_group_url(raw_url)?;
+    let existing = registry::lock(app)?.group_tab_id(group_id, account);
+    if url.path() == "/thread/new" || url.path() == "/" {
+        crate::feature_store::clear_group_member_thread(app, group_id, account);
+    }
+    if let Some(tab_id) = existing {
+        let view = views::get(app, account, &tab_id)?;
+        loading(app, account, &tab_id, LoadState::Loading)?;
+        if let Err(error) = view.navigate(url) {
+            loading(app, account, &tab_id, LoadState::Error)?;
+            return Err(AppError::native(error));
+        }
+        return Ok(());
+    }
+    open_group_tab(app, group_id, account, url.as_str())
+}
+
+fn close_group_tab(app: &AppHandle, group_id: &str, account: &str) -> Result<(), AppError> {
+    if !super::valid_uuid(group_id) || !super::valid_uuid(account) {
+        return Err(AppError::new("group_invalid", "群聊或账号编号无效。"));
+    }
+    let existing = registry::lock(app)?.group_tab_id(group_id, account);
+    if let Some(tab_id) = existing {
+        views::close(app, account, &tab_id)?;
+    }
+    Ok(())
+}
+
 fn open_tab(
     app: &AppHandle,
     account: &str,
@@ -662,6 +770,7 @@ fn open_tab(
             account_id: account.into(),
             opener_tab_id: None,
             purpose,
+            group_id: None,
             title: String::new(),
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,
