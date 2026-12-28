@@ -14,6 +14,7 @@ const AUTO_APPROVE_SCRIPT: &str = include_str!("auto-approve.js");
 #[derive(Clone, Copy)]
 pub(super) enum Probe {
     Session,
+    KeepAlive,
     Profile,
     Quota,
     Wake,
@@ -25,6 +26,7 @@ impl Probe {
     fn mode(self) -> &'static str {
         match self {
             Probe::Session => "session",
+            Probe::KeepAlive => "keepalive",
             Probe::Profile | Probe::SyncProfile => "profile",
             Probe::Quota => "quota",
             Probe::Wake => "wake",
@@ -36,6 +38,7 @@ impl Probe {
     fn timeout(self) -> Duration {
         match self {
             Probe::Session => Duration::from_secs(15),
+            Probe::KeepAlive => Duration::from_secs(18),
             Probe::Profile | Probe::SyncProfile => Duration::from_secs(20),
             Probe::Quota => Duration::from_secs(25),
             Probe::Wake => Duration::from_secs(20),
@@ -65,7 +68,7 @@ pub(super) fn probe(
     {
         let mut registry = registry::lock(app)?;
         match kind {
-            Probe::Session | Probe::Wake | Probe::OneTap => {
+            Probe::Session | Probe::KeepAlive | Probe::Wake | Probe::OneTap => {
                 registry.begin_session_probe(account, tab, &nonce)?
             }
             Probe::Profile | Probe::SyncProfile => {
@@ -75,7 +78,7 @@ pub(super) fn probe(
         }
     }
     let fail = move |r: &mut Registry, account: &str, tab: &str, nonce: &str, code| match kind {
-        Probe::Session | Probe::Wake | Probe::OneTap => {
+        Probe::Session | Probe::KeepAlive | Probe::Wake | Probe::OneTap => {
             r.fail_session_probe(account, tab, nonce, code)
         }
         Probe::Profile | Probe::SyncProfile => r.fail_profile_probe(account, tab, nonce, code),

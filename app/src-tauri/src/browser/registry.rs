@@ -480,6 +480,7 @@ impl Registry {
             extra_balance: result.extra_balance,
             extra_total: result.extra_total,
             quota_tier: result.quota_tier,
+            extra_stale: false,
             stale: false,
         };
         let mut summary_to_store = None;
@@ -526,8 +527,8 @@ impl Registry {
         }
     }
 
-    // A failed refresh never overwrites a known reading; it only records why it could not be refreshed.
-    fn settle_quota(previous: Option<AccountQuota>, next: AccountQuota) -> AccountQuota {
+    // A failed refresh never overwrites a known reading; a partial weekly refresh keeps prior extra tokens marked stale.
+    fn settle_quota(previous: Option<AccountQuota>, mut next: AccountQuota) -> AccountQuota {
         match previous {
             Some(known)
                 if next.state == "unknown" && !matches!(known.state, "unknown" | "checking") =>
@@ -536,6 +537,29 @@ impl Registry {
                     safe_message: next.safe_message,
                     ..known
                 }
+            }
+            Some(known)
+                if matches!(next.state, "available" | "depleted")
+                    && next.extra_label.is_none()
+                    && next.extra_balance.is_none()
+                    && next.extra_state.is_none()
+                    && known.extra_state != Some("depleted")
+                    && (known.extra_label.is_some() || known.extra_balance.is_some()) =>
+            {
+                next.extra_state = known.extra_state;
+                next.extra_remaining_percent = known.extra_remaining_percent;
+                next.extra_label = known.extra_label;
+                next.extra_balance = known.extra_balance;
+                next.extra_total = known.extra_total;
+                next.extra_stale = true;
+                next.quota_tier = Some(super::quota::compute_tier(
+                    next.state,
+                    next.remaining_percent,
+                    next.extra_state,
+                    next.extra_remaining_percent,
+                    next.extra_balance,
+                ));
+                next
             }
             _ => next,
         }
@@ -920,28 +944,63 @@ impl Registry {
     }
 
     pub(super) fn active_popup_for_opener(&self, opener: &str) -> Option<String> {
-        self.snapshot
-            .tabs
-            .iter()
-            .rev()
-            .find(|t| {
-                t.opener_tab_id.as_deref() == Some(opener)
-                    && !self.closing.contains(&t.id)
-                    && !self.pending_popups.contains(&t.id)
-            })
-            .map(|t| t.id.clone())
+        let mut current = opener.to_owned();
+        let mut last_popup: Option<String> = None;
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(current.clone());
+        for _ in 0..8 {
+            let next = self
+                .snapshot
+                .tabs
+                .iter()
+                .rev()
+                .find(|t| {
+                    t.opener_tab_id.as_deref() == Some(current.as_str())
+                        && !self.closing.contains(&t.id)
+                        && !self.pending_popups.contains(&t.id)
+                        && !visited.contains(&t.id)
+                })
+                .map(|t| t.id.clone());
+            let Some(popup_id) = next else {
+                break;
+            };
+            visited.insert(popup_id.clone());
+            current = popup_id.clone();
+            last_popup = Some(popup_id);
+        }
+        last_popup
     }
 
+    #[cfg(test)]
     pub fn record_new_window_blocked(&mut self, account: &str, tab: &str) -> bool {
+        self.record_new_window_blocked_with_detail(account, tab, None)
+    }
+
+    pub fn record_new_window_blocked_with_detail(
+        &mut self,
+        account: &str,
+        tab: &str,
+        detail: Option<&str>,
+    ) -> bool {
         // Attribute only to the live source, never to whichever account is active now.
         if self.tab(account, tab).is_err() {
             return false;
         }
-        self.diagnostic(
-            Some(account),
-            "new_window_blocked",
-            "本次新窗口请求受限：未建立安全的来源标签，未打开替代窗口；原页登录独立，登录与应用连接结果须分别验收。",
-        );
+        let message = match detail {
+            Some("scheme_denied") => {
+                "本次新窗口请求受限：协议不在允许范围（仅支持 http/https/about:blank），未打开替代窗口。"
+            }
+            Some("credentials_denied") => {
+                "本次新窗口请求受限：拒绝含账号密码凭据的 URL，未打开替代窗口。"
+            }
+            Some("opener_missing") => {
+                "本次新窗口请求受限：来源标签已关闭或不可用，未打开替代窗口。"
+            }
+            _ => {
+                "本次新窗口请求受限：未建立安全的来源标签，未打开替代窗口；原页登录独立，登录与应用连接结果须分别验收。"
+            }
+        };
+        self.diagnostic(Some(account), "new_window_blocked", message);
         self.changed();
         true
     }
@@ -1159,6 +1218,7 @@ mod tests {
             extra_balance: None,
             extra_total: None,
             quota_tier: Some("normal"),
+            extra_stale: false,
             stale: false,
         }
     }
@@ -2114,5 +2174,72 @@ mod tests {
         assert_eq!(r.snapshot.runtimes[0].lifecycle, "background");
         r.select(B, None);
         assert_eq!(r.snapshot.runtimes[0].lifecycle, "background");
+    }
+
+    #[test]
+    fn settle_quota_preserves_extra_label_as_stale_when_weekly_refreshes_without_extra() {
+        let mut r = two_accounts_with_tabs();
+        r.begin_quota_probe(A, T, U).unwrap();
+        let initial = crate::browser::quota::QuotaProbeResult {
+            nonce: U.into(),
+            state: "available",
+            remaining_percent: Some(80),
+            used_percent: Some(20),
+            safe_message: None,
+            plan_label: Some("Pro".into()),
+            weekly_reset: Some("Dec 29".into()),
+            extra_state: Some("available"),
+            extra_remaining_percent: Some(75),
+            extra_label: Some("31B".into()),
+            extra_balance: Some(31_000_000_000),
+            extra_total: Some(40_000_000_000),
+            quota_tier: Some("normal"),
+            discovered_action_id: None,
+        };
+        assert!(r.complete_quota_probe(A, T, initial));
+
+        let n2 = "30000000-0000-4000-8000-000000000002";
+        r.begin_quota_probe(A, T, n2).unwrap();
+        let weekly_only = crate::browser::quota::QuotaProbeResult {
+            nonce: n2.into(),
+            state: "available",
+            remaining_percent: Some(60),
+            used_percent: Some(40),
+            safe_message: None,
+            plan_label: Some("Pro".into()),
+            weekly_reset: Some("Dec 29".into()),
+            extra_state: None,
+            extra_remaining_percent: None,
+            extra_label: None,
+            extra_balance: None,
+            extra_total: None,
+            quota_tier: Some("normal"),
+            discovered_action_id: None,
+        };
+        assert!(r.complete_quota_probe(A, T, weekly_only));
+        let q = runtime(&r, A).quota.as_ref().unwrap();
+        assert_eq!(q.remaining_percent, Some(60));
+        assert_eq!(q.extra_label.as_deref(), Some("31B"));
+        assert!(q.extra_stale);
+    }
+
+    #[test]
+    fn nested_oauth_popups_route_to_leaf_and_fall_back_on_close() {
+        let mut r = two_accounts_with_tabs();
+        let p1 = "40000000-0000-4000-8000-000000000001";
+        let p2 = "40000000-0000-4000-8000-000000000002";
+        r.register_popup(A, T, p1, "https://github.com".into())
+            .unwrap();
+        assert!(r.complete_popup(A, p1));
+        r.register_popup(A, p1, p2, "https://accounts.google.com".into())
+            .unwrap();
+        assert!(r.complete_popup(A, p2));
+        assert_eq!(r.active_popup_for_opener(T).as_deref(), Some(p2));
+        r.forget_tab(A, p2);
+        assert_eq!(r.active_popup_for_opener(T).as_deref(), Some(p1));
+        assert!(r.record_new_window_blocked_with_detail(A, T, Some("scheme_denied")));
+        let last = r.snapshot.diagnostics.last().unwrap();
+        assert_eq!(last.code, "new_window_blocked");
+        assert!(last.safe_message.contains("协议"));
     }
 }

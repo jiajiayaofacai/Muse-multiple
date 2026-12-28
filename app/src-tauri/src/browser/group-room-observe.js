@@ -9,6 +9,7 @@
     latestText: '',
     mediaCount: 0,
     mediaKinds: [],
+    mediaPreviews: [],
     interactiveCard: null,
     cardSummary: '',
   });
@@ -90,6 +91,44 @@
     let latestText = '';
     let mediaCount = 0;
     const mediaKinds = [];
+    const mediaPreviews = [];
+
+    const trustedPreviewSrc = value => {
+      if (typeof value !== 'string' || !value.trim() || value.length > 3000) return false;
+      try {
+        const u = new URL(value, location.origin);
+        if (u.protocol === 'blob:') return u.origin === location.origin;
+        const h = u.hostname;
+        return u.protocol === 'https:' && !u.username && !u.password && !u.port
+          && (h === 'muse.ai' || h.endsWith('.fbcdn.net') || h.endsWith('.cdninstagram.com') || h.endsWith('.fbsbx.com'));
+      } catch (_) {
+        return false;
+      }
+    };
+    const captureThumbnail = img => {
+      if (!img || !img.complete || !(img.naturalWidth > 0) || !(img.naturalHeight > 0)) return '';
+      const src = img.currentSrc || img.src || '';
+      if (!trustedPreviewSrc(src)) return '';
+      try {
+        const maxEdge = 320;
+        const ratio = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return '';
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const jpeg = canvas.toDataURL('image/jpeg', 0.82);
+        if (typeof jpeg === 'string' && jpeg.length <= 65536 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(jpeg)) {
+          return jpeg;
+        }
+        const png = canvas.toDataURL('image/png');
+        if (typeof png === 'string' && png.length <= 65536 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(png)) {
+          return png;
+        }
+      } catch (_) { /* Cross-origin tainted canvas fails softly. */ }
+      return '';
+    };
 
     if (lastAgent) {
       latestText = normalize(lastAgent.innerText || lastAgent.textContent || '').slice(0, 12000);
@@ -101,6 +140,10 @@
       if (uniqueImgs.length > 0) mediaKinds.push('image');
       if (vids.length > 0) mediaKinds.push('video');
       mediaCount = uniqueImgs.length + vids.length;
+      for (const img of uniqueImgs.slice(0, 4)) {
+        const preview = captureThumbnail(img);
+        if (preview) mediaPreviews.push(preview);
+      }
 
       if (!interactiveCard) {
         const connectorBtnRx = /^(?:connect|authorize|sign\s*in|link\s*account|连接|授权|去授权|绑定|登录连接器)/i;
@@ -125,6 +168,7 @@
       latestText,
       mediaCount,
       mediaKinds,
+      mediaPreviews,
       interactiveCard,
       cardSummary,
     });

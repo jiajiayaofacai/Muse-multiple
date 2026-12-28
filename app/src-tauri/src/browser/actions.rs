@@ -107,6 +107,9 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
         Action::CheckAccountSession { account_id, tab_id } => {
             probe::probe(app, &account_id, &tab_id, probe::Probe::Session)
         }
+        Action::KeepAliveSession { account_id, tab_id } => {
+            probe::probe(app, &account_id, &tab_id, probe::Probe::KeepAlive)
+        }
         Action::DetectAccountProfile { account_id, tab_id } => {
             probe::probe(app, &account_id, &tab_id, probe::Probe::Profile)
         }

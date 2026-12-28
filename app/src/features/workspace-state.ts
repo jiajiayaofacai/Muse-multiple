@@ -190,7 +190,7 @@ export function quotaCardSummary(quota: AccountQuotaDto | null | undefined, now 
     : quota.quotaTier === 'normal' ? '正常'
     : '未知';
   const secondaryParts: string[] = [];
-  if (quota.extraLabel) secondaryParts.push(quota.extraLabel);
+  if (quota.extraLabel) secondaryParts.push(quota.extraStale && !stale ? `${quota.extraLabel}(缓存)` : quota.extraLabel);
   if (stale && quota.state !== 'checking') secondaryParts.push('缓存');
   return {
     primary,
@@ -208,7 +208,7 @@ export function quotaCardSummary(quota: AccountQuotaDto | null | undefined, now 
 export function formatQuotaDisplay(quota: AccountQuotaDto | null | undefined, now = Date.now()): string {
   const balance = quotaBalance(quota, now);
   if (/^(?:\d+%|无限|低余量|正常)$/.test(balance) && quota?.extraLabel) {
-    return `${balance} ${quota.extraLabel}`;
+    return `${balance} ${quota.extraLabel}${quota.extraStale ? '(缓存)' : ''}`;
   }
   return balance;
 }

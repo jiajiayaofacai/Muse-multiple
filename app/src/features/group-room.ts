@@ -1,5 +1,6 @@
 import type {
   CollaborationGroup,
+  GroupRoomAttachmentInput,
   GroupRoomInteractiveCard,
   GroupRoomObserveResult,
   GroupRoomSendResult,
@@ -8,6 +9,7 @@ import type { AccountDto, RuntimeDto, TabDto, WorkspaceSnapshot } from '../../co
 import type { NativeBridge } from '../bridge/native';
 import { safeError } from '../bridge/native';
 import { escapeHtml as esc, icon } from '../ui/markup';
+import { preprocessImageForUpload } from './media-preprocess';
 import { accountAvatar } from './pages';
 import { accountAvatarDataUrl, accountLabel, displayAccountIdentifier, formatQuotaDisplay } from './workspace-state';
 
@@ -31,6 +33,16 @@ export interface MentionQuery {
   query: string;
 }
 
+export interface GroupRoomNoticeEvent {
+  groupId: string;
+  groupName: string;
+  kind: 'reply' | 'card';
+  accountId: string;
+  cardKind?: GroupRoomInteractiveCard | null;
+  hasPopup?: boolean;
+  dedupeKey: string;
+}
+
 export interface WeChatMessage {
   id: string;
   kind: 'user' | 'member' | 'notice';
@@ -44,6 +56,7 @@ export interface WeChatMessage {
   baselineText?: string;
   mediaCount?: number;
   mediaKinds?: Array<'image' | 'video'>;
+  mediaPreviews?: string[];
   interactiveCard?: GroupRoomInteractiveCard | null;
   cardSummary?: string;
   hasPopup?: boolean;
@@ -60,6 +73,8 @@ interface PendingDispatch {
   startedAt: number;
 }
 
+const MAX_GROUP_IMAGES = 4;
+const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const ALL_ALIASES = new Set(['all', '全体', '所有人', '全员', 'everyone']);
 const HISTORY_LIMIT = 100;
 const MAX_BG_OPEN_TABS = 6;
@@ -207,6 +222,8 @@ function saveMessages(groupId: string, messages: WeChatMessage[]): void {
     const trimmed = messages.slice(-HISTORY_LIMIT).map(msg => ({
       ...msg,
       text: msg.text.slice(0, 12_000),
+      // Keep localStorage lean: transient preview thumbnails live in memory only.
+      mediaPreviews: undefined,
       lastObservedText: undefined,
       stableTicks: undefined,
     }));
@@ -253,6 +270,7 @@ export interface GroupRoomCallbacks {
   onUnhibernate(accountId: string): Promise<void>;
   onUpdateGroup(group: CollaborationGroup): Promise<void>;
   onCheckSession?(accountId: string, tabId: string): Promise<boolean | void>;
+  onNotice?(event: GroupRoomNoticeEvent): void;
 }
 
 export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, callbacks: GroupRoomCallbacks) {
@@ -263,6 +281,8 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
   let ready = false;
   let drawerAccountId: string | null = null;
   let draftText = '';
+  let draftAttachments: GroupRoomAttachmentInput[] = [];
+  let lightbox: { src: string; accountId?: string } | null = null;
   let sending = false;
   let dispatchNotice = '';
   let mentionQuery: MentionQuery | null = null;
@@ -292,8 +312,17 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
 
   function findPopupForTab(tabId: string | undefined): TabDto | undefined {
     if (!tabId || !snapshot) return undefined;
-    const list = snapshot.tabs.filter(tab => tab.openerTabId === tabId);
-    return list.at(-1);
+    let current = tabId;
+    let latest: TabDto | undefined;
+    const visited = new Set<string>([current]);
+    for (let depth = 0; depth < 8; depth += 1) {
+      const next = [...snapshot.tabs].reverse().find(tab => tab.openerTabId === current && !visited.has(tab.id));
+      if (!next) break;
+      visited.add(next.id);
+      current = next.id;
+      latest = next;
+    }
+    return latest;
   }
 
   function hasPendingReplies(): boolean {
@@ -483,7 +512,18 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       if (hasCard) {
         const prevKey = activeCardKeys.get(obs.accountId);
         activeCardKeys.set(obs.accountId, cardKey);
-        if (prevKey !== cardKey) changed = true;
+        if (prevKey !== cardKey) {
+          changed = true;
+          callbacks.onNotice?.({
+            groupId: group.id,
+            groupName: group.name,
+            kind: 'card',
+            accountId: obs.accountId,
+            cardKind: obs.interactiveCard,
+            hasPopup: obs.hasPopup,
+            dedupeKey: cardKey,
+          });
+        }
       } else if (activeCardKeys.has(obs.accountId)) {
         const old = activeCardKeys.get(obs.accountId)!;
         activeCardKeys.delete(obs.accountId);
@@ -513,6 +553,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
             baselineText: pendingWait.baselineText,
             mediaCount: obs.mediaCount,
             mediaKinds: obs.mediaKinds,
+            mediaPreviews: obs.mediaPreviews?.slice(0, MAX_GROUP_IMAGES),
             interactiveCard: hasCard ? obs.interactiveCard : null,
             cardSummary: hasCard ? obs.cardSummary : '',
             hasPopup: hasCard ? obs.hasPopup : false,
@@ -535,6 +576,13 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
             streamingMsg.mediaKinds = obs.mediaKinds;
             changed = true;
           }
+          if (obs.mediaPreviews?.length) {
+            const nextKey = obs.mediaPreviews.join('|');
+            if ((streamingMsg.mediaPreviews ?? []).join('|') !== nextKey) {
+              streamingMsg.mediaPreviews = obs.mediaPreviews.slice(0, MAX_GROUP_IMAGES);
+              changed = true;
+            }
+          }
           if (obs.generating) {
             streamingMsg.stableTicks = 0;
           } else {
@@ -546,6 +594,15 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
             if ((streamingMsg.stableTicks ?? 0) >= 2 || hasCard) {
               streamingMsg.status = 'done';
               changed = true;
+              if (obs.latestText || obs.mediaCount > 0) {
+                callbacks.onNotice?.({
+                  groupId: group.id,
+                  groupName: group.name,
+                  kind: 'reply',
+                  accountId: obs.accountId,
+                  dedupeKey: `${group.id}:reply:${streamingMsg.id}`,
+                });
+              }
             }
           }
           streamingMsg.lastObservedText = obs.latestText;
@@ -714,8 +771,14 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
           : msg.status === 'error'
             ? '<span class="wechat-status-tag err">未完成</span>'
             : '';
+      const previews = msg.mediaPreviews ?? [];
+      const previewGrid = previews.length
+        ? `<div class="wechat-media-grid">${previews.map((src, idx) =>
+          `<button type="button" class="wechat-media-thumb" data-room-action="preview-media" data-src="${esc(src)}" data-id="${esc(msg.accountId ?? '')}" aria-label="预览图片 ${idx + 1}"><img src="${esc(src)}" alt="回复图片 ${idx + 1}" loading="lazy"></button>`
+        ).join('')}</div>`
+        : '';
       const mediaPill = msg.mediaCount
-        ? `<div class="wechat-media-pill">${esc((msg.mediaKinds ?? []).includes('video') ? '包含视频附件' : '包含图片附件')} × ${msg.mediaCount}（展开原页查看高清媒体）</div>`
+        ? `<div class="wechat-media-pill">${esc((msg.mediaKinds ?? []).includes('video') ? '包含视频附件' : '包含图片附件')} × ${msg.mediaCount}（${previews.length ? '点击缩略图放大预览，' : ''}展开原页查看高清媒体）</div>${previewGrid}`
         : '';
       const cardTag = cardLabel(msg.interactiveCard, msg.hasPopup);
       const callout = (msg.interactiveCard || msg.hasPopup)
@@ -785,6 +848,30 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     ${bodyHtml}`;
   }
 
+  function renderLightbox(): void {
+    let modal = element.querySelector<HTMLElement>('.group-lightbox');
+    if (!lightbox) {
+      if (modal) modal.remove();
+      return;
+    }
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.className = 'group-lightbox';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-label', '群聊图片预览');
+      element.appendChild(modal);
+    }
+    modal.innerHTML = `<div class="group-lightbox-backdrop" data-room-action="close-lightbox"></div>
+      <div class="group-lightbox-card">
+        <img src="${esc(lightbox.src)}" alt="图片预览">
+        <div class="group-lightbox-actions">
+          <button type="button" class="primary" data-room-action="save-lightbox">保存图片</button>
+          ${lightbox.accountId ? `<button type="button" class="secondary" data-room-action="open-drawer" data-id="${esc(lightbox.accountId)}">展开原页查看高清</button>` : ''}
+          <button type="button" class="secondary" data-room-action="close-lightbox">关闭</button>
+        </div>
+      </div>`;
+  }
+
   function renderComposer(): void {
     const composer = element.querySelector<HTMLElement>('.group-composer');
     if (!composer || !group || !snapshot) return;
@@ -792,10 +879,18 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     const restoreSelection = activeInput && document.activeElement === activeInput
       ? { start: activeInput.selectionStart ?? draftText.length, end: activeInput.selectionEnd ?? draftText.length }
       : null;
+    const attachBar = draftAttachments.length
+      ? `<div class="group-attachment-strip">${draftAttachments.map((att, idx) =>
+        `<span class="group-attachment-chip"><img src="${esc(att.dataUrl)}" alt="${esc(att.name)}"><small>${esc(att.name)}</small><button type="button" class="icon-button" data-room-action="remove-attachment" data-index="${idx}" aria-label="移除图片 ${esc(att.name)}">${icon('close')}</button></span>`
+      ).join('')}</div>`
+      : '';
     composer.innerHTML = `<div class="group-dispatch-bar" role="status" aria-live="polite" hidden></div>
+      ${attachBar}
       <div class="group-composer-row">
         <div class="group-mention-popover" role="listbox" hidden></div>
-        <textarea rows="2" placeholder="输入消息发到群聊；输入 @成员 或 @全体 触发对应成员回复（Enter 发送，Shift+Enter 换行）" ${ready && !sending ? '' : 'disabled'}>${esc(draftText)}</textarea>
+        <input type="file" class="group-file-input" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <button type="button" class="secondary group-compact-btn group-attach-btn" data-room-action="pick-images" title="添加图片（最多 4 张，超 7 MiB 自动压缩）" ${ready && !sending && draftAttachments.length < MAX_GROUP_IMAGES ? '' : 'disabled'}>图片</button>
+        <textarea rows="2" placeholder="输入消息或粘贴/拖入图片发到群聊；输入 @成员 或 @全体 触发对应成员回复（Enter 发送，Shift+Enter 换行）" ${ready && !sending ? '' : 'disabled'}>${esc(draftText)}</textarea>
         <button type="button" class="primary" data-room-action="send" ${ready && !sending ? '' : 'disabled'}>${sending ? '发送中…' : '发送'}</button>
       </div>`;
     renderDispatchBar();
@@ -831,13 +926,72 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     renderTimeline();
     renderDrawer();
     renderComposer();
+    renderLightbox();
     callbacks.onLayoutChanged();
+  }
+
+  async function addImageFiles(fileList: FileList | File[]): Promise<void> {
+    const files = [...fileList];
+    if (!files.length) return;
+    let rejected = 0;
+    let overflow = false;
+    const notices: string[] = [];
+    for (const file of files) {
+      if (draftAttachments.length >= MAX_GROUP_IMAGES) {
+        overflow = true;
+        break;
+      }
+      const inferredMime = (file.type || ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }[file.name.split('.').pop()?.toLowerCase() ?? ''] ?? '')).toLowerCase();
+      if (!ALLOWED_IMAGE_MIMES.has(inferredMime)) {
+        rejected += 1;
+        continue;
+      }
+      try {
+        const processed = await preprocessImageForUpload(file);
+        const matchMime = processed.dataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,/);
+        const mimeType = (matchMime?.[1] ?? inferredMime) as GroupRoomAttachmentInput['mimeType'];
+        const cleanName = (file.name || 'image.png').trim().slice(0, 120) || 'image.png';
+        draftAttachments = [...draftAttachments, { name: cleanName, mimeType, dataUrl: processed.dataUrl }];
+        if (processed.compressed) {
+          notices.push(`已自动压缩大图片「${cleanName}」。`);
+        }
+      } catch {
+        rejected += 1;
+      }
+    }
+    if (overflow) notices.push(`单次最多发送 ${MAX_GROUP_IMAGES} 张图片，多余文件已忽略。`);
+    if (rejected > 0) notices.push(`已忽略 ${rejected} 个不支持或无法读取的文件（仅支持 PNG / JPEG / WebP）。`);
+    if (notices.length) dispatchNotice = notices.join(' ');
+    renderComposer();
+  }
+
+  function saveLightboxImage(): void {
+    if (!lightbox?.src) return;
+    const match = lightbox.src.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
+    if (!match) return;
+    const mime = match[1];
+    const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+    try {
+      const bin = atob(match[2]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `muse-group-${Date.now()}.${ext}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      dispatchNotice = '保存预览图失败，请展开原页另存。';
+      renderDispatchBar();
+    }
   }
 
   async function sendMessage(): Promise<void> {
     if (!ready || sending || !group || !snapshot) return;
     const raw = draftText.trim();
-    if (!raw) return;
+    const pendingAttachments = [...draftAttachments];
+    if (!raw && !pendingAttachments.length) return;
     const members = groupMembers();
     const parsed = parseGroupMentions(raw, members, false, snapshot.runtimes);
     const chosenIds = parsed.mentionAll
@@ -846,9 +1000,18 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
 
     // Option B: Plain message without @ records into shared group context without triggering every member.
     if (!chosenIds.length) {
-      messages.push({ id: makeId(), kind: 'user', createdAt: Date.now(), text: raw });
+      messages.push({
+        id: makeId(),
+        kind: 'user',
+        createdAt: Date.now(),
+        text: raw || `[图片 × ${pendingAttachments.length}]`,
+        mediaCount: pendingAttachments.length || undefined,
+        mediaKinds: pendingAttachments.length ? ['image'] : undefined,
+        mediaPreviews: pendingAttachments.length ? pendingAttachments.map(a => a.dataUrl) : undefined,
+      });
       saveMessages(group.id, messages);
       draftText = '';
+      draftAttachments = [];
       mentionQuery = null;
       dispatchNotice = '已发送到群聊并记入共享上下文；输入 @成员 或 @全体 触发回复。';
       renderAll();
@@ -889,11 +1052,21 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     }
 
     const priorTimeline = [...messages];
-    messages.push({ id: makeId(), kind: 'user', createdAt: Date.now(), text: raw });
+    messages.push({
+      id: makeId(),
+      kind: 'user',
+      createdAt: Date.now(),
+      text: raw || `[图片 × ${pendingAttachments.length}]`,
+      mediaCount: pendingAttachments.length || undefined,
+      mediaKinds: pendingAttachments.length ? ['image'] : undefined,
+      mediaPreviews: pendingAttachments.length ? pendingAttachments.map(a => a.dataUrl) : undefined,
+    });
     sending = true;
     dispatchNotice = '';
     const savedDraft = draftText;
+    const savedAttachments = [...draftAttachments];
     draftText = '';
+    draftAttachments = [];
     mentionQuery = null;
     renderAll();
 
@@ -910,19 +1083,22 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       }
 
       const currentGroup = group;
-      const sharedPrompt = buildGroupRelayPrompt(
-        raw,
-        currentGroup.name,
-        priorTimeline,
-        members,
-        currentGroup.sharedContext,
-      );
+      const sharedPrompt = raw
+        ? buildGroupRelayPrompt(
+          raw,
+          currentGroup.name,
+          priorTimeline,
+          members,
+          currentGroup.sharedContext,
+        )
+        : '';
       // Single concurrent call for @全体 / multi-@ targets (Option A: no placeholder spam bubbles).
       const sendOutcomes: GroupRoomSendResult[] = targetEntries.length
         ? await bridge.sendGroupRoomMessage(
             currentGroup.id,
             targetEntries.map(entry => ({ accountId: entry.account.id, tabId: entry.tabId })),
             sharedPrompt,
+            pendingAttachments.length ? pendingAttachments : undefined,
           )
         : [];
 
@@ -949,7 +1125,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
             accountId: res.accountId,
             tabId: res.tabId,
             authorName,
-            status: res.status === 'busy_or_modal' || res.status === 'draft_exists' ? 'skipped' : 'error',
+            status: res.status === 'busy_or_modal' || res.status === 'draft_exists' || res.status === 'attachment_rejected' ? 'skipped' : 'error',
             text: res.message,
             interactiveCard: res.status === 'busy_or_modal' ? (base?.interactiveCard ?? 'approval') : null,
             cardSummary: res.status === 'busy_or_modal' ? (base?.cardSummary || '原页有待处理卡片或正在生成，已跳过发送') : '',
@@ -958,10 +1134,14 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         }
       }
       messages.push(...skippedMessages);
-      if (!anyDispatched && targetEntries.length) draftText = savedDraft;
+      if (!anyDispatched && targetEntries.length) {
+        draftText = savedDraft;
+        draftAttachments = savedAttachments;
+      }
       saveMessages(currentGroup.id, messages);
     } catch (error) {
       draftText = savedDraft;
+      draftAttachments = savedAttachments;
       dispatchNotice = safeError(error);
     } finally {
       sending = false;
@@ -992,8 +1172,27 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     if (!button || button.disabled || !group) return;
     const action = button.dataset.roomAction;
     const id = button.dataset.id ?? '';
-    if (action === 'open-drawer' && id) { openDrawer(id); return; }
+    if (action === 'open-drawer' && id) { lightbox = null; renderLightbox(); openDrawer(id); return; }
     if (action === 'close-drawer') { closeDrawer(); return; }
+    if (action === 'pick-images') {
+      element.querySelector<HTMLInputElement>('.group-file-input')?.click();
+      return;
+    }
+    if (action === 'remove-attachment') {
+      const idx = Number(button.dataset.index);
+      if (Number.isInteger(idx) && idx >= 0 && idx < draftAttachments.length) {
+        draftAttachments = draftAttachments.filter((_, i) => i !== idx);
+        renderComposer();
+      }
+      return;
+    }
+    if (action === 'preview-media' && button.dataset.src) {
+      lightbox = { src: button.dataset.src, accountId: id || undefined };
+      renderLightbox();
+      return;
+    }
+    if (action === 'save-lightbox') { saveLightboxImage(); return; }
+    if (action === 'close-lightbox') { lightbox = null; renderLightbox(); return; }
     if (action === 'clear-history') {
       messages = [];
       pendingDispatches.clear();
@@ -1037,7 +1236,43 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     renderMentionPopover();
   });
 
+  element.addEventListener('change', event => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.classList.contains('group-file-input') && target.files) {
+      void addImageFiles(target.files);
+      target.value = '';
+    }
+  });
+
+  element.addEventListener('paste', event => {
+    const target = event.target;
+    if (!(target instanceof HTMLTextAreaElement)) return;
+    const files = [...(event.clipboardData?.files ?? [])].filter(f => f.type.startsWith('image/'));
+    if (files.length) {
+      event.preventDefault();
+      void addImageFiles(files);
+    }
+  });
+
+  element.addEventListener('dragover', event => {
+    if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
+  });
+
+  element.addEventListener('drop', event => {
+    const files = [...(event.dataTransfer?.files ?? [])].filter(f => f.type.startsWith('image/'));
+    if (files.length) {
+      event.preventDefault();
+      void addImageFiles(files);
+    }
+  });
+
   element.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && lightbox) {
+      event.preventDefault();
+      lightbox = null;
+      renderLightbox();
+      return;
+    }
     const target = event.target;
     if (!(target instanceof HTMLTextAreaElement)) return;
     if (mentionQuery) {
@@ -1069,6 +1304,8 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         drawerAccountId = null;
         dispatchNotice = '';
         mentionQuery = null;
+        draftAttachments = [];
+        lightbox = null;
         pendingDispatches.clear();
         activeCardKeys.clear();
         dismissedCardKeys.clear();
@@ -1094,6 +1331,10 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       ensureOpenGroupTabs();
       ensureSessionProbes();
       schedulePoll();
+    },
+    openMemberDrawer(accountId: string) {
+      if (!group || !accountId) return;
+      openDrawer(accountId);
     },
     getSlots(): Array<{ tabId: string; element: HTMLElement }> {
       if (!drawerAccountId) return [];

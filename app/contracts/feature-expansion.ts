@@ -24,7 +24,12 @@ export interface GroupMessagePreview { accountId: string; accountName: string; r
 export interface GroupDeliveryPreview { id: string; accountId: string; accountName: string; tabId: string; destination: string; prompt: string; expiresAt: number }
 export interface GroupDeliveryResult { id: string; status: 'dispatched' | 'blocked' }
 export interface GroupRoomSendTarget { accountId: string; tabId: string }
-export type GroupRoomSendStatus = 'dispatched' | 'busy_or_modal' | 'draft_exists' | 'not_ready' | 'reauth_required' | 'unknown';
+export interface GroupRoomAttachmentInput {
+  name: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  dataUrl: string;
+}
+export type GroupRoomSendStatus = 'dispatched' | 'busy_or_modal' | 'draft_exists' | 'attachment_rejected' | 'not_ready' | 'reauth_required' | 'unknown';
 export interface GroupRoomSendResult { accountId: string; tabId: string; status: GroupRoomSendStatus; message: string }
 export type GroupRoomInteractiveCard = 'approval' | 'security' | 'connector';
 export interface GroupRoomObserveTarget { accountId: string; tabId: string }
@@ -38,6 +43,7 @@ export interface GroupRoomObserveResult {
   latestText: string;
   mediaCount: number;
   mediaKinds: Array<'image' | 'video'>;
+  mediaPreviews?: string[];
   interactiveCard: GroupRoomInteractiveCard | null;
   cardSummary: string;
   hasPopup: boolean;

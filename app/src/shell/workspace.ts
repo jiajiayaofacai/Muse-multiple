@@ -9,7 +9,7 @@ import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
 import { createVideoCanvas } from '../features/video-canvas';
 import { createGroupCollaborationPage } from '../features/group-collaboration';
-import { createGroupRoomPage } from '../features/group-room';
+import { createGroupRoomPage, type GroupRoomNoticeEvent } from '../features/group-room';
 import { createProxyPoolPage } from '../features/proxy-pool-page';
 import { accountRequestNotice, accountTabStrip, browserEmptyState } from '../features/browser-content';
 import { checkLatestRelease } from '../features/update';
@@ -77,6 +77,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let selectedGroupId: string | null = null;
   let editingGroupId: string | null = null;
   let groupRoomsExpanded = true;
+  const groupUnread = new Map<string, { count: number; alert: boolean }>();
+  const notifiedCardKeys = new Set<string>();
+  const lastReplyNotifyAt = new Map<string, number>();
+  const bgGroupSignatures = new Map<string, { count: number; text: string; cardKey: string }>();
+  let bgGroupTimer: number | null = null;
+  let bgGroupPolling = false;
   let editingAccountId: string | null = null;
   let editNameDirty = false;
   let probeFeedbackId: string | null = null;
@@ -143,6 +149,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         groupsCache = await bridge.saveGroup(group);
         renderSidebar();
       } catch (error) { showError(error); }
+    },
+    onNotice(event) {
+      handleGroupNotice(event);
     },
   });
   const proxyPoolsPage = createProxyPoolPage(page, bridge);
@@ -211,7 +220,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     },
     async runSession(accountId, tabId) {
       if (!ready || busy || disposed) return;
-      await perform({ type: 'checkAccountSession', accountId, tabId });
+      await performQueued({ type: 'keepAliveSession', accountId, tabId });
       await waitForProbeResult(accountId, tabId, 'session');
       await recordProbeResult(accountId, 'session');
     },
@@ -503,8 +512,120 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     list.scrollTop = prevScrollTop;
   }
 
+  function requestNotificationPermissionOnce(): void {
+    if (typeof Notification === 'undefined' || snapshot?.settings.groupNotificationsEnabled === false) return;
+    try {
+      if (Notification.permission === 'default') void Notification.requestPermission().catch(() => {});
+    } catch { /* Ignore unsupported Notification runtime. */ }
+  }
+
+  function handleGroupNotice(event: GroupRoomNoticeEvent): void {
+    const viewingThisGroup = route === 'group-room' && selectedGroupId === event.groupId && document.visibilityState !== 'hidden';
+    if (event.kind === 'card') {
+      if (notifiedCardKeys.has(event.dedupeKey)) return;
+      notifiedCardKeys.add(event.dedupeKey);
+    } else {
+      const prevAt = lastReplyNotifyAt.get(event.groupId) ?? 0;
+      if (Date.now() - prevAt < 5_000) return;
+      lastReplyNotifyAt.set(event.groupId, Date.now());
+    }
+    if (!viewingThisGroup) {
+      const current = groupUnread.get(event.groupId) ?? { count: 0, alert: false };
+      groupUnread.set(event.groupId, {
+        count: Math.min(99, current.count + 1),
+        alert: current.alert || event.kind === 'card',
+      });
+      renderSidebar();
+    }
+    if (viewingThisGroup || snapshot?.settings.groupNotificationsEnabled === false || typeof Notification === 'undefined') return;
+    if (Notification.permission !== 'granted') return;
+    const body = event.kind === 'card'
+      ? event.hasPopup
+        ? `群聊「${event.groupName}」有连接器授权待处理`
+        : event.cardKind === 'security'
+          ? `群聊「${event.groupName}」有安全卡片需要本人填写`
+          : `群聊「${event.groupName}」有审批卡片待确认`
+      : `群聊「${event.groupName}」有成员完成回复`;
+    try {
+      const n = new Notification('Muse-multiple', { body, tag: `muse-group-${event.groupId}-${event.kind}` });
+      n.onclick = () => {
+        window.focus?.();
+        selectedGroupId = event.groupId;
+        groupUnread.delete(event.groupId);
+        route = 'group-room';
+        render();
+        if (event.kind === 'card') groupRoom.openMemberDrawer(event.accountId);
+        n.close?.();
+      };
+    } catch { /* Fail softly when system notification is unavailable. */ }
+  }
+
+  function startBgGroupMonitor(): void {
+    if (bgGroupTimer !== null || disposed) return;
+    bgGroupTimer = window.setInterval(() => {
+      if (disposed || bgGroupPolling || !ready || route === 'group-room' || !groupsCache.length || typeof bridge.observeGroupRoom !== 'function') return;
+      bgGroupPolling = true;
+      void (async () => {
+        try {
+          for (const g of groupsCache) {
+            const targets = g.members
+              .map(m => {
+                const acc = snapshot?.accounts.find(a => a.id === m.accountId);
+                if (!acc || acc.hibernated) return null;
+                const tab = snapshot?.tabs.find(t => t.accountId === m.accountId && t.purpose === 'group' && t.groupId === g.id);
+                return tab && tab.loadState === 'ready' && tab.displayUrl === 'https://muse.ai'
+                  ? { accountId: m.accountId, tabId: tab.id }
+                  : null;
+              })
+              .filter((t): t is { accountId: string; tabId: string } => Boolean(t));
+            if (!targets.length) continue;
+            const results = await bridge.observeGroupRoom(g.id, targets);
+            for (const obs of results) {
+              const sigKey = `${g.id}:${obs.accountId}`;
+              const cardKey = (obs.interactiveCard || obs.hasPopup)
+                ? `${obs.accountId}:${obs.interactiveCard ?? ''}:${obs.hasPopup ? 1 : 0}:${obs.cardSummary}`
+                : '';
+              const prev = bgGroupSignatures.get(sigKey);
+              bgGroupSignatures.set(sigKey, { count: obs.agentCount, text: obs.latestText, cardKey });
+              if (!prev) continue;
+              if (cardKey && cardKey !== prev.cardKey) {
+                handleGroupNotice({
+                  groupId: g.id,
+                  groupName: g.name,
+                  kind: 'card',
+                  accountId: obs.accountId,
+                  cardKind: obs.interactiveCard,
+                  hasPopup: obs.hasPopup,
+                  dedupeKey: cardKey,
+                });
+              } else if (!obs.generating && (obs.agentCount > prev.count || (obs.latestText && obs.latestText !== prev.text))) {
+                handleGroupNotice({
+                  groupId: g.id,
+                  groupName: g.name,
+                  kind: 'reply',
+                  accountId: obs.accountId,
+                  dedupeKey: `${sigKey}:reply:${obs.agentCount}`,
+                });
+              }
+            }
+          }
+        } catch {
+          /* Silent background observe retry on next interval. */
+        } finally {
+          bgGroupPolling = false;
+        }
+      })();
+    }, 3500);
+  }
+
   function groupRoomsMarkup(): string {
-    const items = groupsCache.map(group => `<button type="button" class="nav-button group-room-nav ${route === 'group-room' && selectedGroupId === group.id ? 'active' : ''}" data-action="open-group-room" data-id="${esc(group.id)}" title="${esc(group.name)}" ${ready ? '' : 'disabled'}>${icon('groups')}<span class="nav-label">${esc(group.name)}</span><span class="nav-count">${group.members.length}</span></button>`).join('');
+    const items = groupsCache.map(group => {
+      const unread = groupUnread.get(group.id);
+      const badge = unread && unread.count > 0
+        ? `<span class="group-unread-badge ${unread.alert ? 'alert' : ''}" aria-label="${unread.alert ? '有待处理卡片' : `${unread.count} 条未读`}">${unread.alert ? '!' : unread.count}</span>`
+        : `<span class="nav-count">${group.members.length}</span>`;
+      return `<button type="button" class="nav-button group-room-nav ${route === 'group-room' && selectedGroupId === group.id ? 'active' : ''}" data-action="open-group-room" data-id="${esc(group.id)}" title="${esc(group.name)}" ${ready ? '' : 'disabled'}>${icon('groups')}<span class="nav-label">${esc(group.name)}</span>${badge}</button>`;
+    }).join('');
     return `<div class="group-rooms-section"><div class="account-group-head"><button type="button" class="group-toggle" data-action="toggle-group-rooms" aria-expanded="${groupRoomsExpanded}" aria-controls="group-room-list"><span class="group-chevron ${groupRoomsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">群聊</span><span class="nav-count">${groupsCache.length}</span></button><button type="button" class="icon-button sidebar-add-folder" data-action="create-group-room" title="新建群聊" aria-label="新建群聊" ${ready ? '' : 'disabled'}>${icon('plus')}</button></div><div id="group-room-list" class="group-room-list" ${groupRoomsExpanded ? '' : 'hidden'}>${items || '<p class="sidebar-empty">暂无群聊</p>'}</div></div>`;
   }
 
@@ -1167,6 +1288,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (action === 'create-group-room') return openDialog('group-room-edit');
     if (action === 'open-group-room' && button.dataset.id) {
       selectedGroupId = button.dataset.id;
+      groupUnread.delete(selectedGroupId);
+      requestNotificationPermissionOnce();
       route = 'group-room';
       await layout.setMultiSlots(null);
       await layout.setVisible(false);
@@ -1252,6 +1375,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         autoApproveLevel: Number(field('autoApproveLevel').value) as NonNullable<SettingsDto['autoApproveLevel']>,
         oneTapRenewalEnabled: (form.elements.namedItem('oneTapRenewalEnabled') as HTMLInputElement).checked,
         videoQuotaAutoFailover: (form.elements.namedItem('videoQuotaAutoFailover') as HTMLInputElement).checked,
+        groupNotificationsEnabled: (form.elements.namedItem('groupNotificationsEnabled') as HTMLInputElement).checked,
       };
       if (await perform({ type: 'updateSettings', settings, chooseFolder })) {
         find('.settings-save-status').textContent = chooseFolder ? '下载位置已更新。' : '设置已保存到本机。';
@@ -1504,6 +1628,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       connection.classList.add('connected');
       render();
       void refreshGroupsCache();
+      startBgGroupMonitor();
       void localQueuePage.start().catch(showError);
       void checkForUpdates();
     }
@@ -1518,6 +1643,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    if (bgGroupTimer !== null) {
+      window.clearInterval(bgGroupTimer);
+      bgGroupTimer = null;
+    }
     root.removeEventListener('error', avatarErrorHandler, true);
     root.removeEventListener('click', clickHandler);
     root.removeEventListener('submit', submitHandler);

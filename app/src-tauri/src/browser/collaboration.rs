@@ -343,6 +343,112 @@ pub(crate) async fn group_delivery_send(
     .map_err(|_| unknown())?
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct GroupRoomAttachmentInput {
+    pub name: String,
+    pub mime_type: String,
+    pub data_url: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SanitizedAttachment {
+    name: String,
+    mime_type: &'static str,
+    base64: String,
+}
+
+const MAX_GROUP_ATTACHMENTS: usize = 4;
+const MAX_GROUP_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+const MAX_GROUP_ATTACHMENTS_TOTAL_BYTES: usize = 24 * 1024 * 1024;
+
+pub(crate) fn validate_group_attachments(
+    items: &[GroupRoomAttachmentInput],
+) -> Result<Vec<(String, &'static str, String)>, AppError> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    if items.len() > MAX_GROUP_ATTACHMENTS {
+        return Err(AppError::new(
+            "group_send_invalid",
+            "群聊单次最多发送 4 张图片。",
+        ));
+    }
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let mime: &'static str = match item.mime_type.as_str() {
+            "image/png" => "image/png",
+            "image/jpeg" => "image/jpeg",
+            "image/webp" => "image/webp",
+            _ => {
+                return Err(AppError::new(
+                    "group_send_invalid",
+                    "群聊图片仅支持 PNG / JPEG / WebP 格式。",
+                ));
+            }
+        };
+        let prefix = format!("data:{mime};base64,");
+        let Some(b64) = item.data_url.strip_prefix(&prefix) else {
+            return Err(AppError::new(
+                "group_send_invalid",
+                "群聊图片编码格式无效。",
+            ));
+        };
+        let decoded = STANDARD
+            .decode(b64)
+            .map_err(|_| AppError::new("group_send_invalid", "群聊图片 Base64 数据无效。"))?;
+        if decoded.is_empty() || decoded.len() > MAX_GROUP_ATTACHMENT_BYTES {
+            return Err(AppError::new(
+                "group_send_invalid",
+                "单张群聊图片须在 1 字节至 10 MiB 之间。",
+            ));
+        }
+        total = total.saturating_add(decoded.len());
+        if total > MAX_GROUP_ATTACHMENTS_TOTAL_BYTES {
+            return Err(AppError::new(
+                "group_send_invalid",
+                "群聊图片总大小超出 24 MiB 上限。",
+            ));
+        }
+        let raw_name = item
+            .name
+            .trim()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("image")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect::<String>();
+        let clean_name = if raw_name.is_empty() {
+            "image.png".to_owned()
+        } else {
+            raw_name
+        };
+        out.push((clean_name, mime, b64.to_owned()));
+    }
+    Ok(out)
+}
+
+fn valid_preview_data_url(value: &str) -> bool {
+    if value.len() > 65_536 {
+        return false;
+    }
+    for prefix in [
+        "data:image/jpeg;base64,",
+        "data:image/png;base64,",
+        "data:image/webp;base64,",
+    ] {
+        if let Some(rest) = value.strip_prefix(prefix) {
+            return !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+        }
+    }
+    false
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct GroupRoomSendTarget {
@@ -378,6 +484,7 @@ fn send_one_room_target(
     group_id: &str,
     target: GroupRoomSendTarget,
     prompt: &str,
+    attachments: &[SanitizedAttachment],
 ) -> GroupRoomSendResult {
     let GroupRoomSendTarget { account_id, tab_id } = target;
     let check = (|| {
@@ -424,6 +531,7 @@ fn send_one_room_target(
         "nonce": nonce,
         "prompt": prompt,
         "expiresAt": expires_at,
+        "attachments": attachments,
     });
     let start = format!("({})({args})", include_str!("group-room-send.js"));
     let mut status = match eval(&view, start, deadline) {
@@ -478,6 +586,12 @@ fn send_one_room_target(
             "draft_exists",
             "输入框已有草稿或附件，未覆盖",
         ),
+        "attachment_rejected" => send_result(
+            account_id,
+            tab_id,
+            "attachment_rejected",
+            "Muse 提示附件超限或格式不被支持，未发送",
+        ),
         "not_ready" => send_result(account_id, tab_id, "not_ready", "页面尚未就绪，未发送"),
         _ => send_result(
             account_id,
@@ -495,18 +609,30 @@ pub(crate) async fn group_room_send(
     group_id: String,
     targets: Vec<GroupRoomSendTarget>,
     prompt: String,
+    attachments: Option<Vec<GroupRoomAttachmentInput>>,
 ) -> Result<Vec<GroupRoomSendResult>, AppError> {
     crate::authorize(&webview)?;
+    let validated_attachments = match attachments.as_deref() {
+        Some(items) if !items.is_empty() => validate_group_attachments(items)?
+            .into_iter()
+            .map(|(name, mime_type, base64)| SanitizedAttachment {
+                name,
+                mime_type,
+                base64,
+            })
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
     let trimmed = prompt.trim();
     if !super::valid_uuid(&group_id)
-        || trimmed.is_empty()
+        || (trimmed.is_empty() && validated_attachments.is_empty())
         || prompt.chars().count() > 40_000
         || targets.is_empty()
         || targets.len() > 12
     {
         return Err(AppError::new(
             "group_send_invalid",
-            "群聊发送参数无效；消息非空且最多并发 12 个成员。",
+            "群聊发送参数无效；消息或图片至少其一非空且最多并发 12 个成员。",
         ));
     }
     let mut seen = std::collections::HashSet::new();
@@ -523,6 +649,7 @@ pub(crate) async fn group_room_send(
         }
     }
     let text = trimmed.to_owned();
+    let att_arc = std::sync::Arc::new(validated_attachments);
     tauri::async_runtime::spawn_blocking(move || {
         let handles = unique
             .into_iter()
@@ -530,8 +657,9 @@ pub(crate) async fn group_room_send(
                 let app_clone = app.clone();
                 let group_clone = group_id.clone();
                 let text_clone = text.clone();
+                let att_clone = std::sync::Arc::clone(&att_arc);
                 thread::spawn(move || {
-                    send_one_room_target(&app_clone, &group_clone, target, &text_clone)
+                    send_one_room_target(&app_clone, &group_clone, target, &text_clone, &att_clone)
                 })
             })
             .collect::<Vec<_>>();
@@ -563,6 +691,8 @@ pub(crate) struct GroupRoomObserveResult {
     pub latest_text: String,
     pub media_count: usize,
     pub media_kinds: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub media_previews: Vec<String>,
     pub interactive_card: Option<String>,
     pub card_summary: String,
     pub has_popup: bool,
@@ -585,6 +715,8 @@ struct RawObservePayload {
     media_count: usize,
     #[serde(default)]
     media_kinds: Vec<String>,
+    #[serde(default)]
+    media_previews: Vec<String>,
     #[serde(default)]
     interactive_card: Option<String>,
     #[serde(default)]
@@ -610,6 +742,7 @@ fn empty_observe(account_id: String, tab_id: String, has_popup: bool) -> GroupRo
         latest_text: String::new(),
         media_count: 0,
         media_kinds: Vec::new(),
+        media_previews: Vec::new(),
         interactive_card,
         card_summary,
         has_popup,
@@ -698,6 +831,12 @@ fn observe_one_room_target(
         .filter(|k| k == "image" || k == "video")
         .take(2)
         .collect();
+    let media_previews = parsed
+        .media_previews
+        .into_iter()
+        .filter(|p| valid_preview_data_url(p))
+        .take(MAX_GROUP_ATTACHMENTS)
+        .collect();
     GroupRoomObserveResult {
         account_id,
         tab_id,
@@ -708,6 +847,7 @@ fn observe_one_room_target(
         latest_text: parsed.latest_text.chars().take(12_000).collect(),
         media_count: parsed.media_count.min(20),
         media_kinds,
+        media_previews,
         interactive_card,
         card_summary,
         has_popup,

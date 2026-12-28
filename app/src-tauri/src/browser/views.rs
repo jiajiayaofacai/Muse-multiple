@@ -183,11 +183,21 @@ fn close_inner(app: &AppHandle, account: &str, tab: &str, discard: bool) -> Resu
     event
 }
 
-fn blocked_popup(app: &AppHandle, account: &str, opener: &str) {
-    let recorded =
-        registry::lock(app).is_ok_and(|mut r| r.record_new_window_blocked(account, opener));
+fn blocked_popup(app: &AppHandle, account: &str, opener: &str, detail: Option<&str>) {
+    let recorded = registry::lock(app)
+        .is_ok_and(|mut r| r.record_new_window_blocked_with_detail(account, opener, detail));
     if recorded {
         let _ = emit(app);
+    }
+}
+
+fn redacted_popup_block_reason(target: &Url) -> &'static str {
+    if !target.username().is_empty() || target.password().is_some() {
+        "credentials_denied"
+    } else if !matches!(target.scheme(), "http" | "https" | "about") {
+        "scheme_denied"
+    } else {
+        "invalid_target"
     }
 }
 
@@ -201,8 +211,17 @@ fn connector_child(
 ) -> NewWindowResponse<tauri::Wry> {
     // The requested URL is only validated, never navigated by us. WebView2 owns
     // navigation and the real WindowProxy/opener relationship after takeover.
-    if url(target.as_str()).is_err() || get(app, account, opener).is_err() {
-        blocked_popup(app, account, opener);
+    if url(target.as_str()).is_err() {
+        blocked_popup(
+            app,
+            account,
+            opener,
+            Some(redacted_popup_block_reason(&target)),
+        );
+        return NewWindowResponse::Deny;
+    }
+    if get(app, account, opener).is_err() {
+        blocked_popup(app, account, opener, Some("opener_missing"));
         return NewWindowResponse::Deny;
     }
     let Ok(blank) = url("about:blank") else {
@@ -212,7 +231,7 @@ fn connector_child(
     let registered = registry::lock(app)
         .and_then(|mut r| r.register_popup(account, opener, &id, display_url(&target)));
     if registered.is_err() {
-        blocked_popup(app, account, opener);
+        blocked_popup(app, account, opener, Some("invalid_target"));
         return NewWindowResponse::Deny;
     }
     let child = match build_with_features(app, account, &id, blank, Some(features), false) {
@@ -220,7 +239,7 @@ fn connector_child(
         Err(_) => {
             // Roll back this UUID only; never restore a stale selection or opener.
             let _ = close_inner(app, account, &id, true);
-            blocked_popup(app, account, opener);
+            blocked_popup(app, account, opener, Some("invalid_target"));
             return NewWindowResponse::Deny;
         }
     };
@@ -444,7 +463,7 @@ fn build_with_features(
             #[cfg(not(windows))]
             {
                 let _ = (target, features);
-                blocked_popup(&popup_app, &popup_account, &popup_tab);
+                blocked_popup(&popup_app, &popup_account, &popup_tab, None);
                 NewWindowResponse::Deny
             }
         })

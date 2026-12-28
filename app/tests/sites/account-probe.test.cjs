@@ -662,3 +662,16 @@ test('companion probe rejects generic 虚拟形象 / avatar placeholders and ext
     assert.equal(res.wire.agentName, '', `should reject placeholder ${label}`);
   }
 });
+
+test('keepalive mode calls /api/session then POST /api/auth/check and handles 401 vs transient error', async () => {
+  const ok = await probe({ mode: 'keepalive', session: assigned, auth: { ok: true } });
+  assert.equal(ok.wire.auth, 'confirmed');
+  assert.ok(ok.requests.some(r => r.url.pathname === '/api/session'));
+  assert.ok(ok.requests.some(r => r.url.pathname === '/api/auth/check' && r.options?.method === 'POST'));
+
+  const expired = await probe({ mode: 'keepalive', session: assigned, auth: 401 });
+  assert.equal(expired.wire.auth, 'reauthRequired');
+
+  const transient = await probe({ mode: 'keepalive', session: assigned, auth: 503 });
+  assert.equal(transient.wire.auth, 'confirmed');
+});

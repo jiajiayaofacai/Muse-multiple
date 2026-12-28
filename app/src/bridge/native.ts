@@ -3,7 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { CreativeGenerateOptions, CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { CommandError, ContentBounds, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import type { AccountOrganizationSnapshot } from '../../contracts/account-organization';
-import type { CollaborationGroup, GroupMessagePreview, GroupDeliveryPreview, GroupDeliveryResult, GroupRoomObserveResult, GroupRoomObserveTarget, GroupRoomSendResult, GroupRoomSendTarget, ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
+import type { CollaborationGroup, GroupMessagePreview, GroupDeliveryPreview, GroupDeliveryResult, GroupRoomAttachmentInput, GroupRoomObserveResult, GroupRoomObserveTarget, GroupRoomSendResult, GroupRoomSendTarget, ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import type { WorkdataAccountMappingDto, WorkdataDeviceSummaryDto, WorkdataImportResultDto, WorkdataPairingResultDto, WorkdataPayloadDto, WorkdataPreviewDto } from '../../contracts/workdata-transfer';
 
@@ -138,8 +138,8 @@ export class NativeBridge {
   sendGroupDelivery(deliveryId: string, confirmed: boolean): Promise<GroupDeliveryResult> {
     return this.auditedInvoke('feature:group-delivery-send', 'group_delivery_send', { deliveryId, confirmed });
   }
-  sendGroupRoomMessage(groupId: string, targets: GroupRoomSendTarget[], prompt: string): Promise<GroupRoomSendResult[]> {
-    return this.auditedInvoke('feature:group-room-send', 'group_room_send', { groupId, targets, prompt });
+  sendGroupRoomMessage(groupId: string, targets: GroupRoomSendTarget[], prompt: string, attachments?: GroupRoomAttachmentInput[]): Promise<GroupRoomSendResult[]> {
+    return this.auditedInvoke('feature:group-room-send', 'group_room_send', { groupId, targets, prompt, attachments: attachments?.length ? attachments : null });
   }
   observeGroupRoom(groupId: string, targets: GroupRoomObserveTarget[]): Promise<GroupRoomObserveResult[]> {
     return this.creativeInvoke('group_room_observe', { groupId, targets });
