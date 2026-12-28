@@ -169,6 +169,7 @@ async function settle() {
 let root: HTMLElement;
 let disposers: Array<() => void> = [];
 beforeEach(() => {
+  localStorage.removeItem('muse-multiple:sidebar-compact');
   runtime.available = false;
   runtime.snapshot = null;
   runtime.receive = null;
@@ -506,6 +507,21 @@ describe('工作台活动标签与账号菜单', () => {
     expect(compact.classList.contains('compact')).toBe(false);
     expect(root.querySelectorAll('.account-menu-trigger')).toHaveLength(2);
     expect(root.querySelector('.account-search')).not.toBeNull();
+  });
+
+  it('极简侧栏偏好写入 localStorage 并在重新挂载后恢复，同时渲染头像额度环', async () => {
+    await mount(true);
+    expect(root.querySelector('.avatar-quota-ring')).not.toBeNull();
+    click(root, '.sidebar [data-action="collapse-sidebar"]');
+    expect(localStorage.getItem('muse-multiple:sidebar-compact')).toBe('1');
+    for (const dispose of disposers) dispose();
+    disposers = [];
+    root.replaceChildren();
+    await mount(true);
+    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(true);
+    expect(root.querySelector('.collapse-button')?.getAttribute('aria-expanded')).toBe('false');
+    click(root, '.sidebar [data-action="collapse-sidebar"]');
+    expect(localStorage.getItem('muse-multiple:sidebar-compact')).toBe('0');
   });
 
   it('旧 QQ 邮箱完整显示一次，切换只使用原 UUID 且不修改邮箱', async () => {
@@ -1558,4 +1574,26 @@ describe('累计本机功能导航', () => {
       vi.unstubAllGlobals();
     }
   }, 20_000);
+
+  it('仪表盘一键体检执行只读诊断汇总并支持点击跳转账号或立即探测', async () => {
+    await mount(true);
+    runtime.snapshot = {
+      ...baseSnapshot(),
+      revision: runtime.snapshot!.revision + 1,
+      tabs: [{ id: 'tab-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false }],
+      runtimes: [
+        { accountId: 'a', lifecycle: 'active', sessionStatus: 'reauthRequired', activeTabId: 'tab-a', protectionReasons: [] },
+        { accountId: 'b', lifecycle: 'unopened', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] },
+      ],
+    };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '[data-action="dashboard"]');
+    await vi.waitFor(() => expect(root.querySelector('[data-action="run-account-audit"]')).not.toBeNull());
+    click(root, '[data-action="run-account-audit"]');
+    await vi.waitFor(() => expect(root.querySelector('.audit-panel')).not.toBeNull());
+    expect(root.querySelector('.audit-panel')?.textContent).toContain('需要重新登录');
+    click(root, '[data-action="audit-open-account"]');
+    await settle();
+    expect(runtime.actions).toContainEqual({ type: 'activateAccount', accountId: 'a' });
+  });
 });

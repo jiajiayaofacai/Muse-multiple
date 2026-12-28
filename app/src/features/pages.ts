@@ -1,13 +1,27 @@
-import type { WorkspaceSnapshot } from '../../contracts/workspace';
+import type { AccountQuotaDto, WorkspaceSnapshot } from '../../contracts/workspace';
+import type { AccountHealthAuditReport } from './account-audit';
 import { escapeHtml as esc, icon } from '../ui/markup';
-import { accountAvatarDataUrl, accountLabel, displayAccountIdentifier, formatQuotaDisplay, isBoundedPngDataUrl, isReadyMuseTab, lifecycleLabels, quotaRefreshTargets, sessionLabels, videoCooldownActive, videoCooldownLabel, workspaceCounts } from './workspace-state';
+import { accountAvatarDataUrl, accountLabel, displayAccountIdentifier, formatQuotaDisplay, isBoundedPngDataUrl, isReadyMuseTab, lifecycleLabels, quotaRefreshTargets, quotaRingSpec, sessionLabels, videoCooldownActive, videoCooldownLabel, workspaceCounts } from './workspace-state';
 
 const heading = (eyebrow: string, title: string, note: string) => `<header class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1></div><span class="quiet-pill">${icon('shield')}${note}</span></header>`;
+
+const QUOTA_RING_CIRCUMFERENCE = 2 * Math.PI * 17;
 
 export function accountAvatar(alias: string, avatar: string | null | undefined): string {
   const image = isBoundedPngDataUrl(avatar)
     ? `<img src="${esc(avatar)}" alt="" width="29" height="29" data-account-avatar>` : '';
   return `<span class="avatar" aria-hidden="true">${esc(Array.from(alias)[0] ?? 'M')}${image}</span>`;
+}
+
+export function accountAvatarWithRing(alias: string, avatar: string | null | undefined, quota?: AccountQuotaDto | null): string {
+  const ring = quotaRingSpec(quota);
+  const offset = ring.percent == null
+    ? QUOTA_RING_CIRCUMFERENCE
+    : QUOTA_RING_CIRCUMFERENCE * (1 - ring.percent / 100);
+  const fill = ring.percent == null
+    ? ''
+    : `<circle class="ring-fill" cx="19" cy="19" r="17" stroke-dasharray="${QUOTA_RING_CIRCUMFERENCE.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>`;
+  return `<span class="avatar-ring-wrap"><svg class="avatar-quota-ring tone-${ring.tone}" viewBox="0 0 38 38" aria-hidden="true"><circle class="ring-track" cx="19" cy="19" r="17"></circle>${fill}</svg>${accountAvatar(alias, avatar)}</span>`;
 }
 
 export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): string {
@@ -26,7 +40,13 @@ export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): st
     <p class="home-foot">${icon('shield')}首次登录和安全验证由你完成。密码、验证码与会话凭据不进入工作台日志。</p></div>`;
 }
 
-export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true, quotaRefresh: { mode?: 'probe' | 'quota'; completed: number; total: number; failed: number; done: boolean } | null = null): string {
+export function dashboardPage(
+  snapshot: WorkspaceSnapshot | null,
+  ready = true,
+  quotaRefresh: { mode?: 'probe' | 'quota'; completed: number; total: number; failed: number; done: boolean } | null = null,
+  auditReport: AccountHealthAuditReport | null = null,
+  auditRunning = false,
+): string {
   const refreshTargets = quotaRefreshTargets(snapshot);
   const probeMode = quotaRefresh?.mode === 'probe';
   const refreshStatus = quotaRefresh && (quotaRefresh.done
@@ -59,6 +79,19 @@ export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true, 
       const label = esc(accountLabel(account));
       return `<tr><td><div class="overview-account">${accountAvatar(account.name, accountAvatarDataUrl(account, profile?.avatarDataUrl))}<div>${esc(account.name)}${identifier ? `<small>账号：${esc(identifier)}</small>` : ''}${profile?.displayName && profile.displayName !== account.name ? `<small>页面昵称：${esc(profile.displayName)}</small>` : ''}${health ? `<small class="health-badge">${esc(health)}</small>` : ''}</div></div></td><td>${account.hibernated ? '休眠组' : runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</td><td>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}${cooldown ? `<small class="cooldown-badge">${esc(cooldown)}</small>` : ''}</td><td>${esc(quotaText)}${quotaDetail ? `<small>${esc(quotaDetail)}</small>` : ''}</td><td>${snapshot.tabs.filter(tab => tab.accountId === account.id).length}</td><td><button type="button" class="text-button" data-action="refresh-quota" data-id="${esc(account.id)}" aria-label="刷新 ${label} 的额度" ${ready && canRefresh && quota?.state !== 'checking' ? '' : 'disabled'} title="${label}：${canRefresh ? '刷新此账号的额度' : '请打开 Muse 主站并等待页面就绪'}">刷新额度</button>${cooldown ? `<button type="button" class="text-button" data-action="clear-video-cooldown" data-id="${esc(account.id)}">解除冷却</button>` : ''}</td></tr>`;
     }).join('') : '<tr><td colspan="6" class="table-empty">暂无可显示的账号状态</td></tr>'}</tbody></table></div>
+    <div class="section-heading"><h2>一键账号体检</h2><span>汇总会话、资料、冷却、页面异常与代理诊断</span><div class="dashboard-quota-actions"><button type="button" class="secondary" data-action="run-account-audit" ${ready && !auditRunning ? '' : 'disabled'}>${auditRunning ? '体检中…' : '一键体检'}</button></div></div>
+    ${auditReport ? `<section class="audit-panel" aria-label="账号体检结果"><div class="audit-summary"><span class="audit-pill err">严重 ${auditReport.summary.errors}</span><span class="audit-pill warn">提醒 ${auditReport.summary.warnings}</span><span class="audit-pill info">提示 ${auditReport.summary.infos}</span><small>检查于 ${esc(new Date(auditReport.checkedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))}（只读汇总，不证明最终出口或 Muse 登录）</small></div>${auditReport.items.length ? `<ul class="audit-list">${auditReport.items.map(item => {
+      const actionBtn = item.action
+        ? item.action.kind === 'open-account' && item.accountId
+          ? `<button type="button" class="text-button" data-action="audit-open-account" data-id="${esc(item.accountId)}">${esc(item.action.label)}</button>`
+          : item.action.kind === 'probe-account' && item.accountId && item.tabId
+            ? `<button type="button" class="text-button" data-action="audit-probe-account" data-id="${esc(item.accountId)}" data-tab-id="${esc(item.tabId)}">${esc(item.action.label)}</button>`
+            : item.action.kind === 'clear-cooldown' && item.accountId
+              ? `<button type="button" class="text-button" data-action="clear-video-cooldown" data-id="${esc(item.accountId)}">${esc(item.action.label)}</button>`
+              : `<button type="button" class="text-button" data-action="${item.action.kind}">${esc(item.action.label)}</button>`
+        : '';
+      return `<li class="audit-item severity-${item.severity}"><div class="audit-item-copy"><strong>${esc(item.title)}</strong><p>${esc(item.detail)}</p></div>${actionBtn}</li>`;
+    }).join('')}</ul>` : '<p class="audit-clean">当前已检查项未发现异常。</p>'}</section>` : '<p class="dashboard-quota-hint">点击「一键体检」聚合会话、资料、冷却、同代理冲突、代理隧道延迟与系统环境变量诊断；不会自动打开未打开/休眠账号。</p>'}
     <div class="notice-row gate-status"><span class="notice-icon">${icon('shield')}</span><div><strong>原生状态</strong><p>${snapshot ? esc(snapshot.gateStatus) : '尚未收到原生状态。'} · 不代表真实 Muse 认证与免重复登录已验证。</p></div></div></div>`;
 }
 

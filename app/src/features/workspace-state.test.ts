@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, formatQuotaDisplay, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, formatQuotaDisplay, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, quotaRingSpec, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
 
 const snapshot = (revision: number): WorkspaceSnapshot => ({
   revision, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -321,5 +321,19 @@ describe('五态健康度、视频冷却与双层额度摘要', () => {
     expect(formatQuotaDisplay(quota, now)).toBe('60% 31B(缓存)');
     expect(quotaCardSummary(quota, now).secondary).toBe('31B(缓存)');
     expect(formatQuotaDisplay({ ...quota, extraStale: false }, now)).toBe('60% 31B');
+  });
+
+  it('quotaRingSpec 计算圆环百分比与色调并处理过期/无限/耗尽/未知状态', () => {
+    const now = Date.now();
+    expect(quotaRingSpec(null, now)).toEqual({ percent: null, tone: 'unknown', label: '尚未查询' });
+    expect(quotaRingSpec({ state: 'checking', remainingPercent: 50, checkedAt: now, safeMessage: null }, now).tone).toBe('unknown');
+    expect(quotaRingSpec({ state: 'available', remainingPercent: 80, checkedAt: now - 10 * 60_000, safeMessage: null }, now).tone).toBe('unknown');
+    expect(quotaRingSpec({ state: 'unlimited', remainingPercent: null, checkedAt: now, safeMessage: null }, now)).toEqual({ percent: 100, tone: 'unlimited', label: '无限' });
+    expect(quotaRingSpec({ state: 'depleted', remainingPercent: 0, checkedAt: now, safeMessage: null }, now)).toEqual({ percent: 0, tone: 'low', label: '0%' });
+    expect(quotaRingSpec({ state: 'available', remainingPercent: 75, checkedAt: now, safeMessage: null }, now)).toEqual({ percent: 75, tone: 'high', label: '75%' });
+    expect(quotaRingSpec({ state: 'available', remainingPercent: 35, checkedAt: now, safeMessage: null }, now)).toEqual({ percent: 35, tone: 'mid', label: '35%' });
+    expect(quotaRingSpec({ state: 'available', remainingPercent: 10, checkedAt: now, safeMessage: null }, now)).toEqual({ percent: 10, tone: 'low', label: '10%' });
+    expect(quotaRingSpec({ state: 'available', remainingPercent: null, checkedAt: now, safeMessage: null, quotaTier: 'low' }, now).tone).toBe('low');
+    expect(quotaRingSpec({ state: 'available', remainingPercent: null, checkedAt: now, safeMessage: null, quotaTier: 'normal' }, now).tone).toBe('high');
   });
 });

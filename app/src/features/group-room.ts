@@ -1,5 +1,6 @@
 import type {
   CollaborationGroup,
+  GroupHistoryMessageDto,
   GroupRoomAttachmentInput,
   GroupRoomInteractiveCard,
   GroupRoomObserveResult,
@@ -76,7 +77,7 @@ interface PendingDispatch {
 const MAX_GROUP_IMAGES = 4;
 const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const ALL_ALIASES = new Set(['all', '全体', '所有人', '全员', 'everyone']);
-const HISTORY_LIMIT = 100;
+const HISTORY_LIMIT = 2_000;
 const MAX_BG_OPEN_TABS = 6;
 const RELAY_MAX_MESSAGES = 6;
 const RELAY_MAX_PER_MSG = 600;
@@ -241,8 +242,95 @@ function cardLabel(card: GroupRoomInteractiveCard | null | undefined, hasPopup?:
   return '';
 }
 
-function formatMessageText(text: string): string {
-  return esc(text).replace(/(^|[\s,，；;、])(@[^\s@<]{1,32})/gu, '$1<span class="wechat-mention">$2</span>');
+function formatMessageText(text: string, highlight = ''): string {
+  let html = esc(text).replace(/(^|[\s,，；;、])(@[^\s@<]{1,32})/gu, '$1<span class="wechat-mention">$2</span>');
+  const needle = highlight.trim();
+  if (needle) {
+    const escapedNeedle = escapeRegExp(esc(needle));
+    html = html.replace(new RegExp(escapedNeedle, 'giu'), match => `<mark class="wechat-highlight">${match}</mark>`);
+  }
+  return html;
+}
+
+export function filterGroupMessages(
+  list: readonly WeChatMessage[],
+  query: string,
+  memberFilter = '',
+): WeChatMessage[] {
+  const q = query.trim().toLowerCase();
+  return list.filter(msg => {
+    if (memberFilter === '__user__' && msg.kind !== 'user') return false;
+    if (memberFilter && memberFilter !== '__user__' && msg.accountId !== memberFilter) return false;
+    if (!q) return true;
+    const hay = `${msg.text}\n${msg.authorName ?? ''}\n${msg.cardSummary ?? ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+export function formatGroupHistoryMarkdown(
+  groupName: string,
+  list: readonly WeChatMessage[],
+  accounts: readonly AccountDto[] = [],
+): string {
+  const lines: string[] = [
+    `# 群聊记录：${groupName}`,
+    '',
+    `> 导出时间：${new Date().toISOString()} · 消息数：${list.length}（不含 Cookie、令牌、密码或本机路径）`,
+    '',
+  ];
+  for (const msg of list) {
+    const ts = msg.createdAt ? new Date(msg.createdAt).toLocaleString('zh-CN', { hour12: false }) : '';
+    if (msg.kind === 'notice') {
+      lines.push(`*${ts ? `[${ts}] ` : ''}${msg.text}*`, '');
+      continue;
+    }
+    const acc = msg.accountId ? accounts.find(a => a.id === msg.accountId) : undefined;
+    const speaker = msg.kind === 'user'
+      ? '我'
+      : msg.authorName || (acc ? memberDisplayParts(acc).primary : '已移除成员');
+    const extras: string[] = [];
+    if (msg.mediaCount) extras.push(`附件 ×${msg.mediaCount}`);
+    if (msg.interactiveCard) extras.push(`原生卡片:${msg.interactiveCard}`);
+    const header = `### ${speaker}${ts ? ` (${ts})` : ''}${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
+    lines.push(header, '', msg.text || '（无正文）', '');
+  }
+  return lines.join('\n');
+}
+
+function toHistoryDto(msg: WeChatMessage): GroupHistoryMessageDto {
+  return {
+    id: msg.id,
+    kind: msg.kind,
+    createdAt: msg.createdAt || 0,
+    text: msg.text.slice(0, 12_000),
+    accountId: msg.accountId ?? null,
+    tabId: msg.tabId ?? null,
+    authorName: msg.authorName ?? null,
+    status: msg.status ?? null,
+    mediaCount: msg.mediaCount ?? null,
+    mediaKinds: msg.mediaKinds ?? [],
+    interactiveCard: msg.interactiveCard ?? null,
+    cardSummary: msg.cardSummary ?? null,
+    hasPopup: Boolean(msg.hasPopup),
+  };
+}
+
+function fromHistoryDto(dto: GroupHistoryMessageDto): WeChatMessage {
+  return {
+    id: dto.id,
+    kind: dto.kind,
+    createdAt: dto.createdAt,
+    text: dto.text,
+    accountId: dto.accountId ?? undefined,
+    tabId: dto.tabId ?? undefined,
+    authorName: dto.authorName ?? undefined,
+    status: dto.status ?? undefined,
+    mediaCount: dto.mediaCount ?? undefined,
+    mediaKinds: dto.mediaKinds?.length ? dto.mediaKinds : undefined,
+    interactiveCard: dto.interactiveCard ?? null,
+    cardSummary: dto.cardSummary ?? undefined,
+    hasPopup: dto.hasPopup || undefined,
+  };
 }
 
 function formatTime(ts: number): string {
@@ -288,6 +376,10 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
   let mentionQuery: MentionQuery | null = null;
   let mentionActiveIdx = 0;
   let messages: WeChatMessage[] = [];
+  let searchQuery = '';
+  let memberFilter = '';
+  let historyLoadSeq = 0;
+  let persistTimer: number | null = null;
   const pendingDispatches = new Map<string, PendingDispatch>();
   const openedAttempts = new Set<string>();
   const probedSessions = new Set<string>();
@@ -654,7 +746,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       }
     }
     if (changed) {
-      saveMessages(group.id, messages);
+      persistHistory(group.id, messages);
       renderHeader();
       renderTimeline();
     }
@@ -739,16 +831,103 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       </div>`;
   }
 
+  function persistHistory(groupId: string, list: WeChatMessage[], immediate = false): void {
+    if (typeof bridge.saveGroupHistory !== 'function') {
+      saveMessages(groupId, list);
+      return;
+    }
+    if (persistTimer !== null) {
+      window.clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    const flush = () => {
+      const payload = list.slice(-HISTORY_LIMIT).map(toHistoryDto);
+      void bridge.saveGroupHistory(groupId, payload).catch(() => {
+        saveMessages(groupId, list);
+      });
+    };
+    if (immediate) flush();
+    else persistTimer = window.setTimeout(() => { persistTimer = null; flush(); }, 300);
+  }
+
+  function hydrateHistory(groupId: string): void {
+    const legacy = loadMessages(groupId);
+    if (typeof bridge.loadGroupHistory !== 'function') {
+      messages = legacy;
+      return;
+    }
+    messages = legacy;
+    const seq = ++historyLoadSeq;
+    void bridge.loadGroupHistory(groupId).then(async remote => {
+      if (seq !== historyLoadSeq || group?.id !== groupId) return;
+      if (remote.length > 0) {
+        messages = remote.map(fromHistoryDto);
+        renderHeader();
+        renderHistoryToolbar();
+        renderTimeline();
+        return;
+      }
+      if (legacy.length > 0 && typeof bridge.saveGroupHistory === 'function') {
+        try {
+          await bridge.saveGroupHistory(groupId, legacy.map(toHistoryDto));
+          try { localStorage.removeItem(storageKey(groupId)); } catch { /* ignore */ }
+        } catch {
+          /* Keep legacy localStorage backup intact until Rust save succeeds. */
+        }
+      }
+    }).catch(() => { /* Keep fallback localStorage messages visible. */ });
+  }
+
+  function renderHistoryToolbar(): void {
+    const bar = element.querySelector<HTMLElement>('.group-history-toolbar');
+    if (!bar || !group || !snapshot) return;
+    const members = groupMembers();
+    const filtered = filterGroupMessages(messages, searchQuery, memberFilter);
+    const activeFilter = Boolean(searchQuery.trim() || memberFilter);
+    const select = bar.querySelector<HTMLSelectElement>('[data-group-member-filter]');
+    const options = `<option value="">全部成员</option><option value="__user__"${memberFilter === '__user__' ? ' selected' : ''}>我</option>${members.map(m => {
+      const label = memberDisplayParts(m, snapshot!.runtimes.find(r => r.accountId === m.id)).primary;
+      return `<option value="${esc(m.id)}"${memberFilter === m.id ? ' selected' : ''}>${esc(label)}</option>`;
+    }).join('')}`;
+    if (select && select.innerHTML !== options) select.innerHTML = options;
+    const count = bar.querySelector<HTMLElement>('.group-history-count');
+    if (count) count.textContent = activeFilter ? `匹配 ${filtered.length}/${messages.length}` : `${messages.length} 条记录`;
+    const exportBtn = bar.querySelector<HTMLButtonElement>('[data-room-action="export-markdown"]');
+    if (exportBtn) exportBtn.disabled = messages.length === 0;
+  }
+
+  function exportHistoryMarkdown(): void {
+    if (!group || !messages.length) return;
+    const list = searchQuery.trim() || memberFilter
+      ? filterGroupMessages(messages, searchQuery, memberFilter)
+      : messages;
+    const md = formatGroupHistoryMarkdown(group.name, list, snapshot?.accounts ?? []);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const safeName = group.name.replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40) || 'group';
+    link.download = `muse-group-${safeName}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function renderTimeline(): void {
     const timelineEl = element.querySelector<HTMLElement>('.wechat-timeline');
     if (!timelineEl || !group || !snapshot) return;
     const wasNearBottom = timelineEl.scrollHeight - timelineEl.scrollTop - timelineEl.clientHeight < 120;
     const members = groupMembers();
+    const visibleMessages = filterGroupMessages(messages, searchQuery, memberFilter);
+    renderHistoryToolbar();
     if (!messages.length) {
       timelineEl.innerHTML = `<div class="wechat-empty"><p>微信群式单流群聊已就绪。<br>直接发消息会记入群聊共享上下文；输入 <strong>@成员</strong> 或 <strong>@全体</strong> 会触发对应成员回复，所有成员都能看到完整群聊上下文。遇到审批卡、安全卡片或连接器时，会自动在右侧展开原页供你填写。</p></div>`;
       return;
     }
-    timelineEl.innerHTML = messages.map(msg => {
+    if (!visibleMessages.length) {
+      timelineEl.innerHTML = `<div class="wechat-empty"><p>没有匹配当前搜索条件的消息。</p></div>`;
+      return;
+    }
+    timelineEl.innerHTML = visibleMessages.map(msg => {
       if (msg.kind === 'notice') {
         return `<div class="wechat-row notice"><span class="wechat-notice-pill">${esc(msg.text)}</span></div>`;
       }
@@ -756,13 +935,13 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         return `<div class="wechat-row self">
           <div class="wechat-msg-col">
             <div class="wechat-meta"><span>${esc(formatTime(msg.createdAt))}</span><strong>我</strong></div>
-            <div class="wechat-bubble">${formatMessageText(msg.text)}</div>
+            <div class="wechat-bubble">${formatMessageText(msg.text, searchQuery)}</div>
           </div>
         </div>`;
       }
       const member = members.find(m => m.id === msg.accountId);
       const runtime = msg.accountId ? snapshot!.runtimes.find(rt => rt.accountId === msg.accountId) : undefined;
-      const shortName = msg.authorName || (member ? memberDisplayParts(member, runtime).primary : '成员');
+      const shortName = msg.authorName || (member ? memberDisplayParts(member, runtime).primary : '已移除成员');
       const quotaText = runtime?.quota ? formatQuotaDisplay(runtime.quota) : '';
       const statusBadge = msg.status === 'streaming'
         ? '<span class="wechat-status-tag">回复中…</span>'
@@ -789,7 +968,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
           </div>`
         : '';
       const bodyText = msg.text.trim()
-        ? `<div class="wechat-bubble">${formatMessageText(msg.text)}${mediaPill}${callout}</div>`
+        ? `<div class="wechat-bubble">${formatMessageText(msg.text, searchQuery)}${mediaPill}${callout}</div>`
         : callout
           ? `<div class="wechat-bubble">${callout}</div>`
           : `<div class="wechat-bubble muted">正在生成回复…</div>`;
@@ -802,7 +981,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         </div>
       </div>`;
     }).join('');
-    if (wasNearBottom) timelineEl.scrollTop = timelineEl.scrollHeight;
+    if (wasNearBottom && !searchQuery.trim() && !memberFilter) timelineEl.scrollTop = timelineEl.scrollHeight;
   }
 
   function renderDrawer(): void {
@@ -911,6 +1090,12 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       element.innerHTML = `<header class="group-room-header"></header>
         <div class="group-room-split">
           <div class="wechat-chat-pane">
+            <div class="group-history-toolbar" aria-label="群聊历史筛选与导出">
+              <input type="search" data-group-search aria-label="搜索群聊消息" placeholder="搜索消息…" autocomplete="off">
+              <select data-group-member-filter aria-label="按成员筛选"><option value="">全部成员</option></select>
+              <span class="group-history-count">0 条记录</span>
+              <button type="button" class="secondary group-compact-btn" data-room-action="export-markdown">导出 Markdown</button>
+            </div>
             <div class="wechat-timeline" role="log" aria-live="polite"></div>
             <footer class="group-composer"></footer>
           </div>
@@ -1009,7 +1194,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         mediaKinds: pendingAttachments.length ? ['image'] : undefined,
         mediaPreviews: pendingAttachments.length ? pendingAttachments.map(a => a.dataUrl) : undefined,
       });
-      saveMessages(group.id, messages);
+      persistHistory(group.id, messages);
       draftText = '';
       draftAttachments = [];
       mentionQuery = null;
@@ -1138,7 +1323,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         draftText = savedDraft;
         draftAttachments = savedAttachments;
       }
-      saveMessages(currentGroup.id, messages);
+      persistHistory(currentGroup.id, messages);
     } catch (error) {
       draftText = savedDraft;
       draftAttachments = savedAttachments;
@@ -1193,9 +1378,17 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     }
     if (action === 'save-lightbox') { saveLightboxImage(); return; }
     if (action === 'close-lightbox') { lightbox = null; renderLightbox(); return; }
+    if (action === 'export-markdown') { exportHistoryMarkdown(); return; }
     if (action === 'clear-history') {
       messages = [];
       pendingDispatches.clear();
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+        persistTimer = null;
+      }
+      if (typeof bridge.clearGroupHistory === 'function') {
+        void bridge.clearGroupHistory(group.id).catch(() => {});
+      }
       saveMessages(group.id, messages);
       renderAll();
       return;
@@ -1229,6 +1422,11 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
 
   element.addEventListener('input', event => {
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.matches('[data-group-search]')) {
+      searchQuery = target.value;
+      renderTimeline();
+      return;
+    }
     if (!(target instanceof HTMLTextAreaElement)) return;
     draftText = target.value;
     mentionQuery = detectMentionQuery(draftText, target.selectionStart ?? draftText.length);
@@ -1238,6 +1436,11 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
 
   element.addEventListener('change', event => {
     const target = event.target;
+    if (target instanceof HTMLSelectElement && target.matches('[data-group-member-filter]')) {
+      memberFilter = target.value;
+      renderTimeline();
+      return;
+    }
     if (target instanceof HTMLInputElement && target.classList.contains('group-file-input') && target.files) {
       void addImageFiles(target.files);
       target.value = '';
@@ -1306,10 +1509,17 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         mentionQuery = null;
         draftAttachments = [];
         lightbox = null;
+        searchQuery = '';
+        memberFilter = '';
+        if (persistTimer !== null) {
+          window.clearTimeout(persistTimer);
+          persistTimer = null;
+        }
         pendingDispatches.clear();
         activeCardKeys.clear();
         dismissedCardKeys.clear();
-        messages = nextGroup ? loadMessages(nextGroup.id) : [];
+        if (nextGroup) hydrateHistory(nextGroup.id);
+        else messages = [];
       }
       if (host.firstElementChild !== element) host.replaceChildren(element);
       renderAll();
@@ -1348,6 +1558,10 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       active = false;
       ready = false;
       stopPoll();
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+        persistTimer = null;
+      }
       pendingDispatches.clear();
       openedAttempts.clear();
       probedSessions.clear();

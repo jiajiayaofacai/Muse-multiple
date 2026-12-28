@@ -508,16 +508,15 @@ fn build_with_features(
         let debug =
             cfg!(debug_assertions) && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1");
         let base = if has_account_proxy {
-            None
+            Some(logic::base_browser_args(debug))
         } else if let Some(relay_url) = state
             .proxy_relay
             .lock()
             .ok()
             .and_then(|slot| slot.as_ref().map(|h| h.local_url()))
         {
-            let mut relay_args = String::from(
-                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --proxy-server=",
-            );
+            let mut relay_args = logic::base_browser_args(false);
+            relay_args.push_str(" --proxy-server=");
             relay_args.push_str(&relay_url);
             if debug {
                 relay_args.push_str(" --remote-debugging-port=0");

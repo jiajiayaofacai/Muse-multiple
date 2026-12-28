@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-group-history-load"
+description = "Enables the group_history_load command without any pre-configured scope."
+commands.allow = ["group_history_load"]
+
+[[permission]]
+identifier = "deny-group-history-load"
+description = "Denies the group_history_load command without any pre-configured scope."
+commands.deny = ["group_history_load"]

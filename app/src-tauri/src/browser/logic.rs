@@ -359,7 +359,7 @@ pub(crate) fn proxy_server(proxy: &super::model::ProxySettings) -> Option<String
         }
         host.to_owned()
     };
-    Some(format!("{}://{}:{}", proxy.scheme, host, proxy.port))
+    Some(format_proxy_endpoint(&proxy.scheme, &host, proxy.port))
 }
 
 pub(super) struct SessionProbeResult {
@@ -1016,6 +1016,25 @@ mod tests {
     }
 }
 
+pub(crate) fn format_proxy_endpoint(scheme: &str, host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    let wrapped = if trimmed.contains(':') && !trimmed.starts_with('[') {
+        format!("[{trimmed}]")
+    } else {
+        trimmed.to_owned()
+    };
+    // Always preserve explicit :port (including :80) for Windows WebView2 --proxy-server parsing.
+    format!("{scheme}://{wrapped}:{port}")
+}
+
+pub(crate) fn base_browser_args(debug: bool) -> String {
+    let mut args = String::from(BASE_BROWSER_ARGS);
+    if debug {
+        args.push_str(" --remote-debugging-port=0");
+    }
+    args
+}
+
 pub(crate) fn browser_args(proxy: &super::model::ProxySettings, debug: bool) -> Option<String> {
     let server = if proxy.enabled {
         Some(proxy_server(proxy)?)
@@ -1025,9 +1044,7 @@ pub(crate) fn browser_args(proxy: &super::model::ProxySettings, debug: bool) -> 
     if server.is_none() && !debug {
         return None;
     }
-    let mut args = String::from(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required",
-    );
+    let mut args = String::from(BASE_BROWSER_ARGS);
     if let Some(server) = server {
         args.push_str(" --proxy-server=");
         args.push_str(&server);
@@ -1128,6 +1145,16 @@ mod proxy_tests {
         );
         assert!(browser_args(&ProxySettings::default(), false).is_none());
         assert!(browser_args(&proxy("host.test --evil", 80), false).is_none());
+        assert_eq!(
+            format_proxy_endpoint("http", "proxy.example", 80),
+            "http://proxy.example:80"
+        );
+        assert_eq!(
+            format_proxy_endpoint("socks5", "::1", 1080),
+            "socks5://[::1]:1080"
+        );
+        assert_eq!(base_browser_args(false), BASE_BROWSER_ARGS);
+        assert!(base_browser_args(true).ends_with(" --remote-debugging-port=0"));
 
         let invalid = Settings {
             proxy: proxy("host.test", 0),
