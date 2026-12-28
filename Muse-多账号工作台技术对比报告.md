@@ -2,7 +2,7 @@
 
 本报告说明为什么选用独立浏览资料，而不是在同一资料里覆盖 Cookie。参考项目及其 CodeGraph 索引不随本仓库分发；下文的引用路径按相应参考项目的源码根目录定位。参考设计不是工作台的验收结果。
 
-截至 **2026-12-26**，产品正式版基线为 **`v0.3.0`**（`main@70106bd`，版本号源码 `e79db66`）。本报告覆盖 **7 个参考项目**（6 个 Muse 相关项目与 `rust-anything` Rust 工程参考）。产品概览见 [README.md](README.md)，开发与安装包校验见 [app/README.md](app/README.md)，参考项目最新版本核对见 [v2 升级计划](specs/plans/PLAN-2026-12-26-probe-and-creative-upgrade.md)，侧栏拖拽分组与恢复修复见 [专项方案](specs/plans/PLAN-2026-12-26-sidebar-drag-groups-and-recovery-fix.md)，`v0.3.0` 自动化门禁与脱敏实测见 [probe-creative-v2 验证报告](specs/verifications/probe-creative-v2.md)；历史阶段证据保留在 [e16 验证矩阵](specs/verifications/e16-local-completion.md)。已实现的是签名加密非敏感工作数据迁移与可选 `.musecred` 口令加密凭证备份，不是完整跨设备 Profile 登录态迁移；定时队列也不在工作台退出后执行。
+截至 **2026-12-28**，产品正式版基线为 **`v0.4.0`**（`main@dc36fa7`，PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`）。本报告覆盖 **7 个参考项目**（6 个 Muse 相关项目与 `rust-anything` Rust 工程参考）。产品概览见 [README.md](README.md)，开发与安装包校验见 [app/README.md](app/README.md)，参考项目早期核对见 [v2 升级计划](specs/plans/PLAN-2026-12-26-probe-and-creative-upgrade.md)，原生群聊方案见 [`v0.4.0` 群聊方案](specs/plans/PLAN-2026-12-27-native-group-chat-room.md)，后续规划见 [`v0.5.0`（P0）开发计划](specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md) 与 [`v0.6.0`（P1）规划方案](specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)；历史 `v0.3.0` 自动化门禁与脱敏实测见 [probe-creative-v2 验证报告](specs/verifications/probe-creative-v2.md)，更早阶段证据保留在 [e16 验证矩阵](specs/verifications/e16-local-completion.md)。已实现的是签名加密非敏感工作数据迁移与可选 `.musecred` 口令加密凭证备份，不是完整跨设备 Profile 登录态迁移；定时队列也不在工作台退出后执行。
 
 ## 选型结论
 
@@ -77,6 +77,19 @@
   - **已吸收**：快捷创意台的项目分组栏、账号池摘要胶囊、灵感模板库、镜头简报公式与多素材槽，以及无限画布 v2 的多画布管理、Select（`V`）/ Hand（`H`）、光标中心缩放、Shift 多选、内联编辑、小地图与 DAG 上游聚合。
   - **不照搬**：不将远端代理服务当作本机必备依赖，不放弃本机 IndexedDB 无损迁移与任务未知不重发约束。
 
+## 2026-12-28 六参考项目最新动态与 `v0.4.0`–`v0.6.0` 取舍
+
+| 参考项目 | 2026-12-28 GitHub 最新 | 关键新增事实 | 本项目对应版本 |
+| --- | --- | --- | --- |
+| `seekstars306/muse-launcher` | `v1.8.0-rc.1` / `6c110c2` | 独立旁聊通道、多账号系统通知提醒、云浏览器 H.264 检测防卡顿 | `v0.4.0` 已参考旁聊隔离；`v0.5.0` P0-1 吸收桌面通知提醒 |
+| `xiezhaoye/muse-panel` | `v1.0.0` / `ee23b0f` | Electron 轻量版冻结、原生版对外；6h `POST /api/auth/check` 保活；额外永久额度缓存回退 | `v0.5.0` P0-4 吸收主动保活与额外词元防抖 |
+| `lucaisgrowing/muse-switcher` | `v1.9.10` / `e40fde1` | 多图接力、极简窄侧栏（头像额度环）、账号安全体检、WebView2 `:80`/TUN 代理边界 | `v0.5.0` P0-2 吸收多图接力；`v0.6.0` P1-1/P1-2 吸收窄侧栏与代理体检 |
+| `ldjx7/multi-agent-account-manager` | `v0.9.18` / `58ac3cf` | 修复 Muse 连接 GitHub 授权拦截、桌面代理测速与 TUN 旁路诊断 | `v0.5.0` P0-3 加固连接器 OAuth；`v0.6.0` P1-2 吸收代理测速 |
+| `czg86389-hub/muse2api` | `v1.6.20` / `05343ed` | 多图引用灯箱隔离、`@Image1` 直生、周额度轮换加固 | 持续参考其失败回归断言，不照搬服务端明文 Cookie 池 |
+| `LIUFelix2004/museAPI-video` | `3105224` | 无新功能提交 | 主体能力已在 `v0.3.0` 吸收 |
+
+- **`v0.4.0` 群聊形态取舍**：弃用早期多列并排方案，采用「微信群式单流时间线 + 右侧按需滑出原生 WebView2 抽屉」——既保留多成员共享上下文与 `@成员`/`@全体` 并发发信体验，又让审批卡、安全卡片与连接器 OAuth 100% 在真实原生页面中完成，避免逆向 Noise 私有协议的脆弱性。
+
 ## CodeGraph索引与源码查询
 
 已实际使用CodeGraph 0.9.7为`muse2api-main/muse2api-main/`初始化并索引：53个扫描文件、1,587节点、3,365边；数据库3,334,144字节，`pendingChanges=0`。项目含Python、JavaScript和YAML，索引留在本地且被根`.gitignore`排除。查询`MuseEngine`定位`engine.py:313`、`chat_completions`定位`app.py:1629`；查询`_account_operation`得到5个调用点及5类被调资源。CodeGraph关系图用于定位与导航，结论再对照源码阅读；它不运行服务、不证明Muse登录/授权，也不自动验证行为。
@@ -103,14 +116,14 @@ codegraph files --path .\muse2api-main\muse2api-main --filter tests --format gro
 
 ## 验收清单
 
-| 优先级 | 场景 | 通过标准 | 当前状态（`v0.3.0`） |
+| 优先级 | 场景 | 通过标准 | 当前状态（`v0.4.0`） |
 | --- | --- | --- | --- |
 | P0 | 多账号独立会话与原页登录 | 各自在 Muse 原网页完成验证并进入对话，互不串号 | **部分通过**（脱敏轮换探测确认 6/6 会话有效、工作区已分配、双层额度可读；首次新账号完整验证码流程仍由用户手动执行） |
 | P0 | A → B → A 同进程切换隔离 | 切换与切回显示各自正确身份与额度，不串号 | **已通过**（`#2 ↔ #6` 同进程切换余量与附加包互不串扰） |
 | P0 | 真实生成、多参考与冷却换号 | 正常捕获线程并返回合法媒体字节，冷却账号被跳过 | **已通过**（生图、双参考图、冷却跳过与真实 MP4 视频生成均通过） |
 | P0 | 跨进程原任务只读恢复 | 不重发、不写输入框，仅从原线程只读取回媒体 | **图片通过 / 视频保守失败**（历史图片跨进程只读恢复通过；历史视频因惰性占位在零点击红线下维持 fail-closed） |
 | P0 | 真实会话过期重登与断网区分 | 仅当前账号提示重新验证，断网单独提示可重试，不影响其他账号 | **合成通过，真实重登待验收**（为保护现有已登录账号未人为注销） |
-| P1 | 代理中继、`.musecred` 物理双设备迁移与安装包升级 | 真实出口可用、跨机解密导入、MSI/NSIS 覆盖升级保留资料 | **未验收**（`v0.3.0` 便携 EXE / NSIS / MSI 已完成构建与 COM 只读核验，未签名且未执行实机安装升级） |
+| P1 | 代理中继、`.musecred` 物理双设备迁移与安装包升级 | 真实出口可用、跨机解密导入、MSI/NSIS 覆盖升级保留资料 | **未验收**（`v0.4.0` 便携 EXE / NSIS / MSI 已完成构建与 COM 只读核验，未签名且未执行实机安装升级） |
 | P1 | 2、5、10 个账号的热切换、冷恢复与资源占用 | 区分内存页与持久化资料，不无故驱逐活动页面 | [Windows 合成测量](specs/verifications/e16-webview2-prewarm.md)已覆盖本地页与双空白预热槽；真实 Muse 长时容量另测 |
 
 验收时，分别记录热切换、重建、应用重启后的真实账号身份与服务端会话是否仍有效。不要把“无需重复登录”预填为通过。下面是参考源码的静态导航命令，需另备相应源码和索引，不访问 Muse、也不验证登录。

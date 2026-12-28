@@ -1,32 +1,34 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-26"
-active_flow: released_v0_3_0
+updated_at: "2026-12-28"
+active_flow: released_v0_4_0_planning_v0_5_0
 active_bug_id: null
 bug_cycle:
   current_step: 5
   completed_steps: [1, 2, 3, 4]
-active_epic_id: e17
-active_story_id: e17s01
+active_epic_id: e18
+active_story_id: e18s01
 git:
   branch: main
-  hash: 70106bd
-  release_source_commit: e79db66
-  tag: v0.3.0
+  hash: dc36fa7
+  release_source_commit: b9c24f8
+  feature_commit: 754caa5
+  pr: "#13"
+  tag: v0.4.0
   hash_basis: merged_release_commit
-  remote_product_head: synced-origin-main-and-v0.3.0
-  remote_verified_at: "2026-12-26"
-  remote_evidence: v0.3.0-merged-tagged-built-readonly-verified-and-pushed
+  remote_product_head: synced-origin-main-and-v0.4.0
+  remote_verified_at: "2026-12-27"
+  remote_evidence: v0.4.0-merged-tagged-built-readonly-verified-and-github-release-uploaded
   worktree: main-only-old-worktrees-cleaned
-  main_worktree: clean-except-ignored-local-tools
-  merge_or_publish: merged-to-main-and-tagged-v0.3.0
+  main_worktree: clean-except-docs-and-ignored-local-tools
+  merge_or_publish: merged-to-main-and-tagged-v0.4.0
   pr_ci_current_state: merged-local-gates-passed
 current:
-  status: v0.3.0-released-main-live-6accounts-image-recovery-verified-video-recovery-fail-closed
+  status: v0.4.0-released-on-main-v050-p0-and-v060-p1-planned
   background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
-  background_probe_real: 0.3.0-all-6-session-confirmed-workspace-assigned-quota-available-identityHook-true; profile-available-5-of-6-account-3-missing; switch-2-6-2-isolated-100-31B-vs-97-4B; live-image-5-22.7s-ok; live-multiref-1-26.7s-ok; live-cool-skip-2-video-4.1MB-74.8s-ok; recovery-image-5-303506B-16.7s-ok; recovery-image-1-10030B-12.7s-ok; recovery-video-1-lazy-wrapper-fail-closed; reauth-not-destructively-triggered
+  background_probe_real: 0.3.0-historical-all-6-session-confirmed-workspace-assigned-quota-available-identityHook-true; profile-available-5-of-6-account-3-missing; switch-2-6-2-isolated-100-31B-vs-97-4B; live-image-5-22.7s-ok; live-multiref-1-26.7s-ok; live-cool-skip-2-video-4.1MB-74.8s-ok; recovery-image-5-303506B-16.7s-ok; recovery-image-1-10030B-12.7s-ok; recovery-video-1-lazy-wrapper-fail-closed; reauth-not-destructively-triggered
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
-  feature_summary: probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit; chrome-bookmark-sidebar-drag-and-folders; image-recovery-groupable-bubble-same-origin-blob
+  feature_summary: wechat-single-stream-group-chat-with-native-drawer; sidebar-add-account-and-scroll-preserve; parallel-batch-probe-and-quota-refresh; merged-probe-account-with-vm-wake; generic-avatar-placeholder-filter; probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit; chrome-bookmark-sidebar-drag-and-folders; image-recovery-groupable-bubble-same-origin-blob
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
   singleton_reuse: restored-live-window-only; second-launch-signals-still-running-owner; no-credential-capture-or-replay
@@ -149,32 +151,58 @@ current:
       coverage_percent: {statements: 86.9, branches: 80.4, functions: 90.02, lines: 92.83}
       live_Muse_6_accounts: "6/6 session confirmed, 6/6 workspace assigned, 6/6 dual quota, 5/6 profile (account #3 missing), switch #2<->#6 isolated, image #5, multi-ref #1, video #1 (4.1MB), image recovery #5 (303506B) & #1 (10030B)"
       live_video_recovery: "lazy [data-hatch-video-wrapper] kept fail-closed under zero-click read-only rule"
+    v040_release:
+      merge_commit: dc36fa7
+      feature_commit: 754caa5
+      source_commit: b9c24f8
+      pr: "#13"
+      tag: v0.4.0
+      product_version: 0.4.0
+      github_release: "https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.4.0"
+      passing:
+        vitest_files: 30
+        vitest: 411
+        site_tests: 96
+        group_room_observe_sites: 4
+        group_room_send_sites: 5
+        native_group_room_probe_scratch_webview2: 8
+        rust_total: 142
+        clippy: true
+        fmt: true
+        clean_scratch_release_and_bundles: true
+      coverage_percent: {statements: 86.9, branches: 80.41, functions: 89.09, lines: 92.54}
   release_usage:
     user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: v0.3.0-clean-scratch-built-and-readonly-verified; not-installed
-    account_or_login_verified: true-via-redacted-cli-probe-not-destructive-reauth
-    existing_release_version: "0.3.0"
-    existing_release_source_commit: e79db66ad3859dcac1784e1bcbbfbfa98a6b7d22
-    existing_release_dir: app/src-tauri/target/release/0.3.0
+    last_open_observation: v0.4.0-clean-scratch-built-readonly-verified-and-uploaded-to-github-release; not-installed
+    account_or_login_verified: true-via-redacted-cli-probe-v030-historical-not-destructive-reauth
+    existing_release_version: "0.4.0"
+    existing_release_source_commit: dc36fa7
+    existing_release_dir: app/src-tauri/target/release/0.4.0
     portable_exe:
-      path: app/src-tauri/target/release/0.3.0/muse-multiple.exe
-      bytes: 14470656
-      sha256: 5C572EB62CF68EE40EFC5A122F5115083426792FC6453DD5A4BE60EEBFC3772E
+      path: app/src-tauri/target/release/0.4.0/muse-multiple.exe
+      bytes: 14849536
+      sha256: 8B3C921CAD64414111F715140FE8665F92EDF1E5BBBEE58A2390BD76539963B0
       signature: NotSigned
     nsis_setup_exe:
-      path: app/src-tauri/target/release/0.3.0/Muse-multiple_0.3.0_x64-setup.exe
-      bytes: 3681976
-      sha256: E35C884BD541316509E5352E460F408EDEC01BE6AB02F05F2C551941B639BBDE
+      path: app/src-tauri/target/release/0.4.0/Muse-multiple_0.4.0_x64-setup.exe
+      bytes: 3756433
+      sha256: EFBACAAFCCA4585362A9712C8EE87BCA099251A337A875F7786526AA181CF1F9
       signature: NotSigned
     msi_package:
-      path: app/src-tauri/target/release/0.3.0/Muse-multiple_0.3.0_x64_en-US.msi
-      bytes: 5210112
-      sha256: B58794ED8CD91D49E383C2D90BF314E74C3C1ABACCA9DFC4F0D08F95A8238839
+      path: app/src-tauri/target/release/0.4.0/Muse-multiple_0.4.0_x64_en-US.msi
+      bytes: 5312512
+      sha256: B7DFEC24111835C10E922B758DE6B1E8A3C6A85D4F429DF84C88BC2B321E010D
       signature: NotSigned
-      com_check: "Template=x64;0; ProductName=Muse-multiple; ProductVersion=0.3.0; File=muse-multiple.exe(14470656B); Media=#app.cab"
-    old_packages_and_caches: cleaned-only-release-0.3.0-kept
+      com_check: "Template=x64;0; ProductName=Muse-multiple; ProductVersion=0.4.0; File=muse-multiple.exe(14849536B); Media=#app.cab"
+    sha256sums:
+      path: app/src-tauri/target/release/0.4.0/SHA256SUMS.txt
+      bytes: 287
+      sha256: 75651D8B31B6A2D867669D56B636DC6FD7520B30607EF88DE63A901DEF2659C5
+    old_packages_and_caches: cleaned-only-release-0.4.0-kept
     install_upgrade: not-run-not-signed
   remaining:
+    - v0.5.0-P0-group-notifications-images-oauth-hardening-keepalive-quota-debounce
+    - v0.6.0-P1-slim-rail-health-audit-proxy-speedtest-group-history-persistence
     - real-Muse-expired-session-manual-reauth-verification
     - decide-whether-read-only-video-recovery-may-click-lazy-preview-wrapper
     - real-proxy-exit-and-musecred-physical-two-device-acceptance
@@ -183,21 +211,26 @@ current:
   quota_report: specs/verifications/quota-refresh-v020.md
   security_review: specs/security/REVIEW.md
 handoff:
-  last_step_completed: v0.3.0-built-merged-tagged-cleaned-and-docs-synced
-  current_task: ready-for-next-user-request
-  next_action: optional-upload-v0.3.0-github-release-assets-or-manual-install-verification
+  last_step_completed: docs-synced-to-v0.4.0-and-v050-p0-v060-p1-plans-created
+  current_task: awaiting-approval-to-start-v0.5.0-p0-on-new-branch
+  next_action: review-v050-plan-and-start-feat-v050-group-chat-2-hardening
   next_skill: verify-work
-  open_decisions: [video-recovery-lazy-wrapper-click-policy, optional-github-release-asset-upload, optional-code-signing]
+  open_decisions: [v050-notification-backend-preference, video-recovery-lazy-wrapper-click-policy, optional-code-signing]
   latest_user_choices:
     process_exit_scheduling: 保留仅运行时执行
     session_migration_direction: 参考源码已核查; login migration not implemented in current worktree
     singleton_scope: only-live-process-window-reuse; not-exited-process-credential-recovery-or-background-task-scheduling
     sidebar_organization: chrome-bookmark-style-free-drag-no-pin-wall-and-folder-groups
-    release_cleanup: keep-only-main-and-0.3.0-artifacts-locally
+    group_chat_style: wechat-single-stream-with-native-drawer-and-mention-gated-sending
+    roadmap_split: v0.5.0-implements-P0-v0.6.0-implements-P1
+    release_cleanup: keep-only-main-and-0.4.0-artifacts-locally
   required_reading:
     - README.md
     - app/README.md
     - specs/EXECUTION_PLAN.md
+    - specs/plans/PLAN-2026-12-27-native-group-chat-room.md
+    - specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md
+    - specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md
     - specs/verifications/probe-creative-v2.md
     - specs/plans/PLAN-2026-12-26-probe-and-creative-upgrade.md
     - specs/plans/PLAN-2026-12-26-sidebar-drag-groups-and-recovery-fix.md
