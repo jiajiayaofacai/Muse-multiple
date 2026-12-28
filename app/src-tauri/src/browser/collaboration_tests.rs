@@ -136,3 +136,32 @@ fn attempted_delivery_is_durably_claimed_before_page_actions_without_prompt_or_a
         "invalid existing record"
     );
 }
+
+#[test]
+fn group_attachments_enforce_mime_count_and_prefix_limits() {
+    let ok = GroupRoomAttachmentInput {
+        name: "../../photo.png".into(),
+        mime_type: "image/png".into(),
+        data_url: "data:image/png;base64,iVBORw0KGgo=".into(),
+    };
+    let sanitized = validate_group_attachments(std::slice::from_ref(&ok)).unwrap();
+    assert_eq!(sanitized[0].0, "photo.png");
+    assert_eq!(sanitized[0].1, "image/png");
+
+    let bad_mime = GroupRoomAttachmentInput {
+        name: "a.svg".into(),
+        mime_type: "image/svg+xml".into(),
+        data_url: "data:image/svg+xml;base64,PHN2Zz4=".into(),
+    };
+    assert!(validate_group_attachments(&[bad_mime]).is_err());
+
+    let bad_prefix = GroupRoomAttachmentInput {
+        name: "a.png".into(),
+        mime_type: "image/png".into(),
+        data_url: "data:image/jpeg;base64,iVBORw0KGgo=".into(),
+    };
+    assert!(validate_group_attachments(&[bad_prefix]).is_err());
+
+    let five = vec![ok.clone(), ok.clone(), ok.clone(), ok.clone(), ok];
+    assert!(validate_group_attachments(&five).is_err());
+}

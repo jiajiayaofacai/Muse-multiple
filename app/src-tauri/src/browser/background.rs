@@ -1089,6 +1089,7 @@ mod tests {
             extra_balance: None,
             extra_total: None,
             quota_tier: None,
+            extra_stale: false,
             stale: false,
         }
     }

@@ -1491,4 +1491,71 @@ describe('累计本机功能导航', () => {
     expect(root.querySelector('.group-room-nav')?.textContent).toContain('核心群聊');
     expect(root.querySelector('.wechat-timeline')).not.toBeNull();
   });
+
+  it('后台群聊检测到新回复或卡片时显示未读角标并触发脱敏桌面通知，点击可回到群聊与抽屉', async () => {
+    const notifications: Array<{ title: string; options: { body?: string }; onclick?: () => void; close: () => void }> = [];
+    class FakeNotification {
+      static permission = 'granted';
+      static requestPermission = vi.fn().mockResolvedValue('granted');
+      onclick?: () => void;
+      close = vi.fn();
+      constructor(title: string, options: { body?: string }) {
+        notifications.push({ title, options, close: this.close });
+        Object.defineProperty(this, 'onclick', {
+          set: fn => { notifications[notifications.length - 1].onclick = fn; },
+          get: () => notifications[notifications.length - 1].onclick,
+        });
+      }
+    }
+    vi.stubGlobal('Notification', FakeNotification);
+    const gid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const gtab = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const savedGroups: CollaborationGroup[] = [{
+      id: gid,
+      name: '告警测试群',
+      members: [{ accountId: 'a', role: '' }],
+      sharedContext: '',
+      createdAt: 1,
+      updatedAt: 1,
+    }];
+    runtime.groups = vi.fn(async () => savedGroups);
+    let pollStep = 0;
+    const observeSpy = vi.fn(async () => {
+      pollStep += 1;
+      if (pollStep === 1) {
+        return [{ accountId: 'a', tabId: gtab, ready: true, generating: false, agentCount: 0, userCount: 0, latestText: '', mediaCount: 0, mediaKinds: [], interactiveCard: null, cardSummary: '', hasPopup: false }];
+      }
+      if (pollStep === 2) {
+        return [{ accountId: 'a', tabId: gtab, ready: true, generating: false, agentCount: 1, userCount: 1, latestText: 'SECRET_CONTENT', mediaCount: 0, mediaKinds: [], interactiveCard: null, cardSummary: '', hasPopup: false }];
+      }
+      return [{ accountId: 'a', tabId: gtab, ready: true, generating: false, agentCount: 1, userCount: 1, latestText: 'SECRET_CONTENT', mediaCount: 0, mediaKinds: [], interactiveCard: 'security' as const, cardSummary: '123456', hasPopup: false }];
+    });
+    const origObserve = (await import('../bridge/native')).NativeBridge.prototype;
+    (origObserve as unknown as { observeGroupRoom: typeof observeSpy }).observeGroupRoom = observeSpy;
+
+    try {
+      await mount(true);
+      runtime.snapshot = {
+        ...baseSnapshot(),
+        revision: runtime.snapshot!.revision + 1,
+        tabs: [{ id: gtab, accountId: 'a', openerTabId: null, purpose: 'group', groupId: gid, title: 'Muse', displayUrl: 'https://muse.ai', loadState: 'ready', canGoBack: false, canGoForward: false }],
+      };
+      runtime.receive?.(runtime.snapshot);
+      await vi.waitFor(() => expect(observeSpy).toHaveBeenCalledTimes(3), { timeout: 14_000 });
+      expect(notifications.length).toBeGreaterThanOrEqual(2);
+      expect(notifications[0].options.body).toContain('告警测试群');
+      expect(notifications[0].options.body).not.toContain('SECRET_CONTENT');
+      expect(notifications[1].options.body).toContain('安全卡片');
+      expect(notifications[1].options.body).not.toContain('123456');
+      expect(root.querySelector('.group-unread-badge.alert')).not.toBeNull();
+
+      notifications[1].onclick?.();
+      expect(root.querySelector('.group-room-title h1')?.textContent).toBe('告警测试群');
+      expect(root.querySelector('.group-unread-badge')).toBeNull();
+      expect(root.querySelector<HTMLElement>('.group-native-drawer')?.hidden).toBe(false);
+    } finally {
+      delete (origObserve as unknown as { observeGroupRoom?: unknown }).observeGroupRoom;
+      vi.unstubAllGlobals();
+    }
+  }, 20_000);
 });

@@ -1192,4 +1192,21 @@ mod diag_tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn oauth_urls_with_long_pkce_queries_are_allowed_while_credentials_and_bad_schemes_fail() {
+        let long_state = "a".repeat(256);
+        let oauth = format!(
+            "https://github.com/login/oauth/authorize?client_id=test&scope=read:user&state={long_state}&code_challenge=xyz&code_challenge_method=S256"
+        );
+        assert!(allowed_url(&oauth));
+        assert!(allowed_url(
+            "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=123"
+        ));
+        assert!(allowed_url("about:blank"));
+        assert!(!allowed_url("https://user:pass@github.com/login"));
+        assert!(!allowed_url("javascript:alert(1)"));
+        assert!(!allowed_url("file:///etc/passwd"));
+        assert!(!allowed_url("data:text/html,<script>alert(1)</script>"));
+    }
 }

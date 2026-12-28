@@ -1,6 +1,6 @@
 (async (nonce, mode, cachedActionId = '') => {
   const origin = 'https://muse.ai';
-  if (location.origin !== origin || !['session', 'profile', 'quota', 'wake', 'onetap', 'diagnose'].includes(mode)) return;
+  if (location.origin !== origin || !['session', 'keepalive', 'profile', 'quota', 'wake', 'onetap', 'diagnose'].includes(mode)) return;
   const controller = new AbortController();
   const request = (path, options = {}) => fetch(new URL(path, origin), {
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal, ...options,
@@ -57,12 +57,12 @@
     location.href = `${scheme}://result/${nonce}?${new URLSearchParams(filtered)}`;
   };
   const timer = setTimeout(() => {
-    if (mode === 'session' || mode === 'wake' || mode === 'onetap') {
+    if (mode === 'session' || mode === 'keepalive' || mode === 'wake' || mode === 'onetap') {
       send('muse-status', { auth: 'error', workspace: 'unknown', vm: 'unknown', detail: 'session-timeout' });
     } else if (mode === 'profile') send('muse-profile', emptyProfile('profile-timeout'));
     else if (mode === 'diagnose') send('muse-diag', { paths: '', keys: '', hook: '0' });
     else send('muse-quota', unknownQuota('timeout'));
-  }, { session: 10000, profile: 18000, quota: 20000, wake: 15000, onetap: 18000, diagnose: 8000 }[mode]);
+  }, { session: 10000, keepalive: 14000, profile: 18000, quota: 20000, wake: 15000, onetap: 18000, diagnose: 8000 }[mode]);
 
   if (mode === 'diagnose') {
     const diag = (typeof window !== 'undefined' && window.__museAccountDiagnostic) || { paths: [], keys: [] };
@@ -105,6 +105,45 @@
           session.workspace = 'assigned';
           if (['RUNNING', 'STOPPED', 'DISABLED'].includes(body.vm_state)) session.vm = body.vm_state;
           session.detail = 'session-confirmed';
+        } else {
+          session.workspace = 'notAssigned';
+          session.detail = 'session-unassigned';
+        }
+      }
+    } catch (_) { session.auth = 'error'; session.detail = 'session-network'; }
+    if (health === 'error' && session.auth !== 'reauthRequired') session.health = 'error';
+    send('muse-status', session);
+  }
+
+  // Low-frequency keepalive: GET /api/session, then POST /api/auth/check to refresh hatch_sess/hatch_gw.
+  // Only HTTP 401 reports reauthRequired; transient 403/429/5xx/network errors preserve confirmed session.
+  async function keepAliveSession() {
+    const session = { auth: 'unavailable', workspace: 'unknown', vm: 'unknown', detail: 'session-unavailable' };
+    const health = pageHealth();
+    if (health === 'blocked') return send('muse-status', { ...session, detail: 'session-forbidden', health: 'blocked' });
+    if (!profilePage()) return send('muse-status', { ...session, detail: 'login-surface' });
+    try {
+      const response = await request('/api/session');
+      if (response.status === 401) { session.auth = 'reauthRequired'; session.detail = 'session-unauthorized'; }
+      else if (response.status === 403) session.detail = 'session-forbidden';
+      else if (response.status === 429) session.detail = 'session-rate-limited';
+      else if (!response.ok) session.detail = 'session-unavailable';
+      else {
+        let body = null;
+        try { body = await response.json(); } catch (_) { body = null; }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) session.detail = 'session-unavailable';
+        else if (body.status === 'assigned') {
+          session.auth = 'confirmed';
+          session.workspace = 'assigned';
+          if (['RUNNING', 'STOPPED', 'DISABLED'].includes(body.vm_state)) session.vm = body.vm_state;
+          session.detail = 'session-confirmed';
+          try {
+            const check = await request('/api/auth/check', { method: 'POST', headers: { Accept: 'application/json' } });
+            if (check.status === 401) {
+              session.auth = 'reauthRequired';
+              session.detail = 'session-unauthorized';
+            }
+          } catch (_) { /* Keep confirmed /api/session on transient auth/check failure. */ }
         } else {
           session.workspace = 'notAssigned';
           session.detail = 'session-unassigned';
@@ -775,7 +814,7 @@
       || text.match(/周限[额額]重置[时時][间間][：:]\s*([^\n]+)/)
       || text.match(/将在\s*(.+?)\s*重置/);
     if (reset) extra.reset = cleanQuotaText(reset[1], 48);
-    const extraIdx = body.findIndex(ln => /^(?:(?:Additional|Extra)\s+(?:tokens|usage)|(?:額外|额外)(?:的)?(?:使用(?:額度|额度)|(?:額度|额度)|符元|符記|代幣|代币|令牌|憑證|凭证|词元|tokens))/i.test(ln));
+    const extraIdx = body.findIndex(ln => /^(?:(?:Additional|Extra|Purchased|Permanent)\s+(?:tokens|usage|credits|balance)|(?:額外|额外|永久)(?:的)?(?:使用(?:額度|额度)|(?:額度|额度)|符元|符記|代幣|代币|令牌|憑證|凭证|词元|tokens))/i.test(ln));
     const weeklyLines = extraIdx >= 0 ? body.slice(0, extraIdx) : body;
     const extraLines = extraIdx >= 0 ? body.slice(extraIdx) : [];
     const pctFromLines = list => {
@@ -1056,6 +1095,7 @@
 
   try {
     if (mode === 'session') await readSession();
+    else if (mode === 'keepalive') await keepAliveSession();
     else if (mode === 'wake') await wakeVm();
     else if (mode === 'onetap') await runOneTap();
     else if (mode === 'profile') await readProfile();

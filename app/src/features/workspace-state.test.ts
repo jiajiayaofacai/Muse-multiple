@@ -307,4 +307,19 @@ describe('五态健康度、视频冷却与双层额度摘要', () => {
     }];
     expect(quotaRefreshTargets(state)).toEqual([{ accountId: 'g', tabId: 'gt-1' }]);
   });
+
+  it('extraStale 为 true 时在额度文本与摘要中标注缓存', () => {
+    const now = Date.now();
+    const quota = {
+      state: 'available' as const,
+      remainingPercent: 60,
+      checkedAt: now,
+      safeMessage: null,
+      extraLabel: '31B',
+      extraStale: true,
+    };
+    expect(formatQuotaDisplay(quota, now)).toBe('60% 31B(缓存)');
+    expect(quotaCardSummary(quota, now).secondary).toBe('31B(缓存)');
+    expect(formatQuotaDisplay({ ...quota, extraStale: false }, now)).toBe('60% 31B');
+  });
 });

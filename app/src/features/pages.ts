@@ -63,13 +63,14 @@ export function dashboardPage(snapshot: WorkspaceSnapshot | null, ready = true, 
 }
 
 export function settingsPage(snapshot: WorkspaceSnapshot | null, updateStatus = '正在检查更新…'): string {
-  const settings = snapshot?.settings ?? { closeBehavior: 'exit', theme: 'system', uiZoomPercent: 100, webZoomPercent: 100, autoSleepMinutes: 15, downloadDirectory: 'downloads' as const, proxy: { enabled: false, scheme: 'http', host: '', port: 0 }, quotaPollMinutes: 0 as const, isolateSameProxyKeepAlive: true, sessionKeepAliveHours: 0 as const, oneTapRenewalEnabled: false, autoApproveLevel: 0 as const, videoQuotaAutoFailover: true };
+  const settings = snapshot?.settings ?? { closeBehavior: 'exit', theme: 'system', uiZoomPercent: 100, webZoomPercent: 100, autoSleepMinutes: 15, downloadDirectory: 'downloads' as const, proxy: { enabled: false, scheme: 'http', host: '', port: 0 }, quotaPollMinutes: 0 as const, isolateSameProxyKeepAlive: true, sessionKeepAliveHours: 0 as const, oneTapRenewalEnabled: false, autoApproveLevel: 0 as const, videoQuotaAutoFailover: true, groupNotificationsEnabled: true };
   const quotaPollMinutes = settings.quotaPollMinutes ?? 0;
   const sessionKeepAliveHours = settings.sessionKeepAliveHours ?? 0;
   const autoApproveLevel = settings.autoApproveLevel ?? 0;
   const isolateSameProxyKeepAlive = settings.isolateSameProxyKeepAlive !== false;
   const oneTapRenewalEnabled = Boolean(settings.oneTapRenewalEnabled);
   const videoQuotaAutoFailover = settings.videoQuotaAutoFailover !== false;
+  const groupNotificationsEnabled = settings.groupNotificationsEnabled !== false;
   const downloadDirectory = snapshot?.settings.downloadDirectory ?? 'downloads';
   const customFolder = snapshot?.settings.customDownloadFolder;
   const cleanupPending = snapshot?.diagnostics.some(item => item.code === 'profile_cleanup_pending' && !snapshot.diagnostics.some(done => done.code === 'profile_cleanup_completed' && done.id > item.id)) ?? false;
@@ -89,6 +90,7 @@ export function settingsPage(snapshot: WorkspaceSnapshot | null, updateStatus = 
       <div class="setting-row"><div><strong>工具自动审批级别</strong><p>默认 L0 关闭；启用后仍硬拦截删除、支付、改密、登出及审批历史卡片。</p></div><select name="autoApproveLevel" aria-label="工具自动审批级别"><option value="0" ${autoApproveLevel === 0 ? 'selected' : ''}>L0 关闭</option><option value="1" ${autoApproveLevel === 1 ? 'selected' : ''}>L1 仅前台可见卡片</option><option value="2" ${autoApproveLevel === 2 ? 'selected' : ''}>L2 常规安全工具</option><option value="3" ${autoApproveLevel === 3 ? 'selected' : ''}>L3 积极（仍硬拦截高危）</option></select></div>
       <div class="setting-row"><div><strong>One-Tap 静默续期</strong><p>默认关闭；仅显式启用后在账号菜单提供手动续期入口，遇到两步验证仍转人工。</p></div><label><input type="checkbox" name="oneTapRenewalEnabled" ${oneTapRenewalEnabled ? 'checked' : ''}> 启用续期</label></div>
       <div class="setting-row"><div><strong>视频通道超限自动换号</strong><p>视频任务遇到 7 天/24h/地区限额时记录冷却并尝试切换其他可用账号（最多 3 次）。</p></div><label><input type="checkbox" name="videoQuotaAutoFailover" ${videoQuotaAutoFailover ? 'checked' : ''}> 启用自动换号</label></div>
+      <div class="setting-row"><div><strong>群聊桌面通知</strong><p>后台群有新回复或待处理审批卡、安全卡片、连接器授权时弹出脱敏桌面提醒（不含聊天原文或凭据）。</p></div><label><input type="checkbox" name="groupNotificationsEnabled" ${groupNotificationsEnabled ? 'checked' : ''}> 启用通知</label></div>
       <div class="setting-row proxy-auth-row"><div><strong>本地认证代理中继（内存）</strong><p>仅当上游 HTTP / SOCKS5 代理需要用户名和密码时填写；密码不落盘、不回显、不写入日志。</p></div><div class="proxy-controls"><input name="proxyAuthUser" aria-label="代理用户名" placeholder="用户名" autocomplete="off"><input name="proxyAuthPass" aria-label="代理密码" type="password" placeholder="密码" autocomplete="off"><button type="button" class="secondary" data-action="configure-proxy-auth" ${snapshot ? '' : 'disabled'}>应用/停止中继</button></div></div>
       <div class="setting-row"><div><strong>自动检查更新</strong><p>每次启动时检查 GitHub 正式版；不会自动下载或安装。</p><small id="update-status" class="update-status" role="status">${esc(updateStatus)}</small></div><div class="update-actions"><button type="button" class="secondary" data-action="check-updates" ${snapshot ? '' : 'disabled'}>立即检查</button><button type="button" class="text-button" data-action="open-releases" ${snapshot ? '' : 'disabled'}>查看发布页</button></div></div>
       <footer class="settings-actions"><span class="settings-save-status" role="status"></span><button class="primary" type="submit">保存设置</button></footer>

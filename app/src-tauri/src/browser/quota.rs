@@ -230,6 +230,7 @@ pub(super) fn parse_fields(state: &str, remaining: &str, code: &str) -> Option<A
         extra_balance: None,
         extra_total: None,
         quota_tier: None,
+        extra_stale: false,
         stale: false,
     })
 }
@@ -250,6 +251,7 @@ pub(super) fn checking() -> AccountQuota {
         extra_balance: None,
         extra_total: None,
         quota_tier: None,
+        extra_stale: false,
         stale: false,
     }
 }
@@ -365,6 +367,7 @@ pub(super) fn unknown(code: &str) -> AccountQuota {
         extra_balance: None,
         extra_total: None,
         quota_tier: Some("unknown"),
+        extra_stale: false,
         stale: false,
     }
 }
@@ -438,6 +441,7 @@ mod tests {
             extra_balance: None,
             extra_total: None,
             quota_tier: Some("extra"),
+            extra_stale: false,
             stale: false,
         };
         assert_eq!(
@@ -481,6 +485,7 @@ mod tests {
             extra_balance: None,
             extra_total: None,
             quota_tier: None,
+            extra_stale: false,
             stale: false,
         };
         assert_eq!(

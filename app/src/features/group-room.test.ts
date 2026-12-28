@@ -507,4 +507,153 @@ describe('createGroupRoomPage (WeChat single-stream + Option A/B + auto session 
     ]);
     room.dispose();
   });
+
+  it('支持图片附件选择、预览灯箱、嵌套 OAuth 弹窗追踪与卡片通知回调', async () => {
+    const onNotice = vi.fn();
+    const onClosePopup = vi.fn().mockResolvedValue(true);
+    const sendGroupRoomMessage = vi.fn().mockResolvedValue([
+      { accountId: accounts[0].id, tabId: tabA, status: 'dispatched', message: '已触发发送' },
+    ] satisfies GroupRoomSendResult[]);
+    const observeGroupRoom = vi.fn()
+      .mockResolvedValueOnce([emptyObserve(accounts[0].id, tabA)])
+      .mockResolvedValueOnce([emptyObserve(accounts[0].id, tabA, {
+        agentCount: 1,
+        latestText: '图片已生成',
+        mediaCount: 1,
+        mediaKinds: ['image'],
+        mediaPreviews: ['data:image/png;base64,iVBORw0KGgo='],
+        interactiveCard: 'approval',
+        cardSummary: '等待确认',
+      })])
+      .mockResolvedValue([emptyObserve(accounts[0].id, tabA)]);
+
+    const snap = makeSnapshot('confirmed');
+    const p1 = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const p2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    snap.tabs.push(
+      { id: p1, accountId: accounts[0].id, openerTabId: tabA, purpose: 'normal', groupId: group.id, title: 'GitHub', displayUrl: 'https://github.com', loadState: 'ready', canGoBack: false, canGoForward: false },
+      { id: p2, accountId: accounts[0].id, openerTabId: p1, purpose: 'normal', groupId: group.id, title: 'SSO', displayUrl: 'https://accounts.google.com', loadState: 'ready', canGoBack: false, canGoForward: false },
+    );
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, { sendGroupRoomMessage, observeGroupRoom } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup,
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+      onNotice,
+    });
+    room.show(group, snap, true);
+
+    // 嵌套弹窗应定位到叶子弹窗 p2
+    room.openMemberDrawer(accounts[0].id);
+    host.querySelector<HTMLButtonElement>('[data-room-action="close-popup"]')!.click();
+    expect(onClosePopup).toHaveBeenCalledWith(accounts[0].id, p2);
+
+    // 粘贴图片附件并发送
+    const file = new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' });
+    const fileInput = host.querySelector<HTMLInputElement>('.group-file-input')!;
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll('.group-attachment-chip')).toHaveLength(1));
+
+    // 移除附件 + 拒绝非图片 + 超过 4 张上限 + 拖拽/粘贴 + 图片按钮
+    host.querySelector<HTMLButtonElement>('[data-room-action="remove-attachment"]')!.click();
+    expect(host.querySelectorAll('.group-attachment-chip')).toHaveLength(0);
+    const badFile = new File([new Uint8Array([1, 2, 3])], 'note.txt', { type: 'text/plain' });
+    const fiveFiles = [1, 2, 3, 4, 5].map(n => new File([new Uint8Array([137, 80, 78, 71])], `p${n}.png`, { type: 'image/png' }));
+    const fileInput2 = host.querySelector<HTMLInputElement>('.group-file-input')!;
+    Object.defineProperty(fileInput2, 'files', { configurable: true, value: [badFile, ...fiveFiles] });
+    fileInput2.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll('.group-attachment-chip')).toHaveLength(4));
+    expect(host.querySelector('.group-dispatch-bar')?.textContent).toContain('最多发送 4 张');
+
+    // 移除 3 张留 1 张再测试无文字纯图记录共享上下文
+    host.querySelector<HTMLButtonElement>('[data-room-action="remove-attachment"][data-index="3"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="remove-attachment"][data-index="2"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="remove-attachment"][data-index="1"]')!.click();
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    expect(host.querySelector('.wechat-timeline')?.textContent).toContain('[图片 × 1]');
+
+    // 粘贴图片 + @发送并触发卡片与回复通知
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: { files: File[] } };
+    pasteEvent.clipboardData = { files: [file] };
+    const ta2 = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta2.dispatchEvent(pasteEvent);
+    await vi.waitFor(() => expect(host.querySelectorAll('.group-attachment-chip')).toHaveLength(1));
+    const ta3 = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta3.value = '@千问 看图';
+    ta3.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1));
+    expect(sendGroupRoomMessage.mock.calls[0][3]).toHaveLength(1);
+    expect(sendGroupRoomMessage.mock.calls[0][3][0].mimeType).toBe('image/png');
+
+    // 轮询回流缩略图与卡片通知，并打开/保存/ESC关闭灯箱
+    await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({ kind: 'card', groupId: group.id })));
+    const thumb = host.querySelector<HTMLButtonElement>('[data-room-action="preview-media"]');
+    if (thumb) {
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      thumb.click();
+      expect(host.querySelector('.group-lightbox')).not.toBeNull();
+      host.querySelector<HTMLButtonElement>('[data-room-action="save-lightbox"]')!.click();
+      expect(clickSpy).toHaveBeenCalled();
+      clickSpy.mockRestore();
+      host.querySelector('.group-lightbox')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(host.querySelector('.group-lightbox')).toBeNull();
+    }
+    // 拖拽文件覆盖
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as Event & { dataTransfer: { files: File[] } };
+    dropEvent.dataTransfer = { files: [file] };
+    host.querySelector('.group-composer')!.dispatchEvent(dropEvent);
+    await vi.waitFor(() => expect(host.querySelectorAll('.group-attachment-chip')).toHaveLength(1));
+    room.dispose();
+  });
+
+  it('群聊成员回复稳定完成时触发 reply 类型 onNotice 并覆盖 attachment_rejected 状态', async () => {
+    const onNotice = vi.fn();
+    const sendGroupRoomMessage = vi.fn()
+      .mockResolvedValueOnce([{ accountId: accounts[0].id, tabId: tabA, status: 'dispatched', message: '已触发发送' }])
+      .mockResolvedValueOnce([{ accountId: accounts[0].id, tabId: tabA, status: 'attachment_rejected', message: '格式不支持' }]);
+    const replyObs = emptyObserve(accounts[0].id, tabA, { agentCount: 1, latestText: '已处理完毕', generating: false });
+    const observeGroupRoom = vi.fn()
+      .mockResolvedValueOnce([emptyObserve(accounts[0].id, tabA)])
+      .mockResolvedValue([replyObs]);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, { sendGroupRoomMessage, observeGroupRoom } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+      onNotice,
+    });
+    room.show(group, makeSnapshot('confirmed'), true);
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '@千问 报告状态';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({ kind: 'reply', groupId: group.id })), { timeout: 6000 });
+
+    const ta2 = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta2.value = '@千问 第二次';
+    ta2.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.wechat-timeline')?.textContent).toContain('格式不支持'));
+    room.dispose();
+  });
 });

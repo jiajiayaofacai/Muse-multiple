@@ -54,6 +54,7 @@ export interface AccountQuotaDto {
   extraLabel?: string | null;
   extraBalance?: number | null;
   extraTotal?: number | null;
+  extraStale?: boolean;
   quotaTier?: QuotaTierDto | null;
   stale?: boolean;
 }
@@ -112,6 +113,7 @@ export interface SettingsDto {
   oneTapRenewalEnabled?: boolean;
   autoApproveLevel?: AutoApproveLevelDto;
   videoQuotaAutoFailover?: boolean;
+  groupNotificationsEnabled?: boolean;
 }
 
 export interface DiagnosticDto {
@@ -179,6 +181,7 @@ export type WorkspaceAction =
   | { type: 'activateTab' | 'closeTab' | 'back' | 'forward' | 'reload' | 'stop'; accountId: string; tabId: string }
   | { type: 'navigate'; accountId: string; tabId: string; url: string }
   | { type: 'checkAccountSession'; accountId: string; tabId: string }
+  | { type: 'keepAliveSession'; accountId: string; tabId: string }
   | { type: 'detectAccountProfile'; accountId: string; tabId: string }
   | { type: 'syncMuseProfile'; accountId: string; tabId: string }
   | { type: 'refreshQuota'; accountId: string; tabId: string }

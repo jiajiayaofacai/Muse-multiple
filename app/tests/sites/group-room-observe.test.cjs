@@ -21,6 +21,7 @@ function setupPage(t, { pathname = '/thread/abc_1', html = '', search = '', hash
     top: null,
     location: { origin: 'https://muse.ai', pathname, search, hash },
     document: doc,
+    URL,
     Date,
     Number,
   };
@@ -92,4 +93,35 @@ test('group-room-observe fails closed on invalid route, query string, or incompl
     assert.equal(res.ready, false);
     assert.equal(res.latestText, '');
   }
+});
+
+test('group-room-observe captures bounded same-origin blob thumbnails and ignores untrusted origins', t => {
+  const ctx = setupPage(t, {
+    html: `<main>
+      <div class="hatch-agent-bubble-bg">
+        <p>给你生成好了</p>
+        <div data-testid="hatch-chat-attachment-presentation-image"><img id="good-img" src="blob:https://muse.ai/1111"></div>
+        <div data-testid="hatch-chat-attachment-presentation-image"><img id="bad-img" src="https://evil.example.test/x.png"></div>
+      </div>
+    </main>`,
+  });
+  for (const img of ctx.doc.querySelectorAll('img')) {
+    Object.defineProperty(img, 'complete', { value: true });
+    Object.defineProperty(img, 'naturalWidth', { value: 640 });
+    Object.defineProperty(img, 'naturalHeight', { value: 320 });
+    Object.defineProperty(img, 'currentSrc', { value: img.getAttribute('src') });
+  }
+  const origCreate = ctx.doc.createElement.bind(ctx.doc);
+  ctx.doc.createElement = tag => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = () => ({ drawImage() {} });
+      el.toDataURL = type => type === 'image/jpeg' ? 'data:image/jpeg;base64,AAAA' : 'data:image/png;base64,AAAA';
+    }
+    return el;
+  };
+  const res = ctx.run();
+  assert.equal(res.ready, true);
+  assert.equal(res.mediaCount, 2);
+  assert.deepEqual(res.mediaPreviews, ['data:image/jpeg;base64,AAAA']);
 });

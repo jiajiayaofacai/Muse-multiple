@@ -104,6 +104,8 @@ pub struct AccountQuota {
     pub extra_total: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota_tier: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra_stale: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
 }
@@ -163,6 +165,7 @@ impl AccountQuota {
             extra_balance: summary.extra_balance,
             extra_total: summary.extra_total,
             quota_tier,
+            extra_stale: false,
             stale: true,
         }
     }
@@ -296,6 +299,8 @@ pub struct Settings {
     pub auto_approve_level: u8,
     #[serde(default = "default_true")]
     pub video_quota_auto_failover: bool,
+    #[serde(default = "default_true")]
+    pub group_notifications_enabled: bool,
 }
 
 impl Default for Settings {
@@ -315,6 +320,7 @@ impl Default for Settings {
             one_tap_renewal_enabled: false,
             auto_approve_level: 0,
             video_quota_auto_failover: true,
+            group_notifications_enabled: true,
         }
     }
 }
@@ -470,6 +476,10 @@ pub enum Action {
         kind: ProjectLink,
     },
     CheckAccountSession {
+        account_id: String,
+        tab_id: String,
+    },
+    KeepAliveSession {
         account_id: String,
         tab_id: String,
     },

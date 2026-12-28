@@ -45,6 +45,8 @@ function setupPage(t, { pathname = '/thread/new', html = '', mountSendAfterInput
     Event: dom.Event,
     location: { origin: 'https://muse.ai', pathname, search, hash },
     document: doc,
+    atob,
+    Uint8Array,
     Date,
     Number,
   };
@@ -106,4 +108,44 @@ test('group-room-send rejects invalid routes, query strings, and wrong nonce', t
   assert.equal(okCtx.run({ nonce: 'good', prompt: 'hi', expiresAt: Date.now() + 5000 }), 'prepared');
   assert.equal(okCtx.win.__museGroupRoomPoll('wrong'), 'not_ready');
   assert.equal(okCtx.getClicks(), 0);
+});
+
+test('group-room-send injects image attachments via DataTransfer and detects ATTACH_REJECT_RE', t => {
+  const ctx = setupPage(t, {
+    html: '<main><div><input type="file" multiple><textarea></textarea><button data-testid="hatch-composer-send-button">发送</button></div></main>',
+  });
+  let receivedCount = 0;
+  const input = ctx.doc.querySelector('input[type="file"]');
+  Object.defineProperty(input, 'files', {
+    configurable: true,
+    get() { return this._files || []; },
+    set(val) { this._files = val; receivedCount = val ? val.length : 0; },
+  });
+  ctx.win.DataTransfer = class {
+    constructor() { this.files = []; this.items = { add: f => this.files.push(f) }; }
+  };
+  ctx.win.File = class {
+    constructor(parts, name, opts) { this.parts = parts; this.name = name; this.type = opts?.type || ''; }
+  };
+  assert.equal(ctx.run({
+    nonce: 'img-only',
+    prompt: '',
+    expiresAt: Date.now() + 5000,
+    attachments: [{ name: 'pic.png', mimeType: 'image/png', dataUrl: '', base64: 'iVBORw0KGgo=' }],
+  }), 'prepared');
+  assert.equal(receivedCount, 1);
+  assert.equal(ctx.win.__museGroupRoomPoll('img-only'), 'dispatched');
+  assert.equal(ctx.getClicks(), 1);
+
+  const rejectCtx = setupPage(t, {
+    html: '<main><div><input type="file"><textarea></textarea><div role="alert">文件过大，超出大小限制</div></div></main>',
+  });
+  rejectCtx.win.DataTransfer = ctx.win.DataTransfer;
+  rejectCtx.win.File = ctx.win.File;
+  assert.equal(rejectCtx.run({
+    nonce: 'img-bad',
+    prompt: '',
+    expiresAt: Date.now() + 5000,
+    attachments: [{ name: 'big.png', mimeType: 'image/png', base64: 'iVBORw0KGgo=' }],
+  }), 'attachment_rejected');
 });
