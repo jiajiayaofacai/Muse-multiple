@@ -1,12 +1,12 @@
 ---
 type: execution-plan
-status: v0.3.0-released-on-main-partial-real-acceptance-remaining
-context: Windows Muse workspace; current release v0.3.0 (main@70106bd, source e79db66); historical gates and real acceptance recorded separately
+status: v0.4.0-released-on-main-v050-p0-v060-p1-planned
+context: Windows Muse workspace; current release v0.4.0 (main@dc36fa7, PR #13); v0.5.0 P0 and v0.6.0 P1 plans written
 ---
 
 # Muse-multiple 正式应用执行计划
 
-状态（2026-12-26）：**`v0.3.0`**（版本号源码 `e79db66`，合并提交 `main@70106bd`，标签 `v0.3.0`）已推送到 GitHub，详见文末第 20 节与[`v0.3.0` 综合验证报告](verifications/probe-creative-v2.md)。下方 2026-12-14 及更早段落按历史保留。
+状态（2026-12-28）：**`v0.4.0`**（PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`，合并提交 `main@dc36fa7`，标签 `v0.4.0`）已发布到 GitHub Releases，详见文末第 21 节。下一阶段规划见第 22 节与 [`v0.5.0`（P0）开发计划](plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md)、[`v0.6.0`（P1）规划方案](plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)。下方 2026-12-26 及更早段落按历史保留。
 
 历史状态（2026-12-14）：`25e3f54` 已恢复 Windows 同资料再次启动唤醒，并已推送回读。此前 `b78df9a` 的账号行纯值显示、完整邮箱换行和多WebView托盘恢复均保留；UUID、Profile路径和账号资料未改。唤醒只恢复仍在运行的窗口与内存页面，不提取或重放Cookie/token。完整退出后真实Muse会话是否仍有效，仍待用户在原页确认。
 
@@ -156,7 +156,7 @@ Pop-Location
 
 ## 9. Git提交与远程同步
 
-公开仓库：`https://github.com/jiajiayaofacai/Muse-multiple`；当前正式版基线为 `main@70106bd`（标签 `v0.3.0`，旧功能分支与旧隔离工作树已清理）。后续开发从 `main` 新建功能分支并经 PR 合入；历史 `feat/local-completion` / `feat/m0-desktop` / `chore/project-bootstrap` 均为已完成或归档阶段。
+公开仓库：`https://github.com/jiajiayaofacai/Muse-multiple`；当前正式版基线为 `main@dc36fa7`（标签 `v0.4.0`，旧功能分支与临时构建目录已清理）。后续开发从 `main` 新建功能分支并经 PR 合入；历史 `feat/native-group-chat-room` / `feat/local-completion` / `feat/m0-desktop` / `chore/project-bootstrap` 均为已完成或归档阶段。
 
 1. 每轮明确范围改动结束：收敛子代理、检查diff和暂存清单、扫描敏感信息、运行相关检查。
 2. 使用Conventional Commits提交，立即 `git push -u origin <当前功能分支>`；这就是“每次改动完成同步”，不是等整个项目完成才推送。
@@ -364,3 +364,16 @@ Git历史确认 `04f0abf` 曾实现 `single_instance::claim/listen`：第二个�
 - **门禁与真实账号实测**：详见 [`specs/verifications/probe-creative-v2.md`](verifications/probe-creative-v2.md)——前端 `390` Vitest（`86.9%` / `80.4%`）、`84` 站点、`10` Edge、Rust `137` 测试全通过；6 个真实账号轮换探测（6/6 会话有效、6/6 双层额度可读、5/6 资料可用）、`#2↔#6` 切换隔离、生图/多参考/视频生成及 `#5`/`#1` 历史图片跨进程只读恢复通过。
 - **本地交付包（`app/src-tauri/target/release/0.3.0/`，均 `NotSigned`）**：便携版 `muse-multiple.exe`（`14,470,656` B）、NSIS `Muse-multiple_0.3.0_x64-setup.exe`（`3,681,976` B）、MSI `Muse-multiple_0.3.0_x64_en-US.msi`（`5,210,112` B，COM 只读核验通过）。
 - **剩余边界与待验收**：历史视频只读恢复因惰性占位 `[data-hatch-video-wrapper]` 在严格零点击红线下维持 fail-closed；真实会话过期重登、真实代理出口、`.musecred` 物理双设备迁移、MSI/NSIS 实机安装升级与代码签名尚未验收；进程退出后任务执行与完整跨设备 Profile 登录态迁移未实现；外部供应商/A2A 按用户决定暂缓。
+
+## 21. v0.4.0 交付与验证（2026-12-27）
+
+- **交付基线**：`feat/native-group-chat-room`（功能 `754caa5`、版本 `b9c24f8`）经 PR #13 合入 `main@dc36fa7`，推送标签 `v0.4.0` 与 GitHub Release 资产；本地已清理旧 `0.3.2` 产物与临时 scratch 目录，仅保留 `main` 与 `0.4.0/`。
+- **核心新增能力**：详见 [`specs/plans/PLAN-2026-12-27-native-group-chat-room.md`](plans/PLAN-2026-12-27-native-group-chat-room.md)——微信群式单流群聊（共享上下文、`@成员`/`@全体` 并发触发并保留 `@` 前缀、`@` 弹窗「加粗名称 + 普通账号」、右侧滑出原生 WebView2 抽屉承接审批卡/安全卡片/连接器 OAuth）、「新增账号」移至「对话」栏与「新建分组」并排、仪表盘批量巡检与刷新全部额度多账号并行派发（定时巡检跨代理并发、同代理 `1.2s` 错峰）、三点菜单合并「探测账号」（含停止态自动唤醒 VM）、修复 `account-probe.js` 误把「虚拟形象」探测为名称的问题，以及修复群聊自动会话检查与单视图 `opened` 隔离缺陷。
+- **自动化门禁**：前端 `typecheck`/`lint`/`build`、**411 Vitest**（30 文件，语句 `86.9%` / 分支 `80.41%` / 函数 `89.09%` / 行 `92.54%`）、**96 站点**、Windows WebView2 隔离探针 `native-group-room-probe.cjs` **8/8 PASS**、Rust `fmt`/`clippy --locked`/**142 测试**通过。
+- **正式交付包（`app/src-tauri/target/release/0.4.0/`，均 `NotSigned`）**：便携版 `muse-multiple.exe`（`14,849,536` B）、NSIS `Muse-multiple_0.4.0_x64-setup.exe`（`3,756,433` B）、MSI `Muse-multiple_0.4.0_x64_en-US.msi`（`5,312,512` B，COM 只读核验通过）及 `SHA256SUMS.txt`（`287` B）。尚未执行实机安装升级验收。
+
+## 22. v0.5.0（P0）与 v0.6.0（P1）后续规划（2026-12-28，待批准实施）
+
+- **`v0.5.0`（P0 范围，详见 [`PLAN-2026-12-28-v050-group-chat-2-and-hardening.md`](plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md)）**：群聊系统桌面通知与未读角标、群聊发图（最多 4 张，复用 7 MiB 预压缩）与时间线缩略图直览/保存、连接器 OAuth 授权白名单与回归加固、以及 6h `POST /api/auth/check` 保活与额外词元额度读数防抖。
+- **`v0.6.0`（P1 范围，详见 [`PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md`](plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)）**：侧栏极简折叠模式（Slim Rail）与头像额度环、仪表盘「一键账号体检」+ 代理真实出口测速与 Windows `:80`/TUN 边界诊断、以及群聊历史迁入 Rust 本机持久化 + 关键词搜索 / Markdown 导出 / 非敏感迁移集成。
+- **P2 备选（暂不排期）**：WebDAV 加密备份同步、历史视频惰性占位点击恢复策略拍板、代码签名与 MSI/NSIS 安装升级自动化验收。

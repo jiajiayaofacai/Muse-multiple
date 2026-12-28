@@ -10,17 +10,18 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 如果账号列表为空，先检查是否误开了 scratch 测试窗口、不同版本或不同 Windows 用户；不要通过复制 Profile、清理目录或重新创建同名账号来猜测恢复。显示名相同不等于 UUID 相同。
 
-## 0.3.0 正式版本（2026-12-26）
+## 0.4.0 正式版本（2026-12-27）
 
-基于干净提交 `e79db66`（已合入 `main@70106bd`，标签 `v0.3.0`）在独立 scratch 目录完成 Release 构建与打包，可通过 [GitHub Releases](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.3.0) 获取：
+基于干净标签 `v0.4.0`（`main@dc36fa7`，PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`）在独立 scratch 目录完成 Release 构建与打包，可通过 [GitHub Releases](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.4.0) 获取：
 
 | 文件 | 类型 | 大小（字节） | 签名状态 | SHA-256 |
 | --- | --- | ---: | --- | --- |
-| `muse-multiple.exe` | 独立便携版 EXE（`ProductVersion=0.3.0`） | `14,470,656` | `NotSigned` | `5C572EB62CF68EE40EFC5A122F5115083426792FC6453DD5A4BE60EEBFC3772E` |
-| `Muse-multiple_0.3.0_x64-setup.exe` | NSIS 安装版 EXE（`ProductVersion=0.3.0`） | `3,681,976` | `NotSigned` | `E35C884BD541316509E5352E460F408EDEC01BE6AB02F05F2C551941B639BBDE` |
-| `Muse-multiple_0.3.0_x64_en-US.msi` | Windows Installer MSI | `5,210,112` | `NotSigned` | `B58794ED8CD91D49E383C2D90BF314E74C3C1ABACCA9DFC4F0D08F95A8238839` |
+| `muse-multiple.exe` | 独立便携版 EXE（`ProductVersion=0.4.0`） | `14,849,536` | `NotSigned` | `8B3C921CAD64414111F715140FE8665F92EDF1E5BBBEE58A2390BD76539963B0` |
+| `Muse-multiple_0.4.0_x64-setup.exe` | NSIS 安装版 EXE（`ProductVersion=0.4.0`） | `3,756,433` | `NotSigned` | `EFBACAAFCCA4585362A9712C8EE87BCA099251A337A875F7786526AA181CF1F9` |
+| `Muse-multiple_0.4.0_x64_en-US.msi` | Windows Installer MSI | `5,312,512` | `NotSigned` | `B7DFEC24111835C10E922B758DE6B1E8A3C6A85D4F429DF84C88BC2B321E010D` |
+| `SHA256SUMS.txt` | 校验清单 | `287` | — | `75651D8B31B6A2D867669D56B636DC6FD7520B30607EF88DE63A901DEF2659C5` |
 
-MSI 已通过 Windows Installer COM 只读核验：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.3.0`、`File=muse-multiple.exe (14470656 B)`、`Media=#app.cab`。三份产物均未签名、尚未执行实机安装升级验收。完整验证数据见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；历史 `0.2.0` 验证记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
+MSI 已通过 Windows Installer COM 只读核验：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.4.0`、`File=muse-multiple.exe (14849536 B)`、`Media=#app.cab`。三份产物均未签名、尚未执行实机安装升级验收。历史 `0.3.0` 综合验证数据见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；`0.2.0` 记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
 
 ## 开发启动（仅隔离测试）
 
@@ -73,7 +74,7 @@ npm.cmd run tauri -- build --ci --bundles msi,nsis -- --locked -j 2
 Pop-Location
 ```
 
-仅从已核对的干净提交在独立 scratch `CARGO_TARGET_DIR` 构建，并用 Windows Installer COM 只读核对 MSI 版本、`File` 表与 `#app.cab` 及副本 SHA-256；不要覆盖日常运行程序或未经确认自动安装。`v0.3.0` 的 MSI 与 NSIS Setup EXE 均已构建并完成只读核验（未签名、未实机安装升级验收）。
+仅从已核对的干净提交在独立 scratch `CARGO_TARGET_DIR` 构建，并用 Windows Installer COM 只读核对 MSI 版本、`File` 表与 `#app.cab` 及副本 SHA-256；不要覆盖日常运行程序或未经确认自动安装。`v0.4.0` 的 MSI 与 NSIS Setup EXE 均已构建并完成只读核验（未签名、未实机安装升级验收）。
 
 ## 当前功能
 
@@ -128,6 +129,9 @@ Pop-Location
 
 **UI 视觉统一**：共用亮/暗主题 token，覆盖卡片、表单、按钮、状态和两类弹窗。`ui-theme.test.cjs` 检查 9 个模块；`ui-routes.test.cjs` 操作生产构建的实际页面，验证对比度、内部窄屏溢出、焦点、取消及禁用状态。它们使用模拟 IPC，不访问真实 Muse。
 
+- **微信群式单流群聊与原生抽屉（`v0.4.0`）**：共享群聊上下文，普通消息记入上下文、`@成员` / `@全体` 按需并发触发并保留 `@` 前缀；`@` 候选弹窗按「加粗名称在前、普通账号在后」展示；审批卡、安全卡片与连接器 OAuth 授权自动滑出右侧原生 WebView2 抽屉供本人直接填写；群聊标签自动触发会话检查且不污染单视图 `opened` 状态。
+- **并行巡检与精简账号菜单（`v0.4.0`）**：仪表盘批量巡检与刷新全部额度支持多账号并行派发（同账号内保持顺序，定时巡检跨代理并发、同代理 `1.2s` 错峰）；三点菜单将「同步智能体头像与名称」和「唤醒工作区 VM」合并进单一「探测账号」（`vmState === STOPPED` 时自动唤醒），并修复 `account-probe.js` 将「虚拟形象」等通用占位名误探测为账号名的问题。
+- **侧栏滚动保持与按钮布局（`v0.3.2`–`v0.4.0`）**：点击底部账号、收到快照或折叠分组时保持侧栏滚动位置；「新增账号」移至左侧「对话」栏，与「新建分组」并排展示。
 - **Chrome 书签式侧栏账号排序与分组（`v0.3.0`）**：支持 Pointer Events 自由拖拽排序（5px 防误触阈值、`Escape` 取消、`Alt + ↑/↓` 键盘排序，无置顶硬墙、跨边界自动切换 `pinned`）；支持文件夹式分组（未分组账号直接留在顶层，新建空文件夹、折叠/展开、重命名、上下移序、非破坏性解散、菜单“移至分组…”及跨文件夹拖入/拖出）。空文件夹、显示顺序与折叠态保存于本机 `localStorage`；账号 `groupName`/`pinned`/`sortOrder` 原子持久化在 Rust `accounts.json`，不改变稳定 UUID 与登录资料。
 - **探测增强、巡检与凭据/代理中继（`v0.3.0`）**：三路额度读取与双层额度卡（周额+重置日+附加词元 `xxxB`）、五态健康指示点、1.2s 错峰定时巡检与低频保活、休眠组、视频独立冷却（7d/24h/地区）、`.musecred` 口令加密凭证导入导出（PBKDF2 + AES-256-GCM）、带账密本地代理中继与 407 诊断。
 - **快捷创意台与无限画布 v2（`v0.3.0`）**：支持 Muse Video 2 / Image 2（4–30s、多参考图/视频/音频、冷却自动换号、快速失败检测、任务取消、7 MiB 大图预压缩、灵感模板与镜头简报）；无限画布支持 `v1→v2` 无损迁移、多画布、Select `V`/Hand `H`、光标中心缩放、Shift 多选、内联编辑、SVG 小地图、50 步 Undo/Redo 与 DAG 上游聚合。
@@ -136,7 +140,7 @@ Pop-Location
 
 ## 合成站点与统一验证
 
-当前正式版基线 `v0.3.0`（`main@70106bd`，源码 `e79db66`）：前端 `typecheck`/`lint`/`build`、**390 Vitest**（语句 `86.9%`、分支 `80.4%`）、**84 站点**（含 `creative-recovery.test.cjs` 24 项）、Edge E2E（`ui-theme` + `ui-routes`）**10/10** 通过；Rust `fmt`/`clippy --locked`/**137 测试**（沙盒内 136 + 沙盒外 `downloads` 1）通过。真机 6 账号轮换实测与 `0.3.0` 三份安装包详情见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)。
+当前正式版基线 `v0.4.0`（`main@dc36fa7`，PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`）：前端 `typecheck`/`lint`/`build`、**411 Vitest**（30 文件，语句 `86.9%`、分支 `80.41%`、函数 `89.09%`、行 `92.54%`）、**96 站点**（含 `group-room-observe.test.cjs` 4 项、`group-room-send.test.cjs` 5 项与「虚拟形象」占位名过滤回归）、Rust `fmt`/`clippy --locked`/**142 测试**、以及 Windows WebView2 隔离探针 `native-group-room-probe.cjs` **8/8** 通过。历史 `0.3.0` 真机 6 账号轮换实测详情见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；后续规划见 [`v0.5.0` P0 开发计划](../specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md) 与 [`v0.6.0` P1 规划方案](../specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)。
 
 下面命令在仓库根目录执行。先构建再运行生产路由 Edge 测试；Windows Debug、原生探针、真实 Muse 和安装升级须分别记录，不能因命令列在这里就称其本轮通过。
 ```powershell
@@ -166,5 +170,5 @@ Pop-Location
 
 - Windows 是首发验证平台；macOS/Linux 尚未验证。
 - 窗口托盘、关闭策略、休眠、删除恢复及固定外链的实际桌面行为需在统一验收中验证。
-- `v0.3.0`（`e79db66`）的便携版 `muse-multiple.exe`、NSIS 安装版 `Muse-multiple_0.3.0_x64-setup.exe` 与 MSI 安装包 `Muse-multiple_0.3.0_x64_en-US.msi` 均已完成 MSI 只读 COM 核验与 SHA-256 校验，均未签名且尚未执行实机安装升级验收。
+- `v0.4.0`（`dc36fa7`）的便携版 `muse-multiple.exe`、NSIS 安装版 `Muse-multiple_0.4.0_x64-setup.exe` 与 MSI 安装包 `Muse-multiple_0.4.0_x64_en-US.msi` 均已完成 MSI 只读 COM 核验与 SHA-256 校验，均未签名且尚未执行实机安装升级验收。
 - 四个 Windows 同窗连接器依赖的固定版本本地 Cargo 补丁、许可证、来源哈希和回滚方式见 [vendor 维护说明](src-tauri/vendor/README.md)。
