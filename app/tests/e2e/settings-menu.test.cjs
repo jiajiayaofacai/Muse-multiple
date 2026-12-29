@@ -66,7 +66,7 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await expect(activeAccountRow).not.toHaveAttribute('title', /当前|后台/);
   const accountMenuButton = page.getByRole('button', { name: 'A 的账号操作' });
   await expect(accountMenuButton.locator('svg circle')).toHaveCount(3);
-  await page.locator('.top-actions [data-action="dashboard"]').click();
+  await page.locator('.app-dock [data-action="dashboard"]').click();
   await expect(page.locator('.overview-table')).toContainText('登录状态未检查');
   await expect(page.locator('body')).not.toContainText(/参考接口|非官方/);
   const museGear = page.getByRole('button', { name: 'A 的账号操作' });
@@ -114,7 +114,7 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await menu.getByRole('menuitem', { name: '删除此账号' }).click(); // Auto-dismiss confirmation.
   assert.deepEqual(await page.evaluate(() => window.testActions), [{ type: 'activateAccount', accountId: 'A' }, { type: 'checkAccountSession', accountId: 'A', tabId: 'tab-a' }, { type: 'detectAccountProfile', accountId: 'A', tabId: 'tab-a' }, { type: 'refreshQuota', accountId: 'A', tabId: 'tab-a' }]);
   await gear.click();
-  await page.locator('.sidebar [data-action="settings"]').click();
+  await page.locator('.app-dock [data-action="settings"]').click();
   await expect(menu).toBeHidden();
   const status = page.locator('#update-status');
   await expect(status).toContainText('未找到公开的正式版本');

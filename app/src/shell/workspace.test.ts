@@ -169,6 +169,7 @@ async function settle() {
 let root: HTMLElement;
 let disposers: Array<() => void> = [];
 beforeEach(() => {
+  localStorage.removeItem('muse-multiple:sidebar-compact');
   runtime.available = false;
   runtime.snapshot = null;
   runtime.receive = null;
@@ -225,11 +226,11 @@ describe('工作台壳状态与路由', () => {
   it('浏览器模式显示空壳、可切换本地页和控制台，原生操作保持禁用', async () => {
     await mount(false);
     expect(root.querySelector('.connection-banner')?.textContent).toContain('未连接原生运行时');
-    expect(root.querySelector('.page-view h1')?.textContent).toBe('首页');
-    click(root, '.top-actions [data-action="dashboard"]');
+    expect(root.querySelector('.page-view h1')?.textContent).toBe('工作空间');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('仪表盘');
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     expect(root.querySelector<HTMLElement>('.console')?.hidden).toBe(false);
     click(root, '.console [data-action="console"]');
     expect(root.querySelector<HTMLElement>('.console')?.hidden).toBe(true);
@@ -242,24 +243,24 @@ describe('工作台壳状态与路由', () => {
 
   it('原生快照冷启动仍进首页，账号切换后仅展示当前账号标签', async () => {
     await mount(true);
-    expect(root.querySelector('.page-view h1')?.textContent).toBe('首页');
+    expect(root.querySelector('.page-view h1')?.textContent).toBe('工作空间');
     expect(root.querySelectorAll('.account-row')).toHaveLength(2);
     click(root, '.account-row[data-id="a"]');
     await settle();
     expect(runtime.actions[0]).toEqual({ type: 'activateAccount', accountId: 'a' });
     expect(root.querySelector<HTMLElement>('.browser-view')?.hidden).toBe(false);
     expect(root.querySelector('.slot-placeholder')?.textContent).toContain('这里还没有网页标签');
-    click(root, '.brand[data-action="home"]');
+    click(root, '.dock-brand[data-action="home"]');
     await settle();
-    expect(root.querySelector('.page-view h1')?.textContent).toBe('首页');
+    expect(root.querySelector('.page-view h1')?.textContent).toBe('工作空间');
     runtime.receive?.({ ...runtime.snapshot!, revision: 10, accounts: runtime.snapshot!.accounts.filter(account => account.id !== 'a') });
-    expect(root.querySelector('.page-view h1')?.textContent).toBe('首页');
+    expect(root.querySelector('.page-view h1')?.textContent).toBe('工作空间');
     expect(root.querySelector('.account-row[data-id="a"]')).toBeNull();
   });
 
   it('记录用户触发的界面操作而不带入操作值', async () => {
     await mount(true);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     expect(runtime.auditEvents).toEqual([{ action: 'ui:dashboard', outcome: 'requested' }]);
   });
@@ -267,7 +268,7 @@ describe('工作台壳状态与路由', () => {
   it('控制台隐藏仅影响当前显示；明确删除才清除持久日志并保留删除记录', async () => {
     runtime.auditSnapshot.records = [{ sequence: 1, timestamp: Date.now(), action: 'workspace:open-muse', outcome: 'succeeded' }];
     await mount(true);
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     await settle();
     expect(root.querySelector('.logs')?.textContent).toContain('workspace:open-muse');
     click(root, '.console [data-action="clear-console"]');
@@ -312,7 +313,7 @@ describe('工作台操作与输入校验', () => {
 
   it('设置页拒绝无效代理，保存有效设置并显示完成反馈', async () => {
     await mount(true);
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     const form = root.querySelector<HTMLFormElement>('.settings-form')!;
     (form.elements.namedItem('proxyEnabled') as HTMLInputElement).checked = true;
@@ -365,7 +366,7 @@ describe('工作台操作与输入校验', () => {
       { id: 2, timestamp: 2, level: 'error', accountId: null, code: 'error_event', safeMessage: 'error' },
     ] };
     runtime.receive?.(runtime.snapshot);
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     const filter = root.querySelector<HTMLSelectElement>('.console select')!;
     filter.value = 'error';
     filter.dispatchEvent(new Event('change', { bubbles: true }));
@@ -373,7 +374,7 @@ describe('工作台操作与输入校验', () => {
     expect(root.querySelector('.logs')?.textContent).not.toContain('info_event');
     click(root, '.console [data-action="clear-console"]');
     expect(root.querySelector('.logs')?.textContent).toContain('暂无符合条件');
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     click(root, '.settings-page [data-action="check-updates"]');
     await settle();
@@ -508,6 +509,21 @@ describe('工作台活动标签与账号菜单', () => {
     expect(root.querySelector('.account-search')).not.toBeNull();
   });
 
+  it('极简侧栏偏好写入 localStorage 并在重新挂载后恢复，同时渲染头像额度环', async () => {
+    await mount(true);
+    expect(root.querySelector('.avatar-quota-ring')).not.toBeNull();
+    click(root, '.sidebar [data-action="collapse-sidebar"]');
+    expect(localStorage.getItem('muse-multiple:sidebar-compact')).toBe('1');
+    for (const dispose of disposers) dispose();
+    disposers = [];
+    root.replaceChildren();
+    await mount(true);
+    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(true);
+    expect(root.querySelector('.collapse-button')?.getAttribute('aria-expanded')).toBe('false');
+    click(root, '.sidebar [data-action="collapse-sidebar"]');
+    expect(localStorage.getItem('muse-multiple:sidebar-compact')).toBe('0');
+  });
+
   it('旧 QQ 邮箱完整显示一次，切换只使用原 UUID 且不修改邮箱', async () => {
     await mount(true);
     const email = 'legacy-qq-fixture-012345678901234567890@qq.com';
@@ -539,7 +555,7 @@ describe('工作台活动标签与账号菜单', () => {
     runtime.snapshot = snapshot;
     runtime.delayQuotaResults = true;
     runtime.receive?.(snapshot);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     click(root, '[data-action="refresh-all-quotas"]');
     await vi.waitFor(() => {
@@ -564,7 +580,7 @@ describe('工作台活动标签与账号菜单', () => {
     ];
     runtime.snapshot = snapshot;
     runtime.receive?.(snapshot);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     runtime.failActions = ['refreshQuota'];
     click(root, '[data-action="refresh-all-quotas"]');
@@ -635,7 +651,7 @@ describe('工作台活动标签与账号菜单', () => {
     search.value = 'LOCAL-A';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect([...root.querySelectorAll<HTMLElement>('.account-row')].map(item => item.dataset.id)).toEqual(['a']);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     const [target, other] = root.querySelectorAll('.overview-account');
     expect(target.textContent).toContain('智能体甲');
@@ -701,14 +717,14 @@ describe('工作台错误与确认分支', () => {
   it('invalid_layout 写入控制台；普通布局错误显示横幅', async () => {
     await mount(true);
     runtime.layoutError = { code: 'invalid_layout' };
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     expect(root.querySelector<HTMLElement>('.error-banner')?.hidden).toBe(true);
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     expect(root.querySelector('.logs')?.textContent).toContain('layout_rejected');
 
     runtime.layoutError = { safeMessage: '一般布局错误' };
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     expect(root.querySelector<HTMLElement>('.error-banner')?.hidden).toBe(false);
     expect(root.querySelector('.error-banner')?.textContent).toContain('一般布局错误');
@@ -729,14 +745,14 @@ describe('工作台错误与确认分支', () => {
 
     window.confirm = (() => true) as typeof window.confirm;
     runtime.actionError = { safeMessage: '合成管理操作失败' };
-    click(root, '.top-actions [data-action="github"]');
+    click(root, '.app-dock [data-action="github"]');
     await settle();
     expect(root.querySelector('.error-banner')?.textContent).toContain('合成管理操作失败');
 
     runtime.actionError = null;
     click(root, '.error-banner [data-action="dismiss-error"]');
     expect(root.querySelector<HTMLElement>('.error-banner')?.hidden).toBe(true);
-    click(root, '.top-actions [data-action="docs"]');
+    click(root, '.app-dock [data-action="docs"]');
     await settle();
     expect(runtime.actions.at(-1)).toEqual({ type: 'openProjectLink', kind: 'docs' });
   });
@@ -855,7 +871,7 @@ describe('工作台编辑与清理路径', () => {
     ] };
     runtime.snapshot = snapshot;
     runtime.receive?.(snapshot);
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     expect(root.querySelector('.settings-page')?.textContent).toContain('重试资料清理');
     window.confirm = (() => false) as typeof window.confirm;
@@ -871,27 +887,26 @@ describe('工作台编辑与清理路径', () => {
 });
 
 describe('创意台导航与生成流程', () => {
-  it('出现在账号列表下方，展开后分别切换图片和视频工作台', async () => {
+  it('出现在左侧 App Dock，点击进入创意台并通过顶部 Hub Tabs 切换图片和视频工作台', async () => {
     await mount(true);
-    const accountList = root.querySelector('#account-list')!;
-    const studio = root.querySelector('.creative-group')!;
-    expect(accountList.compareDocumentPosition(studio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const studio = root.querySelector('.app-dock [data-action="open-creative-hub"]')!;
+    expect(studio).not.toBeNull();
     expect(root.querySelector('.sidebar .add-nav')).toBeNull();
-    click(root, '[data-action="toggle-creative"]');
-    expect((root.querySelector<HTMLElement>('.creative-subnav'))?.hidden).toBe(false);
-    click(root, '[data-action="creative-image"]');
+    click(root, '[data-action="open-creative-hub"]');
     await settle();
+    expect((root.querySelector<HTMLElement>('.hub-tabs-bar'))?.hidden).toBe(false);
     expect(root.querySelector('.creative-page')?.getAttribute('data-creative-mode')).toBe('image');
     expect((root.querySelector<HTMLElement>('.browser-view'))?.hidden).toBe(true);
-    click(root, '[data-action="creative-video"]');
+    click(root, '.hub-tabs-bar [data-action="creative-video"]');
     await settle();
     expect(root.querySelector('.creative-page h1')?.textContent).toBe('视频工作台');
   });
 
   it('无需连接配置或指定账号即可提交图片任务并显示预览', async () => {
     await mount(true);
-    click(root, '[data-action="toggle-creative"]');
-    click(root, '[data-action="creative-image"]');
+    click(root, '[data-action="open-creative-hub"]');
+    await settle();
+    click(root, '.hub-tabs-bar [data-action="creative-image"]');
     await settle();
     expect(root.querySelector('[name="apiKey"], [name="accountId"], [name="baseUrl"]')).toBeNull();
     const form = root.querySelector<HTMLFormElement>('.creative-generate-form')!;
@@ -905,7 +920,9 @@ describe('创意台导航与生成流程', () => {
 
   it('无关快照不会替换提示词或夺走焦点', async () => {
     await mount(true);
-    click(root, '[data-action="creative-image"]');
+    click(root, '[data-action="open-creative-hub"]');
+    await settle();
+    click(root, '.hub-tabs-bar [data-action="creative-image"]');
     await settle();
     const prompt = root.querySelector<HTMLTextAreaElement>('#creative-prompt')!;
     prompt.value = '未完成的输入';
@@ -922,7 +939,12 @@ describe('创意台任务、草稿和账号池', () => {
   const get = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   const form = () => get<HTMLFormElement>('.creative-generate-form');
   const submitTask = (prompt: string) => { get<HTMLTextAreaElement>('#creative-prompt').value = prompt; submit(form()); };
-  const routeTo = async (mode: CreativeMode) => { click(root, `[data-action="creative-${mode}"]`); await Promise.resolve(); };
+  const routeTo = async (mode: CreativeMode) => {
+    click(root, '[data-action="open-creative-hub"]');
+    await Promise.resolve();
+    click(root, `.hub-tabs-bar [data-action="creative-${mode}"]`);
+    await Promise.resolve();
+  };
   const task = (mode: CreativeMode, id: string, status: CreativeTask['status']): CreativeTask => ({ mode, id, status, progress: status === 'processing' ? 35 : 0, mediaUrl: status === 'completed' ? `${service.baseUrl}/v1/media/${id}.${mode === 'image' ? 'png' : 'mp4'}` : null });
   const start = async (mode: CreativeMode) => { const dispose = await mount(true); await routeTo(mode); await settle(); return dispose; };
   function pick(file: File) {
@@ -948,10 +970,7 @@ describe('创意台任务、草稿和账号池', () => {
     get<HTMLSelectElement>('#creative-size').value = '1024x1536';
     pick(new File([new Uint8Array([137, 80, 78, 71])], 'fixture.png', { type: 'image/png' }));
     expect(get('.creative-reference-name').textContent).toContain('fixture.png');
-    click(root, '[data-action="toggle-creative"]');
-    expect(get('.creative-subnav').hidden).toBe(true);
     expect(get('.creative-page h1').textContent).toBe('图片工作台');
-    click(root, '[data-action="toggle-creative"]');
     await routeTo('video');
     expect(get<HTMLTextAreaElement>('#creative-prompt').value).toBe('');
     expect(get('.creative-reference-name').textContent).toBe('');
@@ -1101,41 +1120,48 @@ describe('创意台任务、草稿和账号池', () => {
     for (const id of [...ids, ids[0]]) { submitTask(id); await vi.advanceTimersByTimeAsync(0); }
     expect(root.querySelectorAll('.creative-task')).toHaveLength(ids.length);
     expect(get('.creative-active-count').textContent).toContain('21 项');
-    click(root, '[data-action="toggle-creative"]');
     click(root, '.account-row[data-id="a"]'); await vi.advanceTimersByTimeAsync(0);
     expect(get('.browser-view').hidden).toBe(false);
     runtime.creativeTask.mockImplementation(async (mode: CreativeMode, id: string) => task(mode, id, 'completed'));
     await vi.advanceTimersByTimeAsync(2500);
     expect(runtime.creativeTask.mock.calls).toEqual(ids.map(id => ['image', id]));
     expect(root.querySelector('.creative-page')).toBeNull();
-    click(root, '[data-action="toggle-creative"]'); await routeTo('image');
+    await routeTo('image');
     expect(root.querySelectorAll('[data-action="creative-save"]')).toHaveLength(ids.length);
     expect(get('.creative-active-count').textContent).toContain('0 项');
   });
 });
 
 describe('新增功能路由', () => {
-  it('从侧栏进入视频画布、共享知识与角色及代理池页面', async () => {
+  it('从侧栏进入视频画布、共享知识与角色及代理池页面，并记住 Hub 上次子页', async () => {
     await mount(false);
-    click(root, '[data-action="toggle-creative"]');
-    click(root, '[data-action="video-canvas"]');
+    click(root, '.app-dock [data-action="open-creative-hub"]');
+    await settle();
+    click(root, '.hub-tabs-bar [data-action="video-canvas"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('视频画布');
 
-    click(root, '.sidebar [data-action="groups"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
+    await settle();
+    click(root, '.hub-tabs-bar [data-action="groups"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('共享知识与角色');
 
-    click(root, '.sidebar [data-action="proxy-pools"]');
+    click(root, '.app-dock [data-action="proxy-pools"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('账号代理池');
+
+    click(root, '.app-dock [data-action="open-creative-hub"]');
+    await settle();
+    expect(root.querySelector('.page-view h1')?.textContent).toBe('视频画布');
   });
 });
 describe('累计本机功能导航', () => {
   it('从设备迁移切到账号再返回时重新显示空的解锁表单', async () => {
     await mount(true);
-    click(root, '.sidebar [data-action="toggle-local-tools"]');
-    click(root, '.sidebar [data-action="device-transfer"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
+    await settle();
+    click(root, '.hub-tabs-bar [data-action="device-transfer"]');
     await settle();
     const field = () => root.querySelector<HTMLInputElement>('.page-view [name="devicePassphrase"]');
     field()!.value = 'synthetic-unsent';
@@ -1143,7 +1169,7 @@ describe('累计本机功能导航', () => {
     await settle();
     expect(root.querySelector<HTMLElement>('.page-view')!.hidden).toBe(true);
     expect(field()).toBeNull();
-    click(root, '.sidebar [data-action="device-transfer"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     expect(field()?.value).toBe('');
   });
@@ -1153,8 +1179,9 @@ describe('累计本机功能导航', () => {
     runtime.taskHistory.mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [
       { id: 'old', accountId: 'b', mode: 'image', status: 'unknown', threadId: 'thread', updatedAt: 1 },
     ] });
-    click(root, '.sidebar [data-action="toggle-local-tools"]');
-    click(root, '.sidebar [data-action="task-history"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
+    await settle();
+    click(root, '.hub-tabs-bar [data-action="task-history"]');
     await settle();
     expect(root.querySelector('[data-recover-record="old"]')).not.toBeNull();
     runtime.receive!({ ...baseSnapshot(), revision: 2, accounts: baseSnapshot().accounts.slice(0, 1) });
@@ -1163,26 +1190,40 @@ describe('累计本机功能导航', () => {
     expect(runtime.taskHistory).toHaveBeenCalledOnce();
     click(root, '.account-row[data-id="a"]');
     await settle();
-    click(root, '.sidebar [data-action="task-history"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     expect(runtime.taskHistory).toHaveBeenCalledTimes(2);
   });
 
-  it('新增账号整理、任务历史、创意素材库和定时队列均可从侧栏访问', async () => {
+  it('新增账号整理、任务历史、创意素材库和定时队列均可从 Hub Tabs 访问，支持 Ctrl+K 搜索', async () => {
     await mount(false);
-    click(root, '.sidebar [data-action="toggle-local-tools"]');
-    const routes: Array<[string, string]> = [
+    click(root, '.app-dock [data-action="open-tools-hub"]');
+    await settle();
+    const toolsRoutes: Array<[string, string]> = [
       ['account-organizer', '账号整理'],
       ['task-history', '任务与下载记录'],
-      ['creative-library', '提示词与作品库'],
       ['local-queue', '本机定时队列'],
     ];
-    for (const [action, heading] of routes) {
-      click(root, `.sidebar [data-action="${action}"]`);
+    for (const [action, heading] of toolsRoutes) {
+      click(root, `.hub-tabs-bar [data-action="${action}"]`);
       await settle();
       expect(root.querySelector('.page-view h1')?.textContent).toBe(heading);
-      expect(root.querySelector(`.sidebar [data-action="${action}"]`)?.classList.contains('active')).toBe(true);
+      expect(root.querySelector(`.hub-tabs-bar [data-action="${action}"]`)?.classList.contains('active')).toBe(true);
     }
+    click(root, '.app-dock [data-action="open-creative-hub"]');
+    await settle();
+    click(root, '.hub-tabs-bar [data-action="creative-library"]');
+    await settle();
+    expect(root.querySelector('.page-view h1')?.textContent).toBe('提示词与作品库');
+    expect(root.querySelector('.hub-tabs-bar [data-action="creative-library"]')?.classList.contains('active')).toBe(true);
+  });
+
+  it('有账号时 Ctrl+K 自动展开侧栏并聚焦搜索框', async () => {
+    await mount(true);
+    click(root, '.sidebar [data-action="collapse-sidebar"]');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(false);
+    expect(document.activeElement).toBe(root.querySelector('.account-search'));
   });
 
   it('侧栏支持 Chrome 书签式新建、折叠、重命名、排序、移组、解散分组与失败回滚', async () => {
@@ -1360,7 +1401,7 @@ describe('累计本机功能导航', () => {
     ];
     runtime.snapshot = snapshot;
     runtime.receive?.(snapshot);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     click(root, '[data-action="batch-probe-accounts"]');
     await vi.waitFor(() => expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('批量巡检完成'));
@@ -1473,7 +1514,7 @@ describe('累计本机功能导航', () => {
     runtime.groups = vi.fn(async () => savedGroups);
     runtime.saveGroup = vi.fn(async (group: CollaborationGroup) => { savedGroups.push(group); return [...savedGroups]; });
     await mount(true);
-    const header = root.querySelector('.account-group .account-group-head')!;
+    const header = root.querySelector('.roster-header')!;
     expect(header.querySelector('[data-action="create-group"]')).not.toBeNull();
     expect(header.querySelector('[data-action="add-account"]')).not.toBeNull();
     expect(root.querySelector('.sidebar .add-nav')).toBeNull();
@@ -1558,4 +1599,40 @@ describe('累计本机功能导航', () => {
       vi.unstubAllGlobals();
     }
   }, 20_000);
+
+  it('仪表盘一键体检执行只读诊断汇总并支持点击跳转账号或立即探测', async () => {
+    await mount(true);
+    runtime.snapshot = {
+      ...baseSnapshot(),
+      revision: runtime.snapshot!.revision + 1,
+      tabs: [{ id: 'tab-a', accountId: 'a', openerTabId: null, purpose: 'normal', title: 'Muse', displayUrl: 'https://muse.ai/', loadState: 'ready', canGoBack: false, canGoForward: false }],
+      runtimes: [
+        { accountId: 'a', lifecycle: 'active', sessionStatus: 'reauthRequired', activeTabId: 'tab-a', protectionReasons: [] },
+        { accountId: 'b', lifecycle: 'unopened', sessionStatus: 'unknown', activeTabId: null, protectionReasons: [] },
+      ],
+    };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '[data-action="dashboard"]');
+    await vi.waitFor(() => expect(root.querySelector('[data-action="run-account-audit"]')).not.toBeNull());
+    click(root, '[data-action="run-account-audit"]');
+    await vi.waitFor(() => expect(root.querySelector('.audit-panel')).not.toBeNull());
+    expect(root.querySelector('.audit-panel')?.textContent).toContain('需要重新登录');
+    click(root, '[data-action="audit-open-account"]');
+    await settle();
+    expect(runtime.actions).toContainEqual({ type: 'activateAccount', accountId: 'a' });
+  });
+
+  it('顶部一键切换浅色 D / 深曜 B 主题即时更新 data-theme 并写入设置', async () => {
+    await mount(true);
+    const shellEl = root.querySelector<HTMLElement>('.workspace-shell')!;
+    click(root, '[data-action="switch-theme-dark"]');
+    await settle();
+    expect(shellEl.dataset.theme).toBe('dark');
+    expect(root.querySelector('[data-action="switch-theme-dark"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(runtime.actions.some(a => a.type === 'updateSettings' && a.settings.theme === 'dark')).toBe(true);
+    click(root, '[data-action="switch-theme-light"]');
+    await settle();
+    expect(shellEl.dataset.theme).toBe('light');
+    expect(runtime.actions.some(a => a.type === 'updateSettings' && a.settings.theme === 'light')).toBe(true);
+  });
 });

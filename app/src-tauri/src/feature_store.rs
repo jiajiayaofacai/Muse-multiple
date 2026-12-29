@@ -13,6 +13,10 @@ use tauri::{AppHandle, Webview};
 
 const VERSION: u32 = 1;
 const MAX_BYTES: usize = 65_536;
+const GROUP_HISTORY_DIR: &str = "group-history";
+const GROUP_HISTORY_MAX_MESSAGES: usize = 2_000;
+const GROUP_HISTORY_MAX_BYTES: usize = 2 * 1024 * 1024;
+const GROUP_HISTORY_MAX_TEXT_CHARS: usize = 12_000;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
 const PROXY_ROUTE_TTL_MILLIS: u64 = 120_000;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -68,6 +72,38 @@ pub struct ProxyNodeResult {
     pub reachable: bool,
     pub latency_ms: Option<u64>,
     pub message: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub tunnel_verified: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyEnvDiagnostics {
+    pub env_proxy_vars: Vec<String>,
+    pub startup_proxy_enabled: bool,
+    pub startup_proxy_port: Option<u16>,
+    pub local_auth_relay_active: bool,
+    pub http_port_80_nodes: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroupHistoryMessage {
+    pub id: String,
+    pub kind: String,
+    pub created_at: u64,
+    pub text: String,
+    pub account_id: Option<String>,
+    pub tab_id: Option<String>,
+    pub author_name: Option<String>,
+    pub status: Option<String>,
+    pub media_count: Option<u32>,
+    pub media_kinds: Vec<String>,
+    pub interactive_card: Option<String>,
+    pub card_summary: Option<String>,
+    pub has_popup: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -615,61 +651,149 @@ fn read_http_status(stream: &mut TcpStream, deadline: Instant) -> Result<String,
 fn probe_node(node: ProxyNode) -> ProxyNodeResult {
     let start = Instant::now();
     let deadline = start + PROBE_TIMEOUT;
-    let result = (|| {
-        let address = resolve_proxy(&node)?;
-        let mut stream =
-            TcpStream::connect_timeout(&address, probe_remaining(deadline)?).map_err(|_| ())?;
+    let outcome: Result<(), (&'static str, &'static str)> = (|| {
+        let address = resolve_proxy(&node)
+            .map_err(|_| ("connect_failed", "代理地址解析失败或节点格式无效。"))?;
+        let mut stream = TcpStream::connect_timeout(
+            &address,
+            probe_remaining(deadline).map_err(|_| ("connect_timeout", "代理连接超时。"))?,
+        )
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::TimedOut {
+                ("connect_timeout", "连接代理端口超时。")
+            } else {
+                ("connect_failed", "无法连接到代理端口。")
+            }
+        })?;
         stream
-            .set_write_timeout(Some(probe_remaining(deadline)?))
-            .map_err(|_| ())?;
+            .set_write_timeout(Some(
+                probe_remaining(deadline).map_err(|_| ("connect_timeout", "代理握手超时。"))?,
+            ))
+            .map_err(|_| ("handshake_failed", "无法设置代理超时参数。"))?;
         if node.scheme == "http" {
-            stream.write_all(b"CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\nProxy-Connection: close\r\n\r\n").map_err(|_| ())?;
-            let status = read_http_status(&mut stream, deadline)?;
+            stream
+                .write_all(b"CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\nProxy-Connection: close\r\n\r\n")
+                .map_err(|_| ("handshake_failed", "发送 HTTP CONNECT 握手失败。"))?;
+            let status = read_http_status(&mut stream, deadline)
+                .map_err(|_| ("handshake_failed", "读取代理 CONNECT 响应失败或超时。"))?;
+            if status.contains(" 407 ") || status.ends_with(" 407") {
+                return Err((
+                    "auth_required",
+                    "代理返回 407 需要认证；请在设置中配置本地认证代理中继（内存模式）。",
+                ));
+            }
             if !(status.starts_with("HTTP/1.0 2") || status.starts_with("HTTP/1.1 2")) {
-                return Err(());
+                return Err(("handshake_failed", "代理拒绝建立 Muse HTTPS 隧道。"));
             }
         } else {
             stream
-                .set_write_timeout(Some(probe_remaining(deadline)?))
-                .map_err(|_| ())?;
-            stream.write_all(&[5, 1, 0]).map_err(|_| ())?;
+                .write_all(&[5, 1, 0])
+                .map_err(|_| ("handshake_failed", "发送 SOCKS5 问候失败。"))?;
             let mut greeting = [0; 2];
-            read_probe_bytes(&mut stream, &mut greeting, deadline)?;
+            read_probe_bytes(&mut stream, &mut greeting, deadline)
+                .map_err(|_| ("handshake_failed", "读取 SOCKS5 响应失败或超时。"))?;
+            if greeting[0] == 5 && greeting[1] == 2 {
+                return Err((
+                    "auth_required",
+                    "SOCKS5 代理要求用户名密码认证；请在设置中配置本地认证代理中继（内存模式）。",
+                ));
+            }
             if greeting != [5, 0] {
-                return Err(());
+                return Err(("handshake_failed", "SOCKS5 无认证握手被拒绝。"));
             }
             let host = b"muse.ai";
             let mut request = vec![5, 1, 0, 3, host.len() as u8];
             request.extend_from_slice(host);
             request.extend_from_slice(&443u16.to_be_bytes());
             stream
-                .set_write_timeout(Some(probe_remaining(deadline)?))
-                .map_err(|_| ())?;
-            stream.write_all(&request).map_err(|_| ())?;
+                .set_write_timeout(Some(
+                    probe_remaining(deadline)
+                        .map_err(|_| ("connect_timeout", "SOCKS5 隧道请求超时。"))?,
+                ))
+                .map_err(|_| ("handshake_failed", "无法设置 SOCKS5 超时参数。"))?;
+            stream
+                .write_all(&request)
+                .map_err(|_| ("handshake_failed", "发送 SOCKS5 CONNECT 请求失败。"))?;
             let mut response = [0; 4];
-            read_probe_bytes(&mut stream, &mut response, deadline)?;
+            read_probe_bytes(&mut stream, &mut response, deadline)
+                .map_err(|_| ("handshake_failed", "读取 SOCKS5 CONNECT 响应失败或超时。"))?;
             if response[0] != 5
                 || response[1] != 0
                 || response[2] != 0
                 || !matches!(response[3], 1 | 3 | 4)
             {
-                return Err(());
+                return Err(("handshake_failed", "SOCKS5 代理未能建立 Muse HTTPS 隧道。"));
             }
         }
         Ok(())
     })();
-    let reachable = result.is_ok();
-    ProxyNodeResult {
-        node_id: node.id,
-        reachable,
-        latency_ms: reachable.then(|| start.elapsed().as_millis() as u64),
-        message: if reachable {
-            "代理已建立到 Muse HTTPS 端口的隧道；未验证最终出口或登录状态。"
-        } else {
-            "代理端口、协议握手或 Muse HTTPS 隧道不可用。"
-        }
-        .into(),
+    match outcome {
+        Ok(()) => ProxyNodeResult {
+            node_id: node.id,
+            reachable: true,
+            latency_ms: Some(start.elapsed().as_millis() as u64),
+            message: "代理已建立到 Muse HTTPS 端口的隧道；未验证最终出口或登录状态。".into(),
+            stage: "tunnel_ready".into(),
+            tunnel_verified: true,
+        },
+        Err((stage, msg)) => ProxyNodeResult {
+            node_id: node.id,
+            reachable: false,
+            latency_ms: None,
+            message: msg.into(),
+            stage: stage.into(),
+            tunnel_verified: false,
+        },
     }
+}
+
+fn collect_env_proxy_var_names() -> Vec<String> {
+    const CANDIDATES: &[&str] = &[
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    ];
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for key in CANDIDATES {
+        if std::env::var_os(key).is_some_and(|val| !val.is_empty()) {
+            let canonical = key.to_ascii_uppercase();
+            if seen.insert(canonical.clone()) {
+                found.push(canonical);
+            }
+        }
+    }
+    found
+}
+
+#[tauri::command]
+pub async fn proxy_env_diagnostics(
+    webview: Webview,
+    app: AppHandle,
+) -> Result<ProxyEnvDiagnostics, AppError> {
+    shell(&webview)?;
+    let (startup_proxy_enabled, startup_proxy_port, startup_http_80) =
+        browser::startup_proxy_info(&app);
+    let local_auth_relay_active = browser::proxy_relay_active(&app);
+    let store = load(&app).unwrap_or_default();
+    let pool_http_80 = store
+        .proxy_pools
+        .iter()
+        .flat_map(|pool| pool.nodes.iter())
+        .filter(|node| node.scheme == "http" && node.port == 80)
+        .count();
+    Ok(ProxyEnvDiagnostics {
+        env_proxy_vars: collect_env_proxy_var_names(),
+        startup_proxy_enabled,
+        startup_proxy_port,
+        local_auth_relay_active,
+        http_port_80_nodes: pool_http_80 + usize::from(startup_http_80),
+    })
 }
 #[tauri::command]
 pub async fn proxy_pool_test(
@@ -914,6 +1038,210 @@ pub(crate) fn clear_group_member_thread(app: &AppHandle, group_id: &str, account
         let _ = save(app, &mut store);
     }
 }
+fn group_history_path(
+    root: &std::path::Path,
+    group_id: &str,
+) -> Result<std::path::PathBuf, AppError> {
+    if !browser::valid_uuid(group_id) {
+        return Err(error("group_id_invalid", "群聊编号无效。", false));
+    }
+    Ok(root
+        .join(GROUP_HISTORY_DIR)
+        .join(format!("{group_id}.json")))
+}
+
+fn reject_reparse_if_exists(path: &std::path::Path) -> Result<(), AppError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if metadata.file_attributes() & 0x400 != 0 {
+                    return Err(error("group_history_path", "群聊历史路径不受支持。", false));
+                }
+            }
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(error("group_history_path", "群聊历史文件无效。", false));
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(error("group_history_io", "无法访问群聊历史文件。", true)),
+    }
+}
+
+fn sanitize_group_text(value: &str, max_chars: usize) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        .take(max_chars)
+        .collect()
+}
+
+fn normalize_group_history(
+    messages: Vec<GroupHistoryMessage>,
+) -> Result<Vec<GroupHistoryMessage>, AppError> {
+    let start = messages.len().saturating_sub(GROUP_HISTORY_MAX_MESSAGES);
+    let mut out = Vec::with_capacity(messages.len() - start);
+    for msg in messages.into_iter().skip(start) {
+        if msg.id.trim().is_empty()
+            || msg.id.chars().count() > 128
+            || !matches!(msg.kind.as_str(), "user" | "member" | "notice")
+        {
+            return Err(error(
+                "group_history_invalid",
+                "群聊历史消息格式无效。",
+                false,
+            ));
+        }
+        let media_kinds = msg
+            .media_kinds
+            .into_iter()
+            .filter(|k| matches!(k.as_str(), "image" | "video"))
+            .take(8)
+            .collect();
+        out.push(GroupHistoryMessage {
+            id: sanitize_group_text(&msg.id, 128),
+            kind: msg.kind,
+            created_at: msg.created_at,
+            text: sanitize_group_text(&msg.text, GROUP_HISTORY_MAX_TEXT_CHARS),
+            account_id: msg.account_id.filter(|id| id.chars().count() <= 64),
+            tab_id: msg.tab_id.filter(|id| id.chars().count() <= 64),
+            author_name: msg.author_name.map(|n| sanitize_group_text(&n, 120)),
+            status: msg
+                .status
+                .filter(|s| matches!(s.as_str(), "streaming" | "done" | "skipped" | "error")),
+            media_count: msg.media_count.map(|c| c.min(16)),
+            media_kinds,
+            interactive_card: msg
+                .interactive_card
+                .filter(|c| matches!(c.as_str(), "approval" | "security" | "connector")),
+            card_summary: msg.card_summary.map(|s| sanitize_group_text(&s, 200)),
+            has_popup: msg.has_popup,
+        });
+    }
+    Ok(out)
+}
+
+fn load_group_history_from(
+    root: &std::path::Path,
+    group_id: &str,
+) -> Result<Vec<GroupHistoryMessage>, AppError> {
+    let path = group_history_path(root, group_id)?;
+    reject_reparse_if_exists(&path)?;
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(error("group_history_io", "无法读取群聊历史记录。", true)),
+    };
+    let mut bytes = Vec::new();
+    file.take((GROUP_HISTORY_MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| error("group_history_io", "无法读取群聊历史记录。", true))?;
+    if bytes.len() > GROUP_HISTORY_MAX_BYTES {
+        return Err(error(
+            "group_history_limit",
+            "群聊历史文件超过容量上限。",
+            false,
+        ));
+    }
+    let decoded: Vec<GroupHistoryMessage> = serde_json::from_slice(&bytes)
+        .map_err(|_| error("group_history_invalid", "群聊历史记录格式无效。", false))?;
+    normalize_group_history(decoded)
+}
+
+fn save_group_history_to(
+    root: &std::path::Path,
+    group_id: &str,
+    messages: Vec<GroupHistoryMessage>,
+) -> Result<Vec<GroupHistoryMessage>, AppError> {
+    let path = group_history_path(root, group_id)?;
+    let dir = root.join(GROUP_HISTORY_DIR);
+    std::fs::create_dir_all(&dir)
+        .map_err(|_| error("group_history_io", "无法创建群聊历史目录。", true))?;
+    reject_reparse_if_exists(&path)?;
+    let mut normalized = normalize_group_history(messages)?;
+    let mut bytes = serde_json::to_vec(&normalized)
+        .map_err(|_| error("group_history_encode", "无法编码群聊历史记录。", true))?;
+    while bytes.len() > GROUP_HISTORY_MAX_BYTES && !normalized.is_empty() {
+        let drop_n = (normalized.len() / 10).max(1);
+        normalized.drain(..drop_n);
+        bytes = serde_json::to_vec(&normalized)
+            .map_err(|_| error("group_history_encode", "无法编码群聊历史记录。", true))?;
+    }
+    if bytes.len() > GROUP_HISTORY_MAX_BYTES {
+        return Err(error(
+            "group_history_limit",
+            "群聊历史超过容量上限。",
+            false,
+        ));
+    }
+    let tmp = dir.join(format!("{group_id}.{}.tmp", uuid::Uuid::new_v4()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error("group_history_io", "无法保存群聊历史记录。", true));
+    }
+    Ok(normalized)
+}
+
+fn delete_group_history_from(root: &std::path::Path, group_id: &str) -> Result<(), AppError> {
+    let path = group_history_path(root, group_id)?;
+    reject_reparse_if_exists(&path)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(error("group_history_io", "无法清理群聊历史记录。", true)),
+    }
+}
+
+#[tauri::command]
+pub async fn group_history_load(
+    webview: Webview,
+    app: AppHandle,
+    group_id: String,
+) -> Result<Vec<GroupHistoryMessage>, AppError> {
+    shell(&webview)?;
+    let _operation = browser::feature_operation(&app)?;
+    let root = browser::feature_root(&app)?;
+    load_group_history_from(&root, &group_id)
+}
+
+#[tauri::command]
+pub async fn group_history_save(
+    webview: Webview,
+    app: AppHandle,
+    group_id: String,
+    messages: Vec<GroupHistoryMessage>,
+) -> Result<Vec<GroupHistoryMessage>, AppError> {
+    shell(&webview)?;
+    let _operation = browser::feature_operation(&app)?;
+    let root = browser::feature_root(&app)?;
+    save_group_history_to(&root, &group_id, messages)
+}
+
+#[tauri::command]
+pub async fn group_history_clear(
+    webview: Webview,
+    app: AppHandle,
+    group_id: String,
+) -> Result<(), AppError> {
+    shell(&webview)?;
+    let _operation = browser::feature_operation(&app)?;
+    let root = browser::feature_root(&app)?;
+    delete_group_history_from(&root, &group_id)
+}
+
 #[tauri::command]
 pub async fn group_delete(
     webview: Webview,
@@ -925,6 +1253,9 @@ pub async fn group_delete(
     let mut store = load(&app)?;
     store.groups.retain(|group| group.id != group_id);
     save(&app, &mut store)?;
+    if let Ok(root) = browser::feature_root(&app) {
+        let _ = delete_group_history_from(&root, &group_id);
+    }
     Ok(store.groups)
 }
 #[tauri::command]
@@ -1162,8 +1493,45 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 .unwrap();
         });
-        assert!(probe_node(node("http", "127.0.0.1", http_port)).reachable);
+        let ok_http = probe_node(node("http", "127.0.0.1", http_port));
+        assert!(ok_http.reachable);
+        assert_eq!(ok_http.stage, "tunnel_ready");
+        assert!(ok_http.tunnel_verified);
         http_server.join().unwrap();
+
+        let http_407 = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let http_407_port = http_407.local_addr().unwrap().port();
+        let http_407_server = std::thread::spawn(move || {
+            let (mut stream, _) = http_407.accept().unwrap();
+            let mut request = Vec::new();
+            while request.len() < 512 && !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0; 1];
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+                .unwrap();
+        });
+        let res_407 = probe_node(node("http", "127.0.0.1", http_407_port));
+        assert!(!res_407.reachable);
+        assert_eq!(res_407.stage, "auth_required");
+        assert!(!res_407.tunnel_verified);
+        http_407_server.join().unwrap();
+
+        let closed_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let closed_port = closed_listener.local_addr().unwrap().port();
+        drop(closed_listener);
+        let closed_res = probe_node(node("http", "127.0.0.1", closed_port));
+        assert!(!closed_res.reachable);
+        assert!(
+            matches!(
+                closed_res.stage.as_str(),
+                "connect_failed" | "connect_timeout"
+            ),
+            "unexpected stage: {}",
+            closed_res.stage
+        );
 
         let socks = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let socks_port = socks.local_addr().unwrap().port();
@@ -1258,5 +1626,61 @@ mod tests {
                 .code,
             "account_not_found"
         );
+    }
+
+    #[test]
+    fn group_history_persists_atomically_enforces_uuid_and_cap_and_cleans_up() {
+        let root = std::env::temp_dir().join(format!("muse-gh-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let group_id = uuid::Uuid::new_v4().to_string();
+        assert!(load_group_history_from(&root, "../evil").is_err());
+        assert!(
+            load_group_history_from(&root, &group_id)
+                .unwrap()
+                .is_empty()
+        );
+
+        let msg = GroupHistoryMessage {
+            id: "m1".into(),
+            kind: "user".into(),
+            created_at: 100,
+            text: "hello\0world".into(),
+            account_id: None,
+            tab_id: None,
+            author_name: Some("用户".into()),
+            status: Some("done".into()),
+            media_count: Some(1),
+            media_kinds: vec!["image".into(), "bogus".into()],
+            interactive_card: None,
+            card_summary: None,
+            has_popup: false,
+        };
+        let saved = save_group_history_to(&root, &group_id, vec![msg]).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].text, "helloworld");
+        assert_eq!(saved[0].media_kinds, vec!["image".to_string()]);
+        let loaded = load_group_history_from(&root, &group_id).unwrap();
+        assert_eq!(loaded, saved);
+
+        let many: Vec<GroupHistoryMessage> = (0..(GROUP_HISTORY_MAX_MESSAGES + 5))
+            .map(|i| GroupHistoryMessage {
+                id: format!("m-{i}"),
+                kind: "member".into(),
+                created_at: i as u64,
+                text: "ok".into(),
+                ..GroupHistoryMessage::default()
+            })
+            .collect();
+        let capped = save_group_history_to(&root, &group_id, many).unwrap();
+        assert_eq!(capped.len(), GROUP_HISTORY_MAX_MESSAGES);
+        assert_eq!(capped[0].id, "m-5");
+
+        delete_group_history_from(&root, &group_id).unwrap();
+        assert!(
+            load_group_history_from(&root, &group_id)
+                .unwrap()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

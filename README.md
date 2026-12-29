@@ -8,6 +8,8 @@
 
 ## 核心特性
 
+- **三栏桌面工作台 UI 2.0（`v0.7.0`）**：全新 **68px 左侧 App Dock** + **`256px` / `64px` 独立账号与群聊栏** + **全高圆角悬浮主画布**；内置 **浅色 D（Arc 柔雾悬浮 + 钴蓝渐变）** 与 **深曜 B（Obsidian 分层暗色 + 靛青/青蓝发光）** 双主题与底部一键日夜切换；渐变主按钮、macOS `.ui-switch` 拨动开关、可视化比例/时长芯片、Bento 首页、驾驶舱仪表盘、Master-Detail 双栏代理池 / 定时队列 / 协作组与 macOS 双栏设置页。
+- **极简侧栏（Slim Rail）、一键体检与群聊持久化（`v0.6.0`–`v0.7.0`）**：支持一键收起为 `64px` 头像轨（圆形 SVG 额度环 + 五态健康点）；仪表盘「一键体检」聚合会话失效、资料缺失、冷却、页面异常、同代理冲突、代理延迟测速（区分超时/`407`）与环境变量诊断；群聊历史迁入 Rust 按群分片原子持久化（最多 2,000 条），支持搜索/成员筛选/高亮、导出 Markdown 及工作数据迁移中默认关闭的可选导出。
 - **多账号独立隔离**：每个账号档案拥有稳定 UUID 与独立的持久化 WebView2 浏览资料目录。切换、隐藏、休眠或关闭标签均不串号，也不会清除登录资料。
 - **微信群式单流群聊（`v0.4.0`）**：支持将多个 Muse 账号拉入同一群聊，共享群聊上下文；普通消息记入上下文，`@成员` / `@全体` 按需并发触发并保留 `@` 前缀。`@` 候选弹窗按「加粗名称在前、普通账号在后」展示；遇到原生审批卡、安全卡片或连接器 OAuth 授权时，自动滑出右侧原生 WebView2 抽屉供本人直接填写。
 - **Chrome 书签式侧栏管理**：左侧「对话」栏集成「新建分组」与「新增账号」；支持账号自由拖拽排序与 `Alt + ↑ / ↓` 键盘排序（无置顶硬墙，跨区自动跟随切换置顶），点击或重绘时保持侧栏滚动位置；支持文件夹式分组（未分组账号直接留在顶层，支持新建空文件夹、折叠/展开、重命名、上下移序、非破坏性解散与跨文件夹拖入拖出）。
@@ -31,13 +33,13 @@
 
 **系统要求**：Windows 10 / 11（x64），已安装 Microsoft Edge WebView2 Runtime。
 
-前往 **[GitHub Releases（v0.4.0）](https://github.com/jiajiayaofacai/Muse-multiple/releases/latest)** 下载：
+前往 **[GitHub Releases（v0.7.0）](https://github.com/jiajiayaofacai/Muse-multiple/releases/latest)** 下载：
 
 | 文件 | 说明 | 适用场景 |
 | --- | --- | --- |
 | `muse-multiple.exe` | 独立便携版可执行文件 | 免安装，下载即用 |
-| `Muse-multiple_0.4.0_x64-setup.exe` | NSIS 安装版 | 向导式安装与卸载 |
-| `Muse-multiple_0.4.0_x64_en-US.msi` | Windows Installer 安装包 | 标准 MSI 安装部署 |
+| `Muse-multiple_0.7.0_x64-setup.exe` | NSIS 安装版 | 向导式安装与卸载 |
+| `Muse-multiple_0.7.0_x64_en-US.msi` | Windows Installer 安装包 | 标准 MSI 安装部署 |
 | `SHA256SUMS.txt` | 完整性校验清单 | 核对下载文件 SHA-256 |
 
 > **安全提示**：当前发布包**未进行代码签名**，首次运行时 Windows SmartScreen 可能弹出警告。请在下载后核对 `SHA256SUMS.txt` 再决定是否运行。
@@ -73,6 +75,7 @@ Pop-Location
 ## 相关文档
 
 - [应用开发与打包指南](app/README.md)
+- [`v0.7.0` 全量验证与发布报告](specs/verifications/v070-release-verification.md)
 - [`v0.4.0` 原生群聊室方案](specs/plans/PLAN-2026-12-27-native-group-chat-room.md)
 - [`v0.5.0`（P0）开发计划：群聊 2.0、连接器加固与保活防抖](specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md)
 - [`v0.6.0`（P1）规划方案：极简侧栏、账号体检测速与群聊历史持久化](specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)

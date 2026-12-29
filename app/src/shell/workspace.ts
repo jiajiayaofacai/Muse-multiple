@@ -2,9 +2,10 @@ import type { CollaborationGroup } from '../../contracts/feature-expansion';
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, videoCooldownActive } from '../features/workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, quotaRingSpec, videoCooldownActive } from '../features/workspace-state';
 import { createProbeScheduler } from '../features/probe-scheduler';
-import { accountAvatar, dashboardPage, homePage, settingsPage } from '../features/pages';
+import { buildAccountHealthAudit, type AccountHealthAuditReport } from '../features/account-audit';
+import { accountAvatarWithRing, dashboardPage, homePage, settingsPage } from '../features/pages';
 import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
 import { createVideoCanvas } from '../features/video-canvas';
@@ -41,9 +42,14 @@ import {
 } from './account-folders';
 import { createDeviceTransferPage } from '../features/device-transfer';
 import { escapeHtml as esc, icon } from '../ui/markup';
+import { renderHubTabs, type HubId } from '../ui/system/primitives';
 import './workspace.css';
 
 type Route = 'home' | 'dashboard' | 'settings' | 'account' | 'group-room' | 'creative-image' | 'creative-video' | 'video-canvas' | 'proxy-pools' | 'groups' | 'account-organizer' | 'task-history' | 'creative-library' | 'local-queue' | 'device-transfer';
+type CreativeRoute = 'creative-image' | 'creative-video' | 'video-canvas' | 'creative-library';
+type ToolsRoute = 'account-organizer' | 'task-history' | 'local-queue' | 'groups' | 'device-transfer';
+const CREATIVE_ROUTES: ReadonlySet<Route> = new Set<Route>(['creative-image', 'creative-video', 'video-canvas', 'creative-library']);
+const TOOLS_ROUTES: ReadonlySet<Route> = new Set<Route>(['account-organizer', 'task-history', 'local-queue', 'groups', 'device-transfer']);
 
 export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const bridge = new NativeBridge();
@@ -88,17 +94,49 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let probeFeedbackId: string | null = null;
   let updateStatus = '等待检查';
   let checkingUpdates = false;
-  let creativeExpanded = false;
-  let localToolsExpanded = false;
+  let lastCreativeRoute: CreativeRoute = 'creative-image';
+  let lastToolsRoute: ToolsRoute = 'account-organizer';
   let hibernatedExpanded = false;
+  const SIDEBAR_COMPACT_KEY = 'muse-multiple:sidebar-compact';
+  const loadSidebarCompact = (): boolean => {
+    try { return localStorage.getItem(SIDEBAR_COMPACT_KEY) === '1'; } catch { return false; }
+  };
+  const saveSidebarCompact = (value: boolean): void => {
+    try { localStorage.setItem(SIDEBAR_COMPACT_KEY, value ? '1' : '0'); } catch { /* ignore */ }
+  };
+  let sidebarCompact = loadSidebarCompact();
   let dashboardQuotaRefresh: { mode: 'probe' | 'quota'; completed: number; total: number; failed: number; done: boolean } | null = null;
+  let dashboardAuditReport: AccountHealthAuditReport | null = null;
+  let dashboardAuditRunning = false;
+  let quickThemeOverride: 'light' | 'dark' | null = null;
 
-  root.innerHTML = `<div class="workspace-shell">
-    <header class="topbar"><button class="brand" data-action="home" aria-label="Muse-multiple 首页"><span class="brand-mark">M</span><span>Muse<span class="brand-light">-multiple</span></span></button>
-      <nav class="top-actions" aria-label="工作台工具"><button data-action="dashboard" class="top-link" title="查看工作台运行快照">${icon('dashboard')}仪表盘</button><button data-action="console" class="top-link" aria-expanded="false" aria-controls="workspace-console" title="查看脱敏原生诊断">${icon('terminal')}控制台</button><span class="top-divider"></span><button data-action="docs" class="top-link" disabled title="通过受限原生接口打开项目使用文档">${icon('book')}使用文档</button><button data-action="github" class="top-link" disabled title="通过受限原生接口打开项目 GitHub">GitHub ${icon('external')}</button></nav></header>
-    <aside class="sidebar" aria-label="主导航"><div id="account-menu" class="account-menu" role="menu" hidden></div><div id="folder-menu" class="account-menu folder-menu" role="menu" hidden></div></aside>
+  root.innerHTML = `<div class="workspace-shell${sidebarCompact ? ' compact' : ''}">
+    <nav class="app-dock" aria-label="主导航坞">
+      <button type="button" class="dock-brand" data-action="home" aria-label="Muse-multiple 总览" title="Muse-multiple 总览"></button>
+      <div class="dock-nav">
+        <button type="button" class="dock-btn" data-action="home" title="总览">${icon('home')}<span>总览</span></button>
+        <button type="button" class="dock-btn" data-action="dashboard" title="仪表盘">${icon('dashboard')}<span>仪表盘</span></button>
+        <button type="button" class="dock-btn" data-action="open-creative-hub" title="创意工坊：图片 / 视频 / 画布 / 素材库">${icon('sparkle')}<span>创意</span></button>
+        <button type="button" class="dock-btn" data-action="proxy-pools" title="代理池">${icon('proxy')}<span>代理</span></button>
+        <button type="button" class="dock-btn" data-action="open-tools-hub" title="工具箱：整理 / 历史 / 队列 / 协作组 / 迁移">${icon('wrench')}<span>工具</span></button>
+      </div>
+      <div class="dock-bottom">
+        <div class="dock-theme-toggle" role="group" aria-label="界面主题切换">
+          <button type="button" class="dock-theme-btn" data-action="switch-theme-light" title="浅色 D（Arc 悬浮）" aria-label="浅色 D" aria-pressed="false">${icon('sun')}</button>
+          <button type="button" class="dock-theme-btn" data-action="switch-theme-dark" title="深曜 B（赛博深曜）" aria-label="深曜 B" aria-pressed="false">${icon('moon')}</button>
+        </div>
+        <button type="button" class="dock-btn" data-action="console" aria-expanded="false" aria-controls="workspace-console" title="诊断控制台">${icon('terminal')}<span>日志</span></button>
+        <button type="button" class="dock-btn" data-action="settings" title="设置：管理工作台偏好">${icon('settings')}<span>设置</span></button>
+        <div class="dock-mini-row">
+          <button type="button" class="dock-mini-btn" data-action="docs" disabled title="打开使用文档" aria-label="打开使用文档">${icon('book')}</button>
+          <button type="button" class="dock-mini-btn" data-action="github" disabled title="打开项目 GitHub" aria-label="打开项目 GitHub">${icon('external')}</button>
+        </div>
+      </div>
+    </nav>
+    <aside class="sidebar" aria-label="账号与群聊"><div id="account-menu" class="account-menu" role="menu" hidden></div><div id="folder-menu" class="account-menu folder-menu" role="menu" hidden></div></aside>
     <main class="workspace"><div class="connection-banner" role="status"></div><div class="error-banner" role="alert" hidden><span></span><button data-action="dismiss-error" class="icon-button" aria-label="关闭错误提示">${icon('close')}</button></div>
       <div class="account-feedback" role="status" hidden></div>
+      <nav class="hub-tabs-bar" aria-label="工作区子页面" hidden></nav>
       <section class="page-view" aria-label="工作区"></section>
       <section class="browser-view" aria-label="原生网页工作区" hidden>
         <div class="tabbar"><div class="tabs" aria-label="网页标签"></div><button class="icon-button new-tab" data-action="new-tab" aria-label="新建标签" title="新建标签">${icon('plus')}</button><button class="text-button close-all-tabs" data-action="close-all-tabs" title="关闭当前账号全部标签">关闭全部</button></div>
@@ -368,14 +406,17 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const rowIdentifier = identifier || storedName;
     const name = storedName === rowIdentifier ? '' : storedName;
     const label = esc(accountLabel(account));
+    const quotaTone = quotaRingSpec(quota).tone;
     const detailParts = [
       name ? `<span class="account-name">${esc(name)}</span>` : '',
-      summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : '',
+      summary ? `<small class="account-probe-summary" data-tone="${quotaTone}">${esc(summary)}</small>` : '',
       extraLabel ? `<small class="account-quota-extra">${esc(extraLabel)}</small>` : '',
     ].filter(Boolean);
     const detailTitle = [name, summary, extraLabel].filter(Boolean).join(' ');
-    return `<div class="account-item" data-id="${esc(account.id)}"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc([rowIdentifier, detailTitle].filter(Boolean).join(' · '))}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        <span class="avatar-wrap">${accountAvatar(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl))}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${detailParts.join(' ')}</span></span></button>
+    const compactTitle = [name || rowIdentifier, summary, extraLabel, presence.label].filter(Boolean).join(' · ');
+    const rowTitle = sidebarCompact ? compactTitle : [rowIdentifier, detailTitle].filter(Boolean).join(' · ');
+    return `<div class="account-item" data-id="${esc(account.id)}"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc(rowTitle)}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
+        <span class="avatar-wrap">${accountAvatarWithRing(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl), quota)}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${detailParts.join(' ')}</span></span></button>
         <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
   }
 
@@ -633,25 +674,41 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (composingAccountSearch && document.activeElement === sidebar.querySelector('.account-search')) return;
     const prevAccountsScrollTop = sidebar.querySelector<HTMLElement>('#account-list')?.scrollTop ?? 0;
     const prevHibernatedScrollTop = sidebar.querySelector<HTMLElement>('#hibernated-list')?.scrollTop ?? 0;
+    const prevSidebarBodyScrollTop = sidebar.querySelector<HTMLElement>('.sidebar-scroll')?.scrollTop ?? 0;
     const prevSidebarScrollTop = sidebar.scrollTop;
     const accounts = snapshot?.accounts ?? [];
     const menu = find<HTMLElement>('#account-menu');
     const folderMenu = find<HTMLElement>('#folder-menu');
-    sidebar.innerHTML = `<button class="nav-button ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
-      <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button><div class="account-group-actions"><button type="button" class="icon-button sidebar-add-folder" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button><button type="button" class="icon-button sidebar-add-account" data-action="add-account" title="新增账号${ready ? '' : '（需连接原生运行时）'}" aria-label="新增账号" ${ready ? '' : 'disabled'}>${icon('plus')}</button></div></div>
-      ${accounts.length ? `<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索…" value="${esc(accountSearch)}">` : ''}
-      <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
-      ${groupRoomsMarkup()}
-      <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
-      <button class="nav-button ${route === 'groups' ? 'active' : ''}" data-action="groups" aria-current="${route === 'groups' ? 'page' : 'false'}" title="共享知识与角色">${icon('groups')}<span class="nav-label">协作组</span></button>
-      <button class="nav-button ${route === 'proxy-pools' ? 'active' : ''}" data-action="proxy-pools" aria-current="${route === 'proxy-pools' ? 'page' : 'false'}" title="代理池">${icon('proxy')}<span class="nav-label">代理池</span></button>
-      <div class="local-tools-group"><button class="group-toggle" data-action="toggle-local-tools" aria-expanded="${localToolsExpanded}" aria-controls="local-tools-list"><span class="group-chevron ${localToolsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">本机工具</span></button><div id="local-tools-list" class="creative-subnav" ${localToolsExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'account-organizer' ? 'active' : ''}" data-action="account-organizer" title="账号标签、分组、置顶与排序">账号整理</button><button class="nav-button ${route === 'task-history' ? 'active' : ''}" data-action="task-history" title="本机任务与下载历史">任务历史</button><button class="nav-button ${route === 'creative-library' ? 'active' : ''}" data-action="creative-library" title="本机提示词与素材收藏">创意素材库</button><button class="nav-button ${route === 'local-queue' ? 'active' : ''}" data-action="local-queue" title="应用运行期间的一次性队列">本机定时队列</button><button class="nav-button ${route === 'device-transfer' ? 'active' : ''}" data-action="device-transfer" title="手动配对并加密迁移所选本机工作数据，不迁移登录资料">设备迁移</button></div></div>
-      <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-expanded="${!shell.classList.contains('compact')}">${icon('panel')}<span class="nav-label">收起侧栏</span></button></div>`;
+    const inCreativeHub = CREATIVE_ROUTES.has(route);
+    const inToolsHub = TOOLS_ROUTES.has(route);
+    sidebar.innerHTML = `<div class="roster-header">
+        <span class="roster-title">账号空间</span>
+        <div class="roster-header-actions">
+          <button type="button" class="roster-icon-btn" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button>
+          <button type="button" class="roster-icon-btn" data-action="add-account" title="新增账号${ready ? '' : '（需连接原生运行时）'}" aria-label="新增账号" ${ready ? '' : 'disabled'}>${icon('plus')}</button>
+          <button type="button" class="roster-icon-btn collapse-button" data-action="collapse-sidebar" title="${sidebarCompact ? '展开账号栏' : '收起为头像条'}" aria-label="展开或收起侧栏" aria-expanded="${!sidebarCompact}">${icon('panel')}</button>
+        </div>
+      </div>
+      ${accounts.length ? `<div class="sidebar-search-wrap">${icon('search')}<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索账号、分组或群聊…" value="${esc(accountSearch)}"><kbd class="search-kbd" aria-hidden="true">Ctrl K</kbd></div>` : ''}
+      <div class="sidebar-scroll">
+        <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button></div>
+        <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
+        ${groupRoomsMarkup()}
+      </div>`;
+    const dock = find<HTMLElement>('.app-dock');
+    dock.querySelector('.dock-btn[data-action="home"]')?.classList.toggle('active', route === 'home');
+    dock.querySelector('.dock-btn[data-action="dashboard"]')?.classList.toggle('active', route === 'dashboard');
+    dock.querySelector('.dock-btn[data-action="open-creative-hub"]')?.classList.toggle('active', inCreativeHub);
+    dock.querySelector('.dock-btn[data-action="proxy-pools"]')?.classList.toggle('active', route === 'proxy-pools');
+    dock.querySelector('.dock-btn[data-action="open-tools-hub"]')?.classList.toggle('active', inToolsHub);
+    dock.querySelector('.dock-btn[data-action="settings"]')?.classList.toggle('active', route === 'settings');
     sidebar.append(menu, folderMenu);
     const nextAccountList = sidebar.querySelector<HTMLElement>('#account-list');
     if (nextAccountList) nextAccountList.scrollTop = prevAccountsScrollTop;
     const nextHibernatedList = sidebar.querySelector<HTMLElement>('#hibernated-list');
     if (nextHibernatedList) nextHibernatedList.scrollTop = prevHibernatedScrollTop;
+    const nextSidebarBody = sidebar.querySelector<HTMLElement>('.sidebar-scroll');
+    if (nextSidebarBody) nextSidebarBody.scrollTop = prevSidebarBodyScrollTop;
     sidebar.scrollTop = prevSidebarScrollTop;
     accountMenu.refresh();
     refreshFolderMenu();
@@ -701,15 +758,31 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     renderSidebar();
     const preferences = snapshot?.settings;
     const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-    const theme = preferences?.theme === 'system' || !preferences ? (prefersDark ? 'dark' : 'light') : preferences.theme;
-    shell.dataset.theme = theme;
-    shell.style.colorScheme = theme;
+    const resolvedTheme = quickThemeOverride ?? (preferences?.theme === 'system' || !preferences ? (prefersDark ? 'dark' : 'light') : preferences.theme);
+    shell.dataset.theme = resolvedTheme;
+    shell.style.colorScheme = resolvedTheme;
+    const lightBtn = find<HTMLButtonElement>('[data-action="switch-theme-light"]');
+    const darkBtn = find<HTMLButtonElement>('[data-action="switch-theme-dark"]');
+    lightBtn.classList.toggle('active', resolvedTheme === 'light');
+    lightBtn.setAttribute('aria-pressed', String(resolvedTheme === 'light'));
+    darkBtn.classList.toggle('active', resolvedTheme === 'dark');
+    darkBtn.setAttribute('aria-pressed', String(resolvedTheme === 'dark'));
     shell.style.zoom = preferences ? `${preferences.uiZoomPercent}%` : '100%';
     // Account WebViews live outside this host. Detach the old page so returning runs its mount path.
     if (route === 'account' && !page.hidden) page.replaceChildren();
     page.hidden = route === 'account';
     browser.hidden = route !== 'account';
     page.classList.toggle('group-room-host', route === 'group-room');
+    const hubBar = find<HTMLElement>('.hub-tabs-bar');
+    const activeHub: HubId | null = CREATIVE_ROUTES.has(route) ? 'creative' : TOOLS_ROUTES.has(route) ? 'tools' : null;
+    if (activeHub) {
+      hubBar.hidden = false;
+      hubBar.setAttribute('aria-label', activeHub === 'creative' ? '创意台子页面' : '本机工具子页面');
+      hubBar.innerHTML = renderHubTabs(activeHub, route);
+    } else {
+      hubBar.hidden = true;
+      hubBar.replaceChildren();
+    }
     if (route === 'creative-image' || route === 'creative-video') {
       studio.show(route === 'creative-image' ? 'image' : 'video', ready, snapshot?.accounts.length ?? 0, snapshot);
     } else {
@@ -735,18 +808,17 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       } else if (route === 'local-queue') {
         if (page.firstElementChild !== localQueuePage.element) void localQueuePage.show().catch(showError);
       } else if (route === 'home') page.innerHTML = homePage(snapshot, ready);
-      else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready, dashboardQuotaRefresh);
+      else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready, dashboardQuotaRefresh, dashboardAuditReport, dashboardAuditRunning);
       else if (route === 'settings') {
-        page.innerHTML = settingsPage(snapshot, updateStatus);
+        page.innerHTML = settingsPage(snapshot, updateStatus, quickThemeOverride);
         page.querySelector('.update-status')?.setAttribute('id', 'update-status');
         const check = page.querySelector<HTMLButtonElement>('[data-action="check-updates"]');
         if (check) check.disabled = !snapshot || checkingUpdates;
       }
     }
     renderBrowser();
-    find<HTMLButtonElement>('.top-actions [data-action="dashboard"]').classList.toggle('active', route === 'dashboard');
     for (const kind of ['docs', 'github']) {
-      const button = find<HTMLButtonElement>(`.top-actions [data-action="${kind}"]`);
+      const button = find<HTMLButtonElement>(`.app-dock [data-action="${kind}"]`);
       button.disabled = !ready;
       button.title = ready ? '通过原生固定链接在系统浏览器打开' : '需连接原生运行时；不使用浏览器外链替代';
     }
@@ -1009,11 +1081,22 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const action = button.dataset.action;
     if (action && action !== 'delete-audit-log') void recordAudit(`ui:${action}`);
     if (action === 'home' || action === 'dashboard' || action === 'settings') return navigatePage(action);
-    if (action === 'toggle-creative') { creativeExpanded = !creativeExpanded; renderSidebar(); return; }
-    if (action === 'toggle-local-tools') { localToolsExpanded = !localToolsExpanded; renderSidebar(); return; }
+    if (action === 'switch-theme-light' || action === 'switch-theme-dark') {
+      const nextTheme = action === 'switch-theme-dark' ? 'dark' : 'light';
+      quickThemeOverride = nextTheme;
+      render();
+      if (ready && snapshot) {
+        const { customDownloadFolder: _ignored, ...restSettings } = snapshot.settings;
+        const ok = await perform({ type: 'updateSettings', settings: { ...restSettings, theme: nextTheme } });
+        if (ok) quickThemeOverride = null;
+      }
+      return;
+    }
+    if (action === 'open-creative-hub') return navigatePage(lastCreativeRoute);
+    if (action === 'open-tools-hub') return navigatePage(lastToolsRoute);
     if (action && ['creative-image', 'creative-video', 'video-canvas', 'groups', 'proxy-pools', 'account-organizer', 'task-history', 'creative-library', 'local-queue', 'device-transfer'].includes(action)) {
-      if (action === 'creative-image' || action === 'creative-video' || action === 'video-canvas') creativeExpanded = true;
-      if (['account-organizer', 'task-history', 'creative-library', 'local-queue', 'device-transfer'].includes(action)) localToolsExpanded = true;
+      if (CREATIVE_ROUTES.has(action as Route)) lastCreativeRoute = action as CreativeRoute;
+      if (TOOLS_ROUTES.has(action as Route)) lastToolsRoute = action as ToolsRoute;
       return navigatePage(action as Route);
     }
     if (action === 'refresh-quota') {
@@ -1074,6 +1157,43 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     }
     if (action === 'clear-video-cooldown' && button.dataset.id) {
       await perform({ type: 'clearVideoCooldown', accountId: button.dataset.id });
+      return;
+    }
+    if (action === 'audit-open-account' && button.dataset.id) {
+      return selectAccount(button.dataset.id);
+    }
+    if (action === 'audit-probe-account' && button.dataset.id && button.dataset.tabId) {
+      await runFullAccountProbe(button.dataset.id, button.dataset.tabId);
+      if (dashboardAuditReport) {
+        dashboardAuditReport = buildAccountHealthAudit(snapshot, null, null, []);
+        render();
+      }
+      return;
+    }
+    if (action === 'run-account-audit') {
+      if (!ready || dashboardAuditRunning) return;
+      dashboardAuditRunning = true;
+      render();
+      try {
+        const proxySnap = typeof bridge.proxyPools === 'function' ? await bridge.proxyPools().catch(() => null) : null;
+        const envDiag = typeof bridge.proxyEnvDiagnostics === 'function' ? await bridge.proxyEnvDiagnostics().catch(() => null) : null;
+        const boundNodeIds = new Set(
+          (proxySnap?.routes ?? [])
+            .map(route => route.selectedNodeId)
+            .filter((id): id is string => Boolean(id)),
+        );
+        const nodesToTest = (proxySnap?.pools ?? [])
+          .flatMap(pool => pool.nodes)
+          .filter(node => boundNodeIds.has(node.id))
+          .slice(0, 8);
+        const speedResults = nodesToTest.length && typeof bridge.testProxyNodes === 'function'
+          ? await bridge.testProxyNodes(nodesToTest).catch(() => [])
+          : [];
+        dashboardAuditReport = buildAccountHealthAudit(snapshot, proxySnap, envDiag, speedResults);
+      } finally {
+        dashboardAuditRunning = false;
+        if (!disposed) render();
+      }
       return;
     }
     if (action === 'configure-proxy-auth') {
@@ -1250,10 +1370,21 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     }
     if (action === 'close-dialog') { if (!busy) dialog.close(); return; }
     if (action === 'dismiss-error') { errorBanner.hidden = true; layout.schedule(); return; }
+    if (action === 'select-theme-card' && button.dataset.themeChoice) {
+      const choice = button.dataset.themeChoice as 'system' | 'light' | 'dark';
+      const select = page.querySelector<HTMLSelectElement>('select[name="theme"]');
+      if (select) select.value = choice;
+      page.querySelectorAll('.theme-preview-card').forEach(el => {
+        el.classList.toggle('active', (el as HTMLElement).dataset.themeChoice === choice);
+      });
+      quickThemeOverride = choice === 'system' ? null : choice;
+      render();
+      return;
+    }
     if (action === 'console') {
       consoleOpen = !consoleOpen;
       consolePanel.hidden = !consoleOpen;
-      const toggle = find<HTMLButtonElement>('.top-actions [data-action="console"]');
+      const toggle = find<HTMLButtonElement>('.app-dock [data-action="console"]');
       toggle.setAttribute('aria-expanded', String(consoleOpen));
       toggle.classList.toggle('active', consoleOpen);
       if (consoleOpen) renderConsole();
@@ -1308,7 +1439,18 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       return;
     }
     if (action === 'toggle-accounts') { accountsExpanded = !accountsExpanded; renderSidebar(); return; }
-    if (action === 'collapse-sidebar') { shell.classList.toggle('compact'); renderSidebar(); layout.schedule(); return; }
+    if (action === 'collapse-sidebar') {
+      sidebarCompact = !shell.classList.contains('compact');
+      shell.classList.toggle('compact', sidebarCompact);
+      saveSidebarCompact(sidebarCompact);
+      renderSidebar();
+      const scroller = sidebar.querySelector<HTMLElement>('.sidebar-scroll');
+      if (scroller) scroller.scrollTop = 0;
+      syncLayout();
+      layout.schedule();
+      if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => layout.schedule());
+      return;
+    }
     if (action === 'docs' || action === 'github') { await perform({ type: 'openProjectLink', kind: action }); return; }
     if (action === 'open-muse') return openUrl('https://muse.ai/');
     if (action === 'check-updates') { await checkForUpdates(); return; }
@@ -1611,8 +1753,25 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const folderKeyHandler = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && folderMenuName) closeFolderMenu();
   };
+  const globalKeyHandler = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (!snapshot?.accounts.length) return;
+      event.preventDefault();
+      if (sidebarCompact) {
+        sidebarCompact = false;
+        shell.classList.remove('compact');
+        saveSidebarCompact(false);
+        renderSidebar();
+        syncLayout();
+      }
+      const searchEl = sidebar.querySelector<HTMLInputElement>('.account-search');
+      searchEl?.focus();
+      searchEl?.select();
+    }
+  };
   sidebar.addEventListener('contextmenu', folderContextHandler);
   sidebar.addEventListener('keydown', folderKeyHandler);
+  window.addEventListener('keydown', globalKeyHandler);
 
   connection.textContent = bridge.available ? '正在连接原生运行时…' : '未连接原生运行时 · 浏览器仅展示应用壳。账号管理、网页导航和固定外链需在 Tauri 桌面应用中使用。';
   render();
@@ -1659,6 +1818,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     window.removeEventListener('pagehide', dispose);
     sidebar.removeEventListener('contextmenu', folderContextHandler);
     sidebar.removeEventListener('keydown', folderKeyHandler);
+    window.removeEventListener('keydown', globalKeyHandler);
     accountDrag.dispose();
     bridge.dispose();
     systemTheme?.removeEventListener('change', systemThemeChanged);

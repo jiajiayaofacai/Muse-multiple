@@ -347,6 +347,22 @@ pub(crate) fn shared_action_id(app: &AppHandle) -> String {
         .unwrap_or_default()
 }
 
+pub(crate) fn proxy_relay_active(app: &AppHandle) -> bool {
+    app.state::<BrowserState>()
+        .proxy_relay
+        .lock()
+        .is_ok_and(|slot| slot.is_some())
+}
+
+pub(crate) fn startup_proxy_info(app: &AppHandle) -> (bool, Option<u16>, bool) {
+    let proxy = &app.state::<BrowserState>().startup_proxy;
+    if !proxy.enabled {
+        return (false, None, false);
+    }
+    let is_http_80 = proxy.scheme == "http" && proxy.port == 80;
+    (true, (proxy.port > 0).then_some(proxy.port), is_http_80)
+}
+
 pub(crate) fn auto_approve_level(app: &AppHandle) -> u8 {
     registry::lock(app)
         .map(|r| r.snapshot.settings.auto_approve_level)

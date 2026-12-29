@@ -11,6 +11,8 @@ import {
   buildGroupRelayPrompt,
   createGroupRoomPage,
   detectMentionQuery,
+  filterGroupMessages,
+  formatGroupHistoryMarkdown,
   insertMention,
   parseGroupMentions,
 } from './group-room';
@@ -654,6 +656,102 @@ describe('createGroupRoomPage (WeChat single-stream + Option A/B + auto session 
     ta2.dispatchEvent(new Event('input', { bubbles: true }));
     host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
     await vi.waitFor(() => expect(host.querySelector('.wechat-timeline')?.textContent).toContain('格式不支持'));
+    room.dispose();
+  });
+
+  it('filterGroupMessages 与 formatGroupHistoryMarkdown 支持搜索筛选、已移除成员回退并排除敏感信息', () => {
+    const list = [
+      { id: '1', kind: 'user' as const, createdAt: 1000, text: '讨论 Muse 发布计划' },
+      { id: '2', kind: 'member' as const, createdAt: 2000, accountId: accounts[0].id, authorName: '千问', text: 'OK，进度正常' },
+      { id: '3', kind: 'member' as const, createdAt: 3000, accountId: 'removed-uuid', authorName: '旧成员', text: '历史记录' },
+      { id: '4', kind: 'notice' as const, createdAt: 4000, text: '系统提示' },
+    ];
+    expect(filterGroupMessages(list, '发布').map(m => m.id)).toEqual(['1']);
+    expect(filterGroupMessages(list, '', '__user__').map(m => m.id)).toEqual(['1']);
+    expect(filterGroupMessages(list, '', accounts[0].id).map(m => m.id)).toEqual(['2']);
+    const md = formatGroupHistoryMarkdown('发布群', list, accounts);
+    expect(md).toContain('# 群聊记录：发布群');
+    expect(md).toContain('旧成员');
+    expect(md).toContain('不含 Cookie、令牌、密码或本机路径');
+    expect(md).toContain('系统提示');
+  });
+
+  it('打开群聊时从 localStorage 一次性迁移到 Rust 持久化，并支持关键词高亮与成员筛选', async () => {
+    localStorage.setItem(`muse-multiple:group-chat:${group.id}`, JSON.stringify([
+      { id: 'legacy-1', kind: 'user', createdAt: 100, text: '旧消息 Alpha' },
+      { id: 'legacy-2', kind: 'member', createdAt: 200, accountId: accounts[0].id, authorName: '千问', text: '回复 Beta' },
+    ]));
+    const loadGroupHistory = vi.fn().mockResolvedValue([]);
+    const saveGroupHistory = vi.fn().mockImplementation(async (_gid, msgs) => msgs);
+    const clearGroupHistory = vi.fn().mockResolvedValue(undefined);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, { loadGroupHistory, saveGroupHistory, clearGroupHistory } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    room.show(group, makeSnapshot('confirmed'), true);
+    await vi.waitFor(() => expect(saveGroupHistory).toHaveBeenCalledTimes(1));
+    expect(localStorage.getItem(`muse-multiple:group-chat:${group.id}`)).toBeNull();
+
+    const search = host.querySelector<HTMLInputElement>('[data-group-search]')!;
+    search.value = 'Beta';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(host.querySelector('.group-history-count')?.textContent).toBe('匹配 1/2');
+    expect(host.querySelector('.wechat-highlight')?.textContent).toBe('Beta');
+
+    host.querySelector<HTMLButtonElement>('[data-room-action="clear-history"]')!.click();
+    expect(clearGroupHistory).toHaveBeenCalledWith(group.id);
+    room.dispose();
+  });
+
+  it('从 Rust 加载历史记录并支持成员下拉筛选、空搜索提示和 Markdown 导出', async () => {
+    const loadGroupHistory = vi.fn().mockResolvedValue([
+      { id: 'r1', kind: 'user', createdAt: 100, text: '需求说明' },
+      { id: 'r2', kind: 'member', createdAt: 200, accountId: accounts[0].id, authorName: '千问', text: '收到', status: 'done' },
+    ]);
+    const createObjectURL = vi.fn(() => 'blob:mock-md');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, { loadGroupHistory } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    room.show(group, makeSnapshot('confirmed'), true);
+    await vi.waitFor(() => expect(host.querySelector('.wechat-timeline')?.textContent).toContain('需求说明'));
+
+    const filter = host.querySelector<HTMLSelectElement>('[data-group-member-filter]')!;
+    filter.value = accounts[0].id;
+    filter.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(host.querySelector('.group-history-count')?.textContent).toBe('匹配 1/2');
+
+    const search = host.querySelector<HTMLInputElement>('[data-group-search]')!;
+    search.value = '不存在的词';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(host.querySelector('.wechat-timeline')?.textContent).toContain('没有匹配当前搜索条件的消息');
+
+    host.querySelector<HTMLButtonElement>('[data-room-action="export-markdown"]')!.click();
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    clickSpy.mockRestore();
     room.dispose();
   });
 });

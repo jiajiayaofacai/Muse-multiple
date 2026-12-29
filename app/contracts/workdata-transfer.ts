@@ -7,12 +7,30 @@ export interface WorkdataDevicePeerDto { deviceId: string; publicKey: string; fi
 export interface WorkdataDeviceSummaryDto { deviceId: string; pairingCode: string; peers: WorkdataDevicePeerDto[] }
 export interface WorkdataPairingResultDto { deviceId: string; peerDeviceId: string; fingerprint: string }
 export interface WorkdataSourceAccountDto { accountId: string; accountName: string }
+export interface WorkdataGroupHistoryDto {
+  groupId: string;
+  messages: Array<{
+    id: string;
+    kind: 'user' | 'member' | 'notice';
+    createdAt: number;
+    text: string;
+    accountId?: string | null;
+    authorName?: string | null;
+    status?: 'streaming' | 'done' | 'skipped' | 'error' | null;
+    mediaCount?: number | null;
+    mediaKinds?: Array<'image' | 'video'>;
+    interactiveCard?: 'approval' | 'security' | 'connector' | null;
+    cardSummary?: string | null;
+    hasPopup?: boolean;
+  }>;
+}
 export interface WorkdataPreviewDto {
   previewId: string;
   sourceDeviceId: string;
   accounts: WorkdataSourceAccountDto[];
   favoriteCount: number;
   groupCount: number;
+  groupHistoryCount?: number;
   expiresAt: number;
 }
 export interface WorkdataAccountMappingDto { sourceAccountId: string; targetAccountId: string | null }
@@ -42,10 +60,12 @@ export interface WorkdataPayloadDto {
   accounts: WorkdataAccountDto[];
   favorites: WorkdataFavoriteDto[];
   groups: CollaborationGroup[];
+  groupHistories?: WorkdataGroupHistoryDto[];
 }
 export interface WorkdataImportResultDto {
   payload: WorkdataPayloadDto;
   mappedAccounts: number;
   favoriteCount: number;
   groupCount: number;
+  groupHistoryCount?: number;
 }

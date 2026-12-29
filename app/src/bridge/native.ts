@@ -3,7 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { CreativeGenerateOptions, CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { CommandError, ContentBounds, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import type { AccountOrganizationSnapshot } from '../../contracts/account-organization';
-import type { CollaborationGroup, GroupMessagePreview, GroupDeliveryPreview, GroupDeliveryResult, GroupRoomAttachmentInput, GroupRoomObserveResult, GroupRoomObserveTarget, GroupRoomSendResult, GroupRoomSendTarget, ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
+import type { CollaborationGroup, GroupHistoryMessageDto, GroupMessagePreview, GroupDeliveryPreview, GroupDeliveryResult, GroupRoomAttachmentInput, GroupRoomObserveResult, GroupRoomObserveTarget, GroupRoomSendResult, GroupRoomSendTarget, ProxyEnvDiagnosticsDto, ProxyNode, ProxyNodeResult, ProxyPool, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import type { WorkdataAccountMappingDto, WorkdataDeviceSummaryDto, WorkdataImportResultDto, WorkdataPairingResultDto, WorkdataPayloadDto, WorkdataPreviewDto } from '../../contracts/workdata-transfer';
 
@@ -127,6 +127,10 @@ export class NativeBridge {
   unbindProxyPool(accountId: string): Promise<ProxyPoolSnapshot> { return this.auditedInvoke('feature:proxy-unbind', 'proxy_pool_unbind', { accountId }); }
   testProxyNodes(nodes: ProxyNode[]): Promise<ProxyNodeResult[]> { return this.auditedInvoke('feature:proxy-test', 'proxy_pool_test', { nodes }); }
   refreshProxyRoute(accountId: string): Promise<ProxyPoolSnapshot> { return this.auditedInvoke('feature:proxy-refresh-route', 'proxy_pool_refresh_route', { accountId }); }
+  proxyEnvDiagnostics(): Promise<ProxyEnvDiagnosticsDto> { return this.creativeInvoke('proxy_env_diagnostics'); }
+  loadGroupHistory(groupId: string): Promise<GroupHistoryMessageDto[]> { return this.creativeInvoke('group_history_load', { groupId }); }
+  saveGroupHistory(groupId: string, messages: GroupHistoryMessageDto[]): Promise<GroupHistoryMessageDto[]> { return this.creativeInvoke('group_history_save', { groupId, messages }); }
+  clearGroupHistory(groupId: string): Promise<void> { return this.auditedInvoke('feature:group-history-clear', 'group_history_clear', { groupId }); }
   saveVideoBlob(dataUrl: string): Promise<string> { return this.auditedInvoke('feature:creative-video-save-local', 'creative_save_local_result', { dataUrl }); }
   groups(): Promise<CollaborationGroup[]> { return this.creativeInvoke('groups_snapshot'); }
   saveGroup(group: CollaborationGroup): Promise<CollaborationGroup[]> { return this.auditedInvoke('feature:group-save', 'group_save', { group }); }

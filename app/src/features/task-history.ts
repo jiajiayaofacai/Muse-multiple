@@ -2,7 +2,6 @@ import type { AccountDto } from '../../contracts/workspace';
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import { escapeHtml as esc } from '../ui/markup';
 import { accountLabel } from './workspace-state';
-import './task-history.css';
 
 export interface TaskHistoryBridge {
   taskHistory(): Promise<TaskHistorySnapshot>;
@@ -27,7 +26,7 @@ export function createTaskHistoryPage(
 ): TaskHistoryController {
   const element = document.createElement('section');
   element.className = 'task-history-page';
-  element.innerHTML = `<header><div><span class="eyebrow">LOCAL ACTIVITY</span><h1>任务与下载记录</h1><p>仅显示本机可确认的信息。未知结果需在所属账号检查；不会自动重发。</p></div><button type="button" data-history-refresh>刷新记录</button></header>
+  element.innerHTML = `<header><div><h1>任务与下载记录</h1><p>仅显示本机可确认的信息。未知结果需在所属账号检查；不会自动重发。</p></div><button type="button" data-history-refresh>刷新记录</button></header>
     <p class="task-history-status" role="status" aria-live="polite"></p><label class="task-history-filter">筛选<input data-history-filter aria-label="筛选任务与下载记录" placeholder="账号、文件名、状态"></label>
     <div class="task-history-sections"><section><h2>下载</h2><div data-history-downloads></div></section><section><h2>创意任务</h2><div data-history-tasks></div></section></div>`;
 

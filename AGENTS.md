@@ -14,11 +14,12 @@
 - 当前开发环境为 Windows。其他平台的支持范围需明确后再实施，不假设已有跨平台兼容性。
 - 未经明确要求，不修改参考项目，不创建额外应用骨架，不搬运整套依赖和架构。
 
-### 当前产品状态（2026-12-28，`v0.4.0`）
+### 当前产品状态（2026-12-29，`v0.7.0`）
 
-- 正式版基线为 `main@dc36fa7`（PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`，标签 `v0.4.0`），已同步至 `origin/main` 与 `origin/v0.4.0`。旧功能分支 `feat/native-group-chat-room` 与临时构建目录已清理；当前工作区仅保留 `main`。后续开发应从 `main` 新建功能分支并经 PR 合入。
-- 当前实现、自动化门禁与规划以 `specs/state.yaml`、`specs/plans/PLAN-2026-12-27-native-group-chat-room.md`、`specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md`（`v0.5.0` P0）与 `specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md`（`v0.6.0` P1）为准；历史阶段记录见 `specs/verifications/probe-creative-v2.md`（`v0.3.0`）、`specs/verifications/e16-local-completion.md` 与 `specs/verifications/quota-refresh-v020.md`；文档导航见根 README。历史测试结果不得包装为本轮重跑。
-- 已实现（含 `v0.3.0`–`v0.4.0`）：独立账号资料/生命周期、活动/草稿/pin 保护、账号整理/非敏感备份、历史、收藏、固定账号审批队列、随机失效预筛、代理池与带账密本地代理中继、`.musecred` 口令加密凭证备份、三路额度与双层额度卡、定时巡检/低频保活、休眠组、视频冷却（7d/24h/地区）、Muse Video 2 / Image 2 快捷创意台升级、创意无限画布 v2、Chrome 书签式侧栏自由拖拽排序与文件夹式分组（滚动位置保持、「新建分组」+「新增账号」并排）、双空白槽预热、签名加密工作数据迁移、历史图片跨进程只读恢复、**微信群式单流群聊（共享群聊上下文、`@成员`/`@全体` 并发触发并保留 `@` 前缀、`@` 弹窗「加粗名称 + 普通账号」、右侧原生 WebView2 抽屉承接审批卡/安全卡片/连接器 OAuth）**、**仪表盘多账号并行巡检与额度刷新（定时巡检跨代理并发、同代理 `1.2s` 错峰）**、**合并「探测账号」（含停止态自动唤醒 VM）**与**「虚拟形象」通用占位名过滤修复**。
+- 本轮发布版本为 **`v0.7.0`**（基于 `v0.5.0` `main@99ef5b4` 合入 `v0.6.0` P1 与 Muse-multiple 2.0 三栏桌面工作台 UI 全面重构），完整验证与边界记录见 `specs/verifications/v070-release-verification.md`。
+- 已实现（含 `v0.5.0`–`v0.7.0`）：三栏桌面工作台 UI 2.0（`68px` App Dock + `256px`/`64px` 独立账号与群聊栏 + 全高圆角悬浮画布、浅色 D / 深曜 B 双主题、渐变按钮、`.ui-switch` 拨动开关、可视化比例/时长芯片、Bento 首页、Master-Detail 双栏页与 macOS 双栏设置页）、极简侧栏额度环、仪表盘一键体检与代理测速/环境变量诊断、Rust 按群分片群聊历史持久化/搜索/Markdown 导出及可选工作数据迁移、微信群单流群聊（含群通知、图片预览/中继、OAuth 加固）、保活防抖与历史图片只读恢复。
+- `v0.7.0` 自动化门禁：前端 `typecheck`/`lint`/`build`、**429 Vitest**（31 文件，语句 `86.8%`、分支 `80.67%`、函数 `88.08%`、行 `92.27%`）、**99 站点**、**4 连接器**、**12 Edge E2E**、Rust `fmt`/`clippy --locked`/**148 测试**、Windows WebView2 隔离探针 `native-probe` **23/23**、`native-group-room-probe` **8/8**、`native-workdata-probe` **5/5** 全部通过。
+- `v0.7.0` 真实账号只读轮换 CLI 探测（零 UI/CDP/PII）：`#3` 通过（`session=confirmed`、`profile=available`、`98%`、`31B`）；`#4↔#5` 冷加载 `stepA1`/`stepB` 返回 `page_not_ready`、`stepA2 (#4)` 通过（`99%`、`31B`）；`#1↔#6` 中 `#6` 通过（`100%`、`4B`），`#1` 自然过期（`401 reauthRequired`）正确清除旧额度并保留原资料。待人工/外部验收：`#1` 原页手动重登、历史视频惰性占位恢复策略、真实代理出口/`407`、物理双设备迁移及 MSI/NSIS 实机安装升级与代码签名。
 - 队列最多 20 项、未来 30 天；授权绑定账号 UUID、完整内容、规格与时间，领取及审计同事务。定时器比本次预期触发晚超过 60 秒时标 missed 并清除批准；准时的已知 busy 重试保留授权。未知结果绝不重发。
 - 代理只在新视图创建时绑定，失效 fail-closed；隧道成功不证明最终出口。协作 dispatched 不等于服务端成功；原任务恢复只读、不重发（历史视频因惰性占位在零点击红线下维持 fail-closed）。
 - 工作数据迁移只含所选组织信息、收藏和协作组，不含 Profile、Cookie/token 或登录存储。`.musecred` 导出强制 `PBKDF2 + AES-256-GCM`。配对撤销只阻止本机后续导入，不能撤回已解密数据或注销服务端会话。
@@ -27,7 +28,7 @@
 - `v0.4.0` 自动化门禁：前端 `typecheck`/`lint`/`build`、**411 Vitest**（30 文件，语句 `86.9%`、分支 `80.41%`、函数 `89.09%`、行 `92.54%`，门槛各 `80%`）、**96 站点**（含 `group-room-observe.test.cjs` 4 项、`group-room-send.test.cjs` 5 项及「虚拟形象」占位名过滤回归）、Windows WebView2 隔离探针 `native-group-room-probe.cjs` **8/8 PASS**；Rust `fmt`/`clippy --locked`/**142 测试**通过。
 - 历史 `v0.3.0` 真实 6 账号轮换实测（零 CDP、脱敏）：6/6 会话有效、6/6 工作区已分配、6/6 双层额度可读、5/6 资料可用（`#3` 为 `profile=missing`）；`#2→#6→#2` 切换隔离、真实生图（`#5` 22.7s）、多参考（`#1` 26.7s）、冷却跳过与真实 MP4 视频（`#1` 74.8s `4.1MB`）、`#5`（`303506` B）与 `#1`（`10030` B）历史图片只读恢复通过。真实会话过期重登、真实代理出口、`.musecred` 物理双设备迁移与 MSI/NSIS 安装升级仍未验收。
 - 用户日常登录必须用 Release 与默认资料，不打开 Debug 或临时档案替代日常账号。只让用户在原页输入认证信息；不读取真实 Profile、截图认证内容或向真实账号启用 CDP。
-- 当前本地唯一交付产物目录为 `app/src-tauri/target/release/0.4.0/`（基于 `v0.4.0` / `dc36fa7` 独立 scratch 构建）：便携版 `muse-multiple.exe`（`14,849,536` B，SHA-256 `8B3C921CAD64414111F715140FE8665F92EDF1E5BBBEE58A2390BD76539963B0`）、NSIS `Muse-multiple_0.4.0_x64-setup.exe`（`3,756,433` B，SHA-256 `EFBACAAFCCA4585362A9712C8EE87BCA099251A337A875F7786526AA181CF1F9`）、MSI `Muse-multiple_0.4.0_x64_en-US.msi`（`5,312,512` B，SHA-256 `B7DFEC24111835C10E922B758DE6B1E8A3C6A85D4F429DF84C88BC2B321E010D`，COM 只读核验通过）及 `SHA256SUMS.txt`；三份产物均 `NotSigned`，未执行实机安装升级。
+- 正式发布产物交付至 `app/src-tauri/target/release/0.7.0/`（由干净标签 `v0.7.0` 在独立 scratch 目录构建并完成 Windows Installer COM 只读核验，未签名、未执行实机安装升级）。
 
 ## 参考项目与源码边界
 

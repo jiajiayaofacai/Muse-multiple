@@ -28,14 +28,14 @@ async function shell(browser, mode, hasAccount = true) {
     } };
   }, hasAccount);
   await page.goto('http://tauri.localhost');
-  await expect(page.locator('.hero [data-action=add-account]')).toBeEnabled();
+  await expect(page.locator('.home-command-actions [data-action=add-account]')).toBeEnabled();
   return page;
 }
 
 async function route(page, action) {
-  const toggle = page.locator('[data-action=toggle-local-tools]');
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-  await page.locator(`.sidebar [data-action="${action}"]`).click();
+  const creative = ['creative-image', 'creative-video', 'video-canvas', 'creative-library'].includes(action);
+  await page.locator(`.app-dock [data-action="${creative ? 'open-creative-hub' : 'open-tools-hub'}"]`).click();
+  await page.locator(`.hub-tabs-bar [data-action="${action}"]`).click();
 }
 
 const color = (locator, property) => locator.evaluate((el, prop) => getComputedStyle(el)[prop], property);
@@ -51,7 +51,7 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
   await t.test('enabled navigation text contrasts with the top bar', async () => {
     const page = await shell(browser, 'light');
     try {
-      const ratio = contrast(await color(page.locator('.top-actions [data-action=dashboard]'), 'color'), await color(page.locator('.topbar'), 'backgroundColor'));
+      const ratio = contrast(await color(page.locator('.app-dock [data-action=dashboard]'), 'color'), await color(page.locator('.app-dock'), 'backgroundColor'));
       assert.ok(ratio >= 4.5, `navigation contrast ${ratio.toFixed(2)}:1`);
     } finally { await page.close(); }
   });
@@ -67,12 +67,12 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
   await t.test('account dialog fields use the dark palette and retain keyboard focus', async () => {
     const page = await shell(browser, 'dark');
     try {
-      await page.locator('.hero [data-action=add-account]').click();
+      await page.locator('.home-command-actions [data-action=add-account]').click();
       const dialog = page.locator('.workspace-dialog:modal');
       await expect(dialog.locator('#dialog-account')).toBeFocused();
       for (const field of ['#dialog-account', '#dialog-input', '#dialog-note']) {
-        await expect(dialog.locator(field)).toHaveCSS('background-color', 'rgb(32, 39, 53)');
-        await expect(dialog.locator(field)).toHaveCSS('color', 'rgb(219, 227, 242)');
+        await expect(dialog.locator(field)).toHaveCSS('background-color', 'rgb(21, 26, 36)');
+        await expect(dialog.locator(field)).toHaveCSS('color', 'rgb(226, 232, 245)');
       }
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
@@ -151,7 +151,7 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
     const page = await shell(browser, 'light', false);
     try {
       await route(page, 'creative-library');
-      await expect(page.locator('[data-library-save]')).toHaveCSS('background-color', 'rgb(82, 110, 219)');
+      await expect(page.locator('[data-library-save]')).toHaveCSS('background-color', 'rgb(59, 91, 219)');
       await route(page, 'local-queue');
       const add = page.locator('[data-queue-add]');
       await expect(add).toBeDisabled();

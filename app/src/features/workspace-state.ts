@@ -213,6 +213,29 @@ export function formatQuotaDisplay(quota: AccountQuotaDto | null | undefined, no
   return balance;
 }
 
+export interface QuotaRingSpec {
+  percent: number | null;
+  tone: 'high' | 'mid' | 'low' | 'unlimited' | 'unknown';
+  label: string;
+}
+
+export function quotaRingSpec(quota: AccountQuotaDto | null | undefined, now = Date.now()): QuotaRingSpec {
+  const label = quotaBalance(quota, now);
+  if (!quota || quota.state === 'checking' || quota.stale || quota.checkedAt == null || quota.checkedAt > now || now - quota.checkedAt > 5 * 60_000) {
+    return { percent: null, tone: 'unknown', label };
+  }
+  if (quota.state === 'unlimited') return { percent: 100, tone: 'unlimited', label };
+  if (quota.state === 'depleted') return { percent: 0, tone: 'low', label };
+  if (quota.remainingPercent == null) {
+    if (quota.quotaTier === 'low') return { percent: 15, tone: 'low', label };
+    if (quota.quotaTier === 'normal') return { percent: 70, tone: 'high', label };
+    return { percent: null, tone: 'unknown', label };
+  }
+  const percent = Math.max(0, Math.min(100, Math.round(quota.remainingPercent)));
+  const tone = percent >= 50 ? 'high' : percent >= 20 ? 'mid' : 'low';
+  return { percent, tone, label };
+}
+
 export function videoReadyAccounts(snapshot: WorkspaceSnapshot | null, now = Date.now()): AccountDto[] {
   if (!snapshot) return [];
   return snapshot.accounts.filter(account => {

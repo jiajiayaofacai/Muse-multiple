@@ -53,7 +53,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
     const state = await act({ type: 'createTab', accountId: account.id, url: site });
     const tab = state.tabs.at(-1);
     await shell.locator(`.sidebar [data-action="select-account"][data-id="${account.id}"]`).click();
-    await shell.waitForFunction(id => document.querySelector(`.sidebar [data-id="${id}"]`)?.getAttribute('aria-current') === 'page', account.id);
+    await shell.waitForFunction(id => document.querySelector(`.sidebar [data-action="select-account"][data-id="${id}"]`)?.getAttribute('aria-current') === 'page', account.id);
     if (!accountBrowsers.has(account.id)) {
       const findPort = async directory => {
         for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
@@ -158,7 +158,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   const marker = await same.page.evaluate(() => { window.__nativeProbeRetained = crypto.randomUUID(); return window.__nativeProbeRetained; });
   const beforePopup = await snapshot();
   await shell.locator(`.sidebar [data-action="select-account"][data-id="${b.id}"]`).click();
-  await shell.waitForFunction(id => document.querySelector(`.sidebar [data-id="${id}"]`)?.getAttribute('aria-current') === 'page', b.id);
+  await shell.waitForFunction(id => document.querySelector(`.sidebar [data-action="select-account"][data-id="${id}"]`)?.getAttribute('aria-current') === 'page', b.id);
   const accountEndpoint = async account => {
     const contents = await fs.readFile(path.join(dataRoot, 'profiles', account.id, 'EBWebView', 'DevToolsActivePort'), 'utf8');
     return `http://127.0.0.1:${Number(contents.split('\n')[0])}`;
@@ -269,7 +269,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   await shell.locator(`.sidebar [data-action="select-account"][data-id="${a.id}"]`).click();
   await shell.locator('.account-notice').waitFor({ state: 'visible' });
   assert.match(await shell.locator('.account-notice').textContent(), /M0 合成 A/);
-  await shell.locator('.top-actions [data-action="console"]').click();
+  await shell.locator('.app-dock [data-action="console"]').click();
   await shell.locator('#workspace-console').waitFor({ state: 'visible' });
   await waitFor(() => shell.evaluate(() => {
     const slot = document.querySelector('.native-slot').getBoundingClientRect();
@@ -284,7 +284,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   }, 'actual native viewport follows reserved slot');
   assert(await shell.locator('.error-banner').isHidden());
   assert.equal(await same.page.evaluate(() => window.__nativeProbeRetained), marker, 'popup/console must not reload source');
-  await shell.locator('.top-actions [data-action="console"]').click();
+  await shell.locator('.app-dock [data-action="console"]').click();
   passed('popup lifecycle and console retain original page and native viewport layout');
   const orphan = await open(parentA);
   await click(orphan.page, 'close-opener');

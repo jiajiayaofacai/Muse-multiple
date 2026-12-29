@@ -3,7 +3,6 @@ import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import type { TaskHistorySnapshot } from '../../contracts/task-history';
 import { escapeHtml as esc } from '../ui/markup';
 import { accountLabel } from './workspace-state';
-import './local-task-queue.css';
 
 export type QueueState = 'pending' | 'scheduled' | 'rejected' | 'revoked' | 'submitting' | 'processing' | 'completed' | 'failed' | 'unknown' | 'missed';
 export interface QueueEntry {
@@ -205,9 +204,11 @@ function toTaskState(task: CreativeTask, mode: CreativeMode, taskId?: string): Q
 export function createLocalTaskQueue(host: HTMLElement, bridge: LocalQueueBridge): LocalTaskQueueController {
   const element = document.createElement('section');
   element.className = 'local-task-queue';
-  element.innerHTML = `<header><div><span class="eyebrow">LOCAL SCHEDULER</span><h1>本机定时队列</h1><p>只在工作台运行期间触发。重启不会补跑或重发未知任务。</p></div><span data-queue-status role="status" aria-live="polite"></span></header>
-    <form data-queue-form><label>类型<select name="mode"><option value="image">图片</option><option value="video">视频</option></select></label><label>目标账号<select name="accountId" required><option value="">选择固定目标账号</option></select></label><label>提示词<textarea name="prompt" maxlength="4000" required></textarea></label><label>规格<select name="option"><option value="1024x1024">图片 1:1</option><option value="1536x1024">图片 3:2</option><option value="1024x1536">图片 2:3</option><option value="16:9">视频/图 16:9</option><option value="1:1">视频/图 1:1</option><option value="9:16">视频/图 9:16</option><option value="21:9">视频/图 21:9</option><option value="4:3">视频/图 4:3</option><option value="3:4">视频/图 3:4</option></select></label><label>视频时长（秒，仅视频）<select name="duration"><option value="8" selected>8 秒（默认）</option><option value="4">4 秒</option><option value="6">6 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="20">20 秒</option><option value="30">30 秒</option></select></label><label>执行时间（本地）<input type="datetime-local" name="runAt" required></label><label class="queue-preauthorization"><input type="checkbox" name="authorized">明确预授权：到期时仅向所选账号提交此提示词一次</label><button type="submit" class="primary" data-queue-add>加入一次性队列</button></form>
-    <div class="queue-list" data-queue-list></div><details><summary>本机授权审计（最近 100 条）</summary><ol data-queue-audit></ol></details>`;
+  element.innerHTML = `<header><div><h1>本机定时队列</h1><p>只在工作台运行期间触发。重启不会补跑或重发未知任务。</p></div><span data-queue-status role="status" aria-live="polite"></span></header>
+    <div class="queue-master-detail">
+      <form data-queue-form><label>类型<select name="mode"><option value="image">图片</option><option value="video">视频</option></select></label><label>目标账号<select name="accountId" required><option value="">选择固定目标账号</option></select></label><label>提示词<textarea name="prompt" maxlength="4000" required></textarea></label><label>规格<select name="option"><option value="1024x1024">图片 1:1</option><option value="1536x1024">图片 3:2</option><option value="1024x1536">图片 2:3</option><option value="16:9">视频/图 16:9</option><option value="1:1">视频/图 1:1</option><option value="9:16">视频/图 9:16</option><option value="21:9">视频/图 21:9</option><option value="4:3">视频/图 4:3</option><option value="3:4">视频/图 3:4</option></select></label><label>视频时长（秒，仅视频）<select name="duration"><option value="8" selected>8 秒（默认）</option><option value="4">4 秒</option><option value="6">6 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="20">20 秒</option><option value="30">30 秒</option></select></label><label>执行时间（本地）<input type="datetime-local" name="runAt" required></label><label class="ui-switch queue-preauthorization"><input type="checkbox" name="authorized"><span>明确预授权：到期时仅向所选账号提交一次</span></label><button type="submit" class="primary" data-queue-add>加入一次性队列</button></form>
+      <div class="queue-list-pane"><div class="queue-list" data-queue-list></div><details><summary>本机授权审计（最近 100 条）</summary><ol data-queue-audit></ol></details></div>
+    </div>`;
   const status = element.querySelector<HTMLElement>('[data-queue-status]')!;
   const listNode = element.querySelector<HTMLElement>('[data-queue-list]')!;
   const auditNode = element.querySelector<HTMLOListElement>('[data-queue-audit]')!;

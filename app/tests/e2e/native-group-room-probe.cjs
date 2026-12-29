@@ -222,9 +222,9 @@ async function findDevToolsPort(directory) {
     assert.equal(initial.accounts.length, 0, 'Must use a brand-new empty scratch profile');
     assert.equal(initial.tabs.length, 0, 'No pre-existing tabs allowed');
 
-    // Verify sidebar button move: 新建分组 + 新增账号 sit inside 对话 header; no standalone add-nav.
+    // Verify sidebar button move: 新建分组 + 新增账号 sit inside .roster-header; no standalone add-nav.
     const headChecks = await shell.evaluate(() => {
-      const head = document.querySelector('.account-group .account-group-head');
+      const head = document.querySelector('.roster-header');
       return {
         hasCreateGroup: Boolean(head?.querySelector('[data-action="create-group"]')),
         hasAddAccount: Boolean(head?.querySelector('[data-action="add-account"]')),
@@ -232,7 +232,7 @@ async function findDevToolsPort(directory) {
       };
     });
     assert.deepEqual(headChecks, { hasCreateGroup: true, hasAddAccount: true, hasStandaloneAddNav: false });
-    pass('sidebar places 新建分组 and 新增账号 inside 对话 header with no standalone add-nav');
+    pass('sidebar places 新建分组 and 新增账号 inside roster header with no standalone add-nav');
 
     memorySamples.push(await measureMemory('baseline_shell_only'));
 
@@ -426,7 +426,7 @@ async function findDevToolsPort(directory) {
       return snap.tabs.find(t => t.accountId === b.id && t.purpose === 'normal');
     }, 'clicking B in 对话 creates normal tab even after group chat');
     assert.equal((await snapshot()).runtimes.find(r => r.accountId === b.id).activeTabId, bNormalTab.id);
-    assert.equal(await shell.locator('.browser-view').isVisible(), true);
+    await shell.locator('.browser-view').waitFor({ state: 'visible', timeout: 5000 });
     pass('clicking B in 对话 after group chat creates and opens B normal tab cleanly (Bug #2 fixed)');
 
     console.log(JSON.stringify({

@@ -1,14 +1,13 @@
 import { MAX_WORKDATA_PAYLOAD_BYTES } from '../../contracts/workdata-transfer';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import type { AccountOrganizationSnapshot } from '../../contracts/account-organization';
-import type { CollaborationGroup } from '../../contracts/feature-expansion';
+import type { CollaborationGroup, GroupHistoryMessageDto } from '../../contracts/feature-expansion';
 import type {
   WorkdataAccountMappingDto, WorkdataDeviceSummaryDto, WorkdataFavoriteDto,
-  WorkdataImportResultDto, WorkdataPayloadDto, WorkdataPreviewDto,
+  WorkdataGroupHistoryDto, WorkdataImportResultDto, WorkdataPayloadDto, WorkdataPreviewDto,
 } from '../../contracts/workdata-transfer';
 import { exportLibraryForTransfer, importLibraryFromTransfer } from './creative-library';
 import { escapeHtml as esc } from '../ui/markup';
-import './workdata-transfer-panel.css';
 
 export interface WorkdataTransferBridge {
   workdataDeviceSummary(devicePassphrase: string): Promise<WorkdataDeviceSummaryDto>;
@@ -22,6 +21,8 @@ export interface WorkdataTransferBridge {
   updateAccountOrganization(entries: AccountOrganizationSnapshot['entries']): Promise<WorkspaceSnapshot>;
   groups(): Promise<CollaborationGroup[]>;
   saveGroup(group: CollaborationGroup): Promise<CollaborationGroup[]>;
+  loadGroupHistory?(groupId: string): Promise<GroupHistoryMessageDto[]>;
+  saveGroupHistory?(groupId: string, messages: GroupHistoryMessageDto[]): Promise<GroupHistoryMessageDto[]>;
 }
 export interface WorkdataTransferPanel {
   element: HTMLElement;
@@ -54,6 +55,7 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
   let mappingSelections = new Map<string, string>();
   let selectedAccounts = new Set<string>();
   let includeGroups = false;
+  let includeGroupHistory = false;
   let includeFavorites = false;
   let selectionInitialized = false;
   let busy = false;
@@ -79,11 +81,11 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       const options = accounts.map(target => `<option value="${esc(target.id)}">${esc(target.name)}</option>`).join('');
       return `<label class="workdata-map-row">来源「${esc(account.accountName)}」<select data-source-map="${esc(account.accountId)}"><option value="">跳过此账号</option>${options}</select></label>`;
     }).join('') : '';
-    const review = preview ? `<div class="workdata-review"><h3>待导入内容</h3><p>来源设备 <code>${esc(preview.sourceDeviceId)}</code>；${preview.accounts.length} 个账号组织记录、${preview.groupCount} 个协作组、${preview.favoriteCount} 项收藏。包将在 ${esc(new Date(preview.expiresAt).toLocaleString('zh-CN'))} 到期。</p>${mapping}<button type="button" data-workdata-import ${busy ? 'disabled' : ''}>映射并导入本机工作数据</button></div>` : '';
-    element.innerHTML = `<header><span class="eyebrow">ENCRYPTED WORK DATA</span><h2>跨设备工作数据迁移</h2><p>通过两台设备之间手动传递签名加密包；只包含你选择的账号组织资料，以及可选的协作组和本机收藏。不包含 Cookie、Profile、localStorage、聊天记录或代理凭据。</p></header>
+    const review = preview ? `<div class="workdata-review"><h3>待导入内容</h3><p>来源设备 <code>${esc(preview.sourceDeviceId)}</code>；${preview.accounts.length} 个账号组织记录、${preview.groupCount} 个协作组、${preview.favoriteCount} 项收藏${preview.groupHistoryCount ? `、${preview.groupHistoryCount} 条群聊记录` : ''}。包将在 ${esc(new Date(preview.expiresAt).toLocaleString('zh-CN'))} 到期。</p>${mapping}<button type="button" data-workdata-import ${busy ? 'disabled' : ''}>映射并导入本机工作数据</button></div>` : '';
+    element.innerHTML = `<header><h2>跨设备工作数据迁移</h2><p>通过两台设备之间手动传递签名加密包；只包含你选择的账号组织资料，以及可选的协作组、本机收藏和群聊文本记录。不包含 Cookie、Profile、localStorage 或代理凭据。</p></header>
       <p class="workdata-status" role="status" aria-live="polite">${esc(error || notice || (busy ? '处理中…' : '尚未进行迁移。'))}</p>
       <section class="workdata-card"><h3 id="workdata-device-heading">本机设备配对</h3>${deviceBlock}</section>
-      <section class="workdata-card"><h3 id="workdata-export-heading">导出非敏感工作数据</h3><form data-workdata-export aria-labelledby="workdata-export-heading"><fieldset><legend>选择来源账号（至少一个）</legend>${accountChoices || '<p>当前没有本机账号。</p>'}</fieldset><label class="workdata-choice"><input type="checkbox" data-include-groups ${includeGroups ? 'checked' : ''}>包含所选账号都属于的本机协作组</label><label class="workdata-choice"><input type="checkbox" data-include-favorites ${includeFavorites ? 'checked' : ''}>包含本机提示词与素材收藏（最多 12 MiB）</label><label for="workdata-target-device">已配对目标设备</label><select id="workdata-target-device" name="targetDevice" required><option value="">选择目标设备</option>${targets}</select><label for="workdata-export-pass">加密口令（至少 12 个字符）</label><input id="workdata-export-pass" type="password" name="passphrase" minlength="12" maxlength="256" autocomplete="new-password" required><label for="workdata-export-confirm">确认加密口令</label><input id="workdata-export-confirm" type="password" name="passphraseConfirm" minlength="12" maxlength="256" autocomplete="new-password" required><button type="submit" ${busy || !device ? 'disabled' : ''}>生成签名加密包</button></form><label for="workdata-bundle">加密包（仅密文，可手动传到目标设备）</label><textarea id="workdata-bundle" data-workdata-bundle readonly rows="5">${esc(bundle)}</textarea></section>
+      <section class="workdata-card"><h3 id="workdata-export-heading">导出非敏感工作数据</h3><form data-workdata-export aria-labelledby="workdata-export-heading"><fieldset><legend>选择来源账号（至少一个）</legend>${accountChoices || '<p>当前没有本机账号。</p>'}</fieldset><label class="ui-switch workdata-choice"><input type="checkbox" data-include-groups ${includeGroups ? 'checked' : ''}><span>包含所选账号都属于的本机协作组</span></label><label class="ui-switch workdata-choice"><input type="checkbox" data-include-group-history ${includeGroupHistory ? 'checked' : ''}><span>包含所选协作组的非敏感群聊文本记录（默认关闭）</span></label><label class="ui-switch workdata-choice"><input type="checkbox" data-include-favorites ${includeFavorites ? 'checked' : ''}><span>包含本机提示词与素材收藏（最多 12 MiB）</span></label><label for="workdata-target-device">已配对目标设备</label><select id="workdata-target-device" name="targetDevice" required><option value="">选择目标设备</option>${targets}</select><label for="workdata-export-pass">加密口令（至少 12 个字符）</label><input id="workdata-export-pass" type="password" name="passphrase" minlength="12" maxlength="256" autocomplete="new-password" required><label for="workdata-export-confirm">确认加密口令</label><input id="workdata-export-confirm" type="password" name="passphraseConfirm" minlength="12" maxlength="256" autocomplete="new-password" required><button type="submit" ${busy || !device ? 'disabled' : ''}>生成签名加密包</button></form><label for="workdata-bundle">加密包（仅密文，可手动传到目标设备）</label><textarea id="workdata-bundle" data-workdata-bundle readonly rows="5">${esc(bundle)}</textarea></section>
       <section class="workdata-card"><h3 id="workdata-import-heading">导入工作数据包</h3><form data-workdata-preview aria-labelledby="workdata-import-heading"><label for="workdata-envelope">签名加密包</label><textarea id="workdata-envelope" name="envelope" maxlength="33558528" rows="5" required autocomplete="off" spellcheck="false"></textarea><label for="workdata-import-pass">加密口令</label><input id="workdata-import-pass" type="password" name="passphrase" minlength="12" maxlength="256" autocomplete="current-password" required><button type="submit" ${busy || !device ? 'disabled' : ''}>验证并预览</button></form>${review}</section>
       <p class="workdata-warning"><strong>范围说明：</strong>此功能只迁移上述本机工作数据，不迁移 Muse 登录态。完整 WebView2 Profile、Cookie、IndexedDB/localStorage 和网站安全挑战状态迁移尚不可用；验证码及两步验证仍须手动完成。</p>`;
 
@@ -91,6 +93,7 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       if (input.checked) selectedAccounts.add(input.value); else selectedAccounts.delete(input.value);
     }));
     element.querySelector<HTMLInputElement>('[data-include-groups]')?.addEventListener('change', event => { includeGroups = (event.currentTarget as HTMLInputElement).checked; });
+    element.querySelector<HTMLInputElement>('[data-include-group-history]')?.addEventListener('change', event => { includeGroupHistory = (event.currentTarget as HTMLInputElement).checked; });
     element.querySelector<HTMLInputElement>('[data-include-favorites]')?.addEventListener('change', event => { includeFavorites = (event.currentTarget as HTMLInputElement).checked; });
     element.querySelectorAll<HTMLSelectElement>('[data-source-map]').forEach(select => {
       select.value = mappingSelections.get(select.dataset.sourceMap!) ?? '';
@@ -135,6 +138,19 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
     for (const group of result.payload.groups) {
       await bridge.saveGroup(group);
       if (signal.aborted) return;
+    }
+    if (result.payload.groupHistories?.length && typeof bridge.saveGroupHistory === 'function') {
+      for (const bundleItem of result.payload.groupHistories) {
+        const existing = typeof bridge.loadGroupHistory === 'function'
+          ? await bridge.loadGroupHistory(bundleItem.groupId).catch(() => [])
+          : [];
+        const byId = new Map<string, GroupHistoryMessageDto>();
+        for (const msg of existing) byId.set(msg.id, msg);
+        for (const msg of bundleItem.messages) byId.set(msg.id, msg);
+        const mergedMessages = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
+        await bridge.saveGroupHistory(bundleItem.groupId, mergedMessages);
+        if (signal.aborted) return;
+      }
     }
     if (result.payload.favorites.length) {
       const favorites = result.payload.favorites.map((favorite: WorkdataFavoriteDto) => ({
@@ -188,10 +204,10 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       passwordInput.value = ''; confirmInput.value = '';
       const selected = [...selectedAccounts].filter(id => snapshot?.accounts.some(account => account.id === id));
       const names = selected.map(id => snapshot?.accounts.find(account => account.id === id)?.name ?? id);
-      const includeGroupData = includeGroups; const includeFavoriteData = includeFavorites;
+      const includeGroupData = includeGroups; const includeHistoryData = includeGroupHistory; const includeFavoriteData = includeFavorites;
       void run('准备所选本机工作数据…', async signal => {
         if (!device || !devicePassphrase || !device.peers.some(peer => peer.deviceId === target) || !selected.length || password.length < 12 || password !== confirmation) throw new Error('invalid-export');
-        const accepted = await confirm('确认加密导出工作数据', `目标设备 ${target}；账号：${names.join('、')}；${includeGroupData ? '包含协作组' : '不含协作组'}；${includeFavoriteData ? '包含本机收藏' : '不含本机收藏'}。不包含 Cookie、Profile 或登录凭据。继续？`, signal);
+        const accepted = await confirm('确认加密导出工作数据', `目标设备 ${target}；账号：${names.join('、')}；${includeGroupData ? '包含协作组' : '不含协作组'}；${includeHistoryData && includeGroupData ? '包含群聊文本记录' : '不含群聊文本记录'}；${includeFavoriteData ? '包含本机收藏' : '不含本机收藏'}。不包含 Cookie、Profile 或登录凭据。继续？`, signal);
         if (signal.aborted) return;
         if (!accepted) { notice = '已取消导出。'; return; }
         const current = snapshot;
@@ -216,7 +232,35 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
           fileName: item.record.fileName, mime: item.record.mime, blobSize: item.record.blobSize,
           blobBase64: item.blobBase64, createdAt: item.record.createdAt, updatedAt: item.record.updatedAt,
         }));
-        const payload: WorkdataPayloadDto = { version: 1, accounts: accountData, favorites, groups: groupData };
+        const groupHistories: WorkdataGroupHistoryDto[] = [];
+        if (includeHistoryData && groupData.length && typeof bridge.loadGroupHistory === 'function') {
+          for (const group of groupData) {
+            const history = await bridge.loadGroupHistory(group.id).catch(() => []);
+            if (signal.aborted) return;
+            if (history.length) {
+              groupHistories.push({
+                groupId: group.id,
+                messages: history.map(msg => ({
+                  id: msg.id,
+                  kind: msg.kind,
+                  createdAt: msg.createdAt,
+                  text: msg.text,
+                  accountId: msg.accountId ?? null,
+                  authorName: msg.authorName ?? null,
+                  status: msg.status ?? null,
+                  mediaCount: msg.mediaCount ?? null,
+                  mediaKinds: msg.mediaKinds ?? [],
+                  interactiveCard: msg.interactiveCard ?? null,
+                  cardSummary: msg.cardSummary ?? null,
+                  hasPopup: Boolean(msg.hasPopup),
+                })),
+              });
+            }
+          }
+        }
+        const payload: WorkdataPayloadDto = groupHistories.length
+          ? { version: 1, accounts: accountData, favorites, groups: groupData, groupHistories }
+          : { version: 1, accounts: accountData, favorites, groups: groupData };
         if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_WORKDATA_PAYLOAD_BYTES) throw new Error('workdata-payload-too-large');
         const signed = await bridge.exportWorkdata(target, payload, password, devicePassphrase);
         if (signal.aborted) return;
@@ -265,7 +309,7 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
         if (signal.aborted) return;
         await bridge.commitWorkdataImport(source.previewId);
         if (signal.aborted) return;
-        preview = null; mappingSelections = new Map(); notice = `已导入 ${result.mappedAccounts} 个账号映射、${result.favoriteCount} 项收藏和 ${result.groupCount} 个协作组。`;
+        preview = null; mappingSelections = new Map(); notice = `已导入 ${result.mappedAccounts} 个账号映射、${result.favoriteCount} 项收藏和 ${result.groupCount} 个协作组${result.groupHistoryCount ? `、${result.groupHistoryCount} 条群聊记录` : ''}。`;
       });
     }
   });

@@ -1,7 +1,6 @@
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import { createWorkdataTransferPanel, type WorkdataTransferBridge } from './workdata-transfer-panel';
 import { escapeHtml as esc } from '../ui/markup';
-import './device-transfer.css';
 
 export type SecureTransferBridge = WorkdataTransferBridge;
 export interface DeviceTransferController {
@@ -44,7 +43,7 @@ export function createDeviceTransferPage(
   let visible = false;
   let disposed = false;
   function render(snapshot: WorkspaceSnapshot | null): void {
-    element.innerHTML = `<header class="page-heading"><div><span class="eyebrow">LOCAL DEVICE TRANSFER</span><h1>设备配对与工作数据迁移</h1><p>只迁移你明确选择的本机工作数据，不创建远端同步服务器。</p></div></header>
+    element.innerHTML = `<header class="page-heading"><div><h1>设备配对与工作数据迁移</h1><p>只迁移你明确选择的本机工作数据，不创建远端同步服务器。</p></div></header>
       <aside class="transfer-warning"><h2>登录资料迁移尚不可用</h2><p>完整 WebView2 Profile、Cookie、localStorage、IndexedDB 与认证来源域迁移尚未实现或验收。原 Cookie-only 草案没有接入本版本，不能据此承诺目标设备免登录。新设备仍需由你在各账号原页完成登录及验证码／两步验证。</p></aside>`;
     panel.update(snapshot);
     element.append(panel.element);

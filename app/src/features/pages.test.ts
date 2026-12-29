@@ -135,10 +135,11 @@ describe('仪表盘额度状态', () => {
       runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: 1, safeMessage: null } }],
     };
     const freshHtml = dashboardPage(fresh);
-    expect(freshHtml).toContain('<td>42%</td>');
+    expect(freshHtml).toContain('<span>42%</span>');
+    expect(freshHtml).toContain('quota-bar-fill');
     expect(freshHtml).not.toContain('余量 42%');
     const extraHtml = dashboardPage(withExtra);
-    expect(extraHtml).toContain('<td>80% 31B</td>');
+    expect(extraHtml).toContain('<span>80% 31B</span>');
     expect(extraHtml).not.toContain('+31B');
     expect(extraHtml).not.toContain('12月28日');
     expect(dashboardPage(stale)).toContain('已过期');
@@ -158,6 +159,35 @@ describe('仪表盘额度状态', () => {
     const refreshing = dashboardPage(withReadyTab, true, { mode: 'quota', completed: 1, total: 2, failed: 0, done: false });
     expect(refreshing).toContain('刷新中 1/2');
     expect(refreshing).toContain('正在刷新额度并等待页面回执：1/2 个账号已处理。');
+  });
+
+  it('仪表盘渲染一键账号体检面板并区分空异常与异常操作按钮', () => {
+    const idle = dashboardPage(accountStatusSnapshot, true);
+    expect(idle).toContain('data-action="run-account-audit"');
+    const clean = dashboardPage(accountStatusSnapshot, true, null, {
+      checkedAt: Date.now(),
+      summary: { total: 0, errors: 0, warnings: 0, infos: 0 },
+      items: [],
+    });
+    expect(clean).toContain('当前已检查项未发现异常');
+    const withIssue = dashboardPage(accountStatusSnapshot, true, null, {
+      checkedAt: Date.now(),
+      summary: { total: 5, errors: 2, warnings: 2, infos: 1 },
+      items: [
+        { id: 'i1', severity: 'error', category: 'session', title: '甲：需要重新登录', detail: '401', accountId: 'a', action: { kind: 'open-account', label: '去重登' } },
+        { id: 'i2', severity: 'warn', category: 'session', title: '乙：未确认', detail: '待检查', accountId: 'a', tabId: 't1', action: { kind: 'probe-account', label: '立即探测' } },
+        { id: 'i3', severity: 'warn', category: 'cooldown', title: '丙：冷却中', detail: '24h', accountId: 'a', action: { kind: 'clear-cooldown', label: '解除冷却' } },
+        { id: 'i4', severity: 'error', category: 'proxy-route', title: '丁：代理异常', detail: 'fail', action: { kind: 'proxy-pools', label: '查看代理' } },
+        { id: 'i5', severity: 'info', category: 'proxy-env', title: '环境变量提示', detail: 'HTTP_PROXY' },
+      ],
+    }, true);
+    expect(withIssue).toContain('体检中…');
+    expect(withIssue).toContain('严重 2');
+    expect(withIssue).toContain('data-action="audit-open-account"');
+    expect(withIssue).toContain('data-action="audit-probe-account"');
+    expect(withIssue).toContain('data-action="clear-video-cooldown"');
+    expect(withIssue).toContain('data-action="proxy-pools"');
+    expect(withIssue).toContain('去重登');
   });
 });
 

@@ -248,4 +248,42 @@ describe('非敏感工作数据迁移', () => {
     expect(confirm.mock.calls[0][1]).toContain('来源账号 → 跳过');
     expect(bridge.confirmWorkdataImport).toHaveBeenCalledWith(previewId, [{ sourceAccountId: source, targetAccountId: null }], true);
   });
+
+  it('群聊文本记录默认关闭，显式勾选后随协作组导出并在导入时去重合并', async () => {
+    const groupObj = { id: '77777777-7777-4777-8777-777777777777', name: 'G', members: [{ accountId: accountA, role: '' }], sharedContext: '', createdAt: 1, updatedAt: 1 };
+    const loadGroupHistory = vi.fn().mockResolvedValue([{ id: 'h1', kind: 'user', createdAt: 10, text: 'hi' }]);
+    const saveGroupHistory = vi.fn().mockImplementation(async (_gid, msgs) => msgs);
+    bridge.groups.mockResolvedValue([groupObj]);
+    bridge.loadGroupHistory = loadGroupHistory;
+    bridge.saveGroupHistory = saveGroupHistory;
+    await unlock();
+    const includeHistory = panel.element.querySelector<HTMLInputElement>('[data-include-group-history]')!;
+    expect(includeHistory.checked).toBe(false);
+    const includeGroupsEl = panel.element.querySelector<HTMLInputElement>('[data-include-groups]')!;
+    includeGroupsEl.checked = true; includeGroupsEl.dispatchEvent(new Event('change'));
+    includeHistory.checked = true; includeHistory.dispatchEvent(new Event('change'));
+    fillExport(); submit('[data-workdata-export]');
+    await vi.waitFor(() => expect(bridge.exportWorkdata).toHaveBeenCalledOnce());
+    expect(loadGroupHistory).toHaveBeenCalledWith(groupObj.id);
+    expect(bridge.exportWorkdata.mock.calls[0][1].groupHistories).toEqual([
+      { groupId: groupObj.id, messages: [expect.objectContaining({ id: 'h1', text: 'hi' })] },
+    ]);
+
+    bridge.previewWorkdata.mockResolvedValueOnce({ ...preview, groupHistoryCount: 1 });
+    bridge.confirmWorkdataImport.mockResolvedValueOnce({
+      ...imported,
+      groupHistoryCount: 1,
+      payload: {
+        ...imported.payload,
+        groupHistories: [{ groupId: groupObj.id, messages: [{ id: 'h2', kind: 'member', createdAt: 20, text: 'new' }] }],
+      },
+    });
+    await previewImport();
+    expect(panel.element.textContent).toContain('1 条群聊记录');
+    panel.element.querySelector<HTMLButtonElement>('[data-workdata-import]')!.click();
+    await vi.waitFor(() => expect(saveGroupHistory).toHaveBeenCalledWith(groupObj.id, expect.arrayContaining([
+      expect.objectContaining({ id: 'h1' }),
+      expect.objectContaining({ id: 'h2' }),
+    ])));
+  });
 });

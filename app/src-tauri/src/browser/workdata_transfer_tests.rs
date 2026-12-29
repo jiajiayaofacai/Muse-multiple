@@ -64,6 +64,7 @@ fn payload() -> Payload {
             created_at: 1,
             updated_at: 2,
         }],
+        group_histories: vec![],
     }
 }
 fn binding(source: &str, target: &str) -> Binding {
@@ -414,4 +415,81 @@ fn export_requires_every_account_to_exist_and_canonical_media_encoding_is_bounde
         bytes
     );
     assert!(decode_bounded(&STANDARD.encode([1; 769]), 768).is_err());
+}
+
+#[test]
+fn group_histories_are_optional_validated_and_remapped_with_groups_and_accounts() {
+    let mut data = payload();
+    let group_id = data.groups[0].id.clone();
+    // Backward compatibility: legacy JSON without groupHistories still parses cleanly.
+    let mut legacy = serde_json::to_value(&data).unwrap();
+    legacy.as_object_mut().unwrap().remove("groupHistories");
+    let decoded_legacy: Payload = serde_json::from_value(legacy).unwrap();
+    assert!(decoded_legacy.group_histories.is_empty());
+    assert!(valid_payload(&decoded_legacy));
+
+    // Orphan group history rejected.
+    data.group_histories.push(GroupHistoryBundle {
+        group_id: Uuid::new_v4().to_string(),
+        messages: vec![],
+    });
+    assert!(!valid_payload(&data));
+
+    // Valid history remaps group_id and account_id, and drops unknown account_id while preserving author_name.
+    data.group_histories = vec![GroupHistoryBundle {
+        group_id: group_id.clone(),
+        messages: vec![
+            GroupHistoryMessage {
+                id: "m1".into(),
+                kind: "member".into(),
+                created_at: 10,
+                text: "你好".into(),
+                account_id: Some(SOURCE_ACCOUNT.into()),
+                author_name: Some("成员甲".into()),
+                status: Some("done".into()),
+                media_count: None,
+                media_kinds: vec![],
+                interactive_card: None,
+                card_summary: None,
+                has_popup: false,
+            },
+            GroupHistoryMessage {
+                id: "m2".into(),
+                kind: "member".into(),
+                created_at: 11,
+                text: "历史发言".into(),
+                account_id: Some(Uuid::new_v4().to_string()),
+                author_name: Some("已移除成员".into()),
+                status: Some("done".into()),
+                media_count: None,
+                media_kinds: vec![],
+                interactive_card: None,
+                card_summary: None,
+                has_popup: false,
+            },
+        ],
+    }];
+    assert!(valid_payload(&data));
+    let transfer_id = Uuid::new_v4().to_string();
+    let known = HashSet::from([TARGET_ACCOUNT.to_owned()]);
+    let mapping = vec![AccountMapping {
+        source_account_id: SOURCE_ACCOUNT.into(),
+        target_account_id: Some(TARGET_ACCOUNT.into()),
+    }];
+    let (remapped, _) = remap_payload(&data, &mapping, &known, &transfer_id).unwrap();
+    assert_eq!(remapped.group_histories.len(), 1);
+    assert_eq!(remapped.group_histories[0].group_id, remapped.groups[0].id);
+    assert_eq!(
+        remapped.group_histories[0].messages[0]
+            .account_id
+            .as_deref(),
+        Some(TARGET_ACCOUNT)
+    );
+    assert_eq!(remapped.group_histories[0].messages[1].account_id, None);
+    assert_eq!(
+        remapped.group_histories[0].messages[1]
+            .author_name
+            .as_deref(),
+        Some("已移除成员")
+    );
 }

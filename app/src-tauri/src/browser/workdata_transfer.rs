@@ -169,6 +169,36 @@ pub struct CollaborationGroup {
     pub created_at: u64,
     pub updated_at: u64,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupHistoryMessage {
+    pub id: String,
+    pub kind: String,
+    pub created_at: u64,
+    pub text: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub author_name: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub media_count: Option<u32>,
+    #[serde(default)]
+    pub media_kinds: Vec<String>,
+    #[serde(default)]
+    pub interactive_card: Option<String>,
+    #[serde(default)]
+    pub card_summary: Option<String>,
+    #[serde(default)]
+    pub has_popup: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupHistoryBundle {
+    pub group_id: String,
+    pub messages: Vec<GroupHistoryMessage>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Payload {
@@ -176,6 +206,8 @@ pub struct Payload {
     pub accounts: Vec<AccountMetadata>,
     pub favorites: Vec<Favorite>,
     pub groups: Vec<CollaborationGroup>,
+    #[serde(default)]
+    pub group_histories: Vec<GroupHistoryBundle>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -230,6 +262,8 @@ pub struct TransferPreview {
     pub accounts: Vec<SourceAccount>,
     pub favorite_count: usize,
     pub group_count: usize,
+    #[serde(default)]
+    pub group_history_count: usize,
     pub expires_at: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -245,6 +279,8 @@ pub struct ImportResult {
     pub mapped_accounts: usize,
     pub favorite_count: usize,
     pub group_count: usize,
+    #[serde(default)]
+    pub group_history_count: usize,
 }
 #[derive(Default)]
 pub struct WorkdataState {
@@ -453,7 +489,7 @@ fn valid_payload(payload: &Payload) -> bool {
         }
     }
     let mut groups = HashSet::new();
-    payload.groups.iter().all(|group| {
+    let groups_ok = payload.groups.iter().all(|group| {
         valid_id(&group.id)
             && groups.insert(&group.id)
             && !group.name.trim().is_empty()
@@ -463,6 +499,60 @@ fn valid_payload(payload: &Payload) -> bool {
             && group.members.iter().all(|member| {
                 accounts.contains(&member.account_id) && member.role.chars().count() <= 120
             })
+    });
+    if !groups_ok {
+        return false;
+    }
+    if payload.group_histories.len() > 100 {
+        return false;
+    }
+    let mut history_groups = HashSet::new();
+    let mut total_history_msgs = 0usize;
+    let allowed_ctrl = |c: char| !c.is_control() || matches!(c, '\n' | '\r' | '\t');
+    payload.group_histories.iter().all(|bundle| {
+        if !valid_id(&bundle.group_id)
+            || !groups.contains(&bundle.group_id)
+            || !history_groups.insert(&bundle.group_id)
+            || bundle.messages.len() > 2_000
+        {
+            return false;
+        }
+        total_history_msgs = total_history_msgs.saturating_add(bundle.messages.len());
+        if total_history_msgs > 5_000 {
+            return false;
+        }
+        bundle.messages.iter().all(|msg| {
+            !msg.id.trim().is_empty()
+                && msg.id.chars().count() <= 128
+                && msg.id.chars().all(allowed_ctrl)
+                && matches!(msg.kind.as_str(), "user" | "member" | "notice")
+                && msg.text.chars().count() <= 12_000
+                && msg.text.chars().all(allowed_ctrl)
+                && msg
+                    .account_id
+                    .as_ref()
+                    .is_none_or(|id| id.chars().count() <= 64 && id.chars().all(allowed_ctrl))
+                && msg.author_name.as_ref().is_none_or(|name| {
+                    name.chars().count() <= 120 && name.chars().all(allowed_ctrl)
+                })
+                && msg.status.as_ref().is_none_or(|s| {
+                    matches!(s.as_str(), "streaming" | "done" | "skipped" | "error")
+                })
+                && msg.media_count.is_none_or(|c| c <= 16)
+                && msg.media_kinds.len() <= 8
+                && msg
+                    .media_kinds
+                    .iter()
+                    .all(|k| matches!(k.as_str(), "image" | "video"))
+                && msg
+                    .interactive_card
+                    .as_ref()
+                    .is_none_or(|c| matches!(c.as_str(), "approval" | "security" | "connector"))
+                && msg
+                    .card_summary
+                    .as_ref()
+                    .is_none_or(|s| s.chars().count() <= 200 && s.chars().all(allowed_ctrl))
+        })
     })
 }
 fn seal(
@@ -710,7 +800,7 @@ fn remap_payload(
                 })
         })
         .collect::<Vec<_>>();
-    let groups = payload
+    let groups: Vec<CollaborationGroup> = payload
         .groups
         .iter()
         .filter_map(|group| {
@@ -736,6 +826,32 @@ fn remap_payload(
             })
         })
         .collect();
+    let kept_group_ids: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).collect();
+    let group_histories = payload
+        .group_histories
+        .iter()
+        .filter_map(|bundle| {
+            let new_group_id = import_record_id(transfer_id, "group", &bundle.group_id);
+            if !kept_group_ids.contains(new_group_id.as_str()) {
+                return None;
+            }
+            let messages = bundle
+                .messages
+                .iter()
+                .map(|msg| GroupHistoryMessage {
+                    account_id: msg
+                        .account_id
+                        .as_deref()
+                        .and_then(|id| targets.get(id).cloned()),
+                    ..msg.clone()
+                })
+                .collect();
+            Some(GroupHistoryBundle {
+                group_id: new_group_id,
+                messages,
+            })
+        })
+        .collect();
     let favorites = payload
         .favorites
         .iter()
@@ -750,6 +866,7 @@ fn remap_payload(
             accounts,
             favorites,
             groups,
+            group_histories,
         },
         targets.len(),
     ))
@@ -915,6 +1032,11 @@ fn queue_pending_preview(
             .collect(),
         favorite_count: payload.favorites.len(),
         group_count: payload.groups.len(),
+        group_history_count: payload
+            .group_histories
+            .iter()
+            .map(|bundle| bundle.messages.len())
+            .sum(),
         expires_at: binding.expires_at,
     };
     let mut pending = state.pending.lock().map_err(|_| invalid())?;
@@ -1020,6 +1142,11 @@ fn prepare_pending_import(
     let prepared = ImportResult {
         favorite_count: payload.favorites.len(),
         group_count: payload.groups.len(),
+        group_history_count: payload
+            .group_histories
+            .iter()
+            .map(|bundle| bundle.messages.len())
+            .sum(),
         payload,
         mapped_accounts,
     };

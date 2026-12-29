@@ -1,6 +1,5 @@
 import { MAX_WORKDATA_PAYLOAD_BYTES } from '../../contracts/workdata-transfer';
-import { escapeHtml as esc } from '../ui/markup';
-import './creative-library.css';
+import { escapeHtml as esc, icon } from '../ui/markup';
 
 export type LibraryAssetKind = 'prompt' | 'image' | 'video';
 export interface LibraryRecord {
@@ -154,19 +153,44 @@ function safeTags(value: string): string[] | null {
 export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibraryCallbacks): CreativeLibraryController {
   const element = document.createElement('section');
   element.className = 'creative-library-page';
-  element.innerHTML = `<header><div><span class="eyebrow">LOCAL CREATIVE LIBRARY</span><h1>提示词与作品库</h1><p>只保存你手动收藏的提示词和本机素材；不会读取 Muse 聊天或自动分享。</p></div><span data-library-status role="status" aria-live="polite"></span></header>
-    <form data-library-form><label>标题<input name="title" maxlength="120" required></label><label>提示词/作品说明<textarea name="prompt" maxlength="4000" rows="3"></textarea></label><label>标签<input name="tags" maxlength="700" placeholder="以逗号分隔"></label><div class="library-form-actions"><button type="submit" class="primary" data-library-save>收藏提示词</button><button type="button" data-library-cancel-edit hidden>取消编辑</button></div></form>
-    <div class="library-import"><label>收藏本机图片或视频<input type="file" data-library-file accept="image/png,image/jpeg,image/webp,video/mp4"></label><small>PNG/JPEG/WebP ≤ 8 MiB；MP4 ≤ 32 MiB；总空间 ≤ 256 MiB。</small></div>
-    <label class="library-search">筛选<input type="search" data-library-search placeholder="标题、提示词或标签"></label><div data-library-items></div>`;
+  element.innerHTML = `<header><div><h1>提示词与作品库</h1><p>只保存你手动收藏的提示词和本机素材；不会读取 Muse 聊天或自动分享。</p></div><span data-library-status role="status" aria-live="polite"></span></header>
+    <div class="library-workspace-grid">
+      <form data-library-form>
+        <div class="library-card-title"><strong>收藏提示词</strong><span>仅保存在本机</span></div>
+        <label>标题<input name="title" maxlength="120" placeholder="例如：赛博朋克雨夜" required></label>
+        <label>标签<input name="tags" maxlength="700" placeholder="以逗号分隔，如：风景, 光影"></label>
+        <label class="library-field-full">提示词/作品说明<textarea name="prompt" maxlength="4000" rows="3" placeholder="输入可复用的提示词或作品描述…"></textarea></label>
+        <div class="library-form-actions"><button type="button" data-library-cancel-edit hidden>取消编辑</button><button type="submit" class="primary" data-library-save>收藏提示词</button></div>
+      </form>
+      <div class="library-import" data-library-dropzone>
+        <div class="library-card-title"><strong>收藏本机图片或视频</strong><span>支持拖拽</span></div>
+        <label class="library-dropzone"><input type="file" data-library-file class="library-file-input" accept="image/png,image/jpeg,image/webp,video/mp4"><span class="library-dropzone-icon" aria-hidden="true">${icon('upload')}</span><strong>点击或拖入本机图片 / 视频</strong><span class="library-dropzone-cta">选择本地文件</span></label>
+        <div class="library-spec-pills"><span>PNG / JPEG / WebP ≤ 8 MiB</span><span>MP4 ≤ 32 MiB</span><span>总空间 ≤ 256 MiB</span></div>
+      </div>
+    </div>
+    <div class="library-toolbar">
+      <label class="library-search">${icon('search')}<span class="sr-only">筛选</span><input type="search" data-library-search placeholder="搜索标题、提示词或标签…"></label>
+      <div class="ui-chip-group" role="group" aria-label="按类型筛选">
+        <button type="button" class="ui-chip active" data-library-kind-filter="all">全部</button>
+        <button type="button" class="ui-chip" data-library-kind-filter="prompt">提示词</button>
+        <button type="button" class="ui-chip" data-library-kind-filter="image">图片</button>
+        <button type="button" class="ui-chip" data-library-kind-filter="video">视频</button>
+      </div>
+      <div class="library-toolbar-right"><span class="library-count" data-library-count></span></div>
+    </div>
+    <div data-library-items></div>`;
 
   const status = element.querySelector<HTMLElement>('[data-library-status]')!;
   const list = element.querySelector<HTMLElement>('[data-library-items]')!;
+  const count = element.querySelector<HTMLElement>('[data-library-count]')!;
   const search = element.querySelector<HTMLInputElement>('[data-library-search]')!;
   const form = element.querySelector<HTMLFormElement>('[data-library-form]')!;
+  const dropzone = element.querySelector<HTMLElement>('[data-library-dropzone]')!;
   const fileInput = element.querySelector<HTMLInputElement>('[data-library-file]')!;
   const saveButton = element.querySelector<HTMLButtonElement>('[data-library-save]')!;
   const cancelEdit = element.querySelector<HTMLButtonElement>('[data-library-cancel-edit]')!;
   let items: LibraryRecord[] = [];
+  let kindFilter: 'all' | LibraryAssetKind = 'all';
   let urls = new Map<string, string>();
   let ready = false;
   let busy = false;
@@ -181,13 +205,25 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
   function render(): void {
     if (disposed) return;
     const query = search.value.trim().toLocaleLowerCase();
-    const shown = items.filter(item => !query || `${item.title} ${item.prompt} ${item.tags.join(' ')}`.toLocaleLowerCase().includes(query));
+    const shown = items.filter(item =>
+      (kindFilter === 'all' || item.kind === kindFilter)
+      && (!query || `${item.title} ${item.prompt} ${item.tags.join(' ')}`.toLocaleLowerCase().includes(query)),
+    );
+    element.querySelectorAll<HTMLButtonElement>('[data-library-kind-filter]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.libraryKindFilter === kindFilter);
+    });
+    count.textContent = items.length ? `共 ${shown.length} / ${items.length} 项` : '0 项收藏';
     list.innerHTML = shown.length ? shown.map(item => {
-      const media = item.kind === 'prompt' ? '' : item.kind === 'image'
-        ? `<img src="${esc(urls.get(item.id) ?? '')}" alt="${esc(item.title)}">`
-        : `<video src="${esc(urls.get(item.id) ?? '')}" controls preload="metadata" aria-label="${esc(item.title)}"></video>`;
-      return `<article data-library-id="${esc(item.id)}"><div class="library-media">${media}</div><div class="library-item-copy"><strong>${esc(item.title)}</strong><p>${esc(item.prompt)}</p><small>${esc(item.tags.join(' · '))}</small>${item.fileName ? `<small>${esc(item.fileName)}</small>` : ''}</div><div class="library-item-actions"><button type="button" data-use="${esc(item.id)}">${item.kind === 'prompt' ? '应用提示词' : '用于创作'}</button><button type="button" data-edit="${esc(item.id)}">编辑</button><button type="button" data-copy="${esc(item.id)}">复制</button><button type="button" data-delete="${esc(item.id)}">删除</button></div></article>`;
-    }).join('') : '<p class="library-empty">素材库为空。你可以手动收藏提示词或选择本机素材。</p>';
+      const media = item.kind === 'prompt'
+        ? `<div class="library-media prompt-badge" aria-hidden="true">${icon('bookmark')}<small>提示词</small></div>`
+        : item.kind === 'image'
+          ? `<div class="library-media"><img src="${esc(urls.get(item.id) ?? '')}" alt="${esc(item.title)}"></div>`
+          : `<div class="library-media"><video src="${esc(urls.get(item.id) ?? '')}" controls preload="metadata" aria-label="${esc(item.title)}"></video></div>`;
+      const tagsHtml = item.tags.length
+        ? `<div class="library-tags">${item.tags.map(tag => `<span class="library-tag">${esc(tag)}</span>`).join('')}</div>`
+        : '';
+      return `<article data-library-id="${esc(item.id)}" data-kind="${esc(item.kind)}">${media}<div class="library-item-main"><div class="library-item-copy"><strong>${esc(item.title)}</strong>${item.prompt ? `<p>${esc(item.prompt)}</p>` : ''}${tagsHtml}${item.fileName ? `<small class="library-item-file" title="${esc(item.fileName)}">${esc(item.fileName)}</small>` : ''}</div><div class="library-item-actions"><button type="button" class="library-use-btn" data-use="${esc(item.id)}">${item.kind === 'prompt' ? '应用提示词' : '用于创作'}</button><button type="button" data-edit="${esc(item.id)}">编辑</button><button type="button" data-copy="${esc(item.id)}">复制</button><button type="button" class="library-delete-btn" data-delete="${esc(item.id)}">删除</button></div></div></article>`;
+    }).join('') : `<div class="library-empty">${icon('bookmark')}<strong>${query ? '没有匹配的收藏项' : '素材库为空'}</strong><span>${query ? '尝试更换关键词，或清空筛选查看全部内容。' : '在上方收藏常用提示词，或拖入本机图片 / 视频开始整理。'}</span></div>`;
     saveButton.disabled = busy || !ready;
     saveButton.textContent = editingId ? '保存修改' : '收藏提示词';
     cancelEdit.hidden = !editingId;
@@ -272,9 +308,7 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
     }
   }
 
-  async function addFile(): Promise<void> {
-    const file = fileInput.files?.[0];
-    fileInput.value = '';
+  async function importSelectedFile(file: File | undefined): Promise<void> {
     if (!file || !ready || busy || disposed) return;
     busy = true;
     render();
@@ -310,6 +344,12 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
       busy = false;
       render();
     }
+  }
+
+  async function addFile(): Promise<void> {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    await importSelectedFile(file);
   }
 
   async function copyItem(item: LibraryRecord): Promise<void> {
@@ -360,14 +400,35 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
 
   const submitHandler = (event: Event) => { void savePrompt(event as SubmitEvent); };
   const fileChangeHandler = () => { void addFile(); };
+  const dragOverHandler = (event: DragEvent) => {
+    event.preventDefault();
+    if (!busy && ready) dropzone.classList.add('dragover');
+  };
+  const dragLeaveHandler = (event: DragEvent) => {
+    if (!dropzone.contains(event.relatedTarget as Node | null)) dropzone.classList.remove('dragover');
+  };
+  const dropHandler = (event: DragEvent) => {
+    event.preventDefault();
+    dropzone.classList.remove('dragover');
+    const file = event.dataTransfer?.files?.[0];
+    if (file) void importSelectedFile(file);
+  };
   form.addEventListener('submit', submitHandler);
   search.addEventListener('input', render);
   fileInput.addEventListener('change', fileChangeHandler);
+  dropzone.addEventListener('dragover', dragOverHandler);
+  dropzone.addEventListener('dragleave', dragLeaveHandler);
+  dropzone.addEventListener('drop', dropHandler);
   cancelEdit.addEventListener('click', cancelEditForm);
   element.addEventListener('click', event => {
     if (busy || disposed) return;
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!button) return;
+    if (button.dataset.libraryKindFilter) {
+      kindFilter = button.dataset.libraryKindFilter as 'all' | LibraryAssetKind;
+      render();
+      return;
+    }
     const id = button.dataset.use ?? button.dataset.edit ?? button.dataset.copy ?? button.dataset.delete;
     const item = items.find(record => record.id === id);
     if (!item) return;
@@ -422,6 +483,9 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
       form.removeEventListener('submit', submitHandler);
       search.removeEventListener('input', render);
       fileInput.removeEventListener('change', fileChangeHandler);
+      dropzone.removeEventListener('dragover', dragOverHandler);
+      dropzone.removeEventListener('dragleave', dragLeaveHandler);
+      dropzone.removeEventListener('drop', dropHandler);
       cancelEdit.removeEventListener('click', cancelEditForm);
       for (const url of urls.values()) URL.revokeObjectURL(url);
       urls.clear();

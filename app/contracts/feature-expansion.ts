@@ -7,7 +7,36 @@ export interface ProxyNode { id: string; label: string; scheme: 'http' | 'socks5
 export interface ProxyPool { id: string; name: string; nodes: ProxyNode[] }
 export interface AccountProxyRoute { accountId: string; poolId: string | null; selectedNodeId: string | null; state: 'unassigned' | 'checking' | 'ready' | 'unavailable'; checkedAt: number | null; safeMessage: string | null }
 export interface ProxyPoolSnapshot { revision: number; pools: ProxyPool[]; routes: AccountProxyRoute[] }
-export interface ProxyNodeResult { nodeId: string; reachable: boolean; latencyMs: number | null; message: string }
+export interface ProxyNodeResult {
+  nodeId: string;
+  reachable: boolean;
+  latencyMs: number | null;
+  message: string;
+  stage?: 'tunnel_ready' | 'auth_required' | 'connect_timeout' | 'connect_failed' | 'handshake_failed' | string;
+  tunnelVerified?: boolean;
+}
+export interface ProxyEnvDiagnosticsDto {
+  envProxyVars: string[];
+  startupProxyEnabled: boolean;
+  startupProxyPort: number | null;
+  localAuthRelayActive: boolean;
+  httpPort80Nodes: number;
+}
+export interface GroupHistoryMessageDto {
+  id: string;
+  kind: 'user' | 'member' | 'notice';
+  createdAt: number;
+  text: string;
+  accountId?: string | null;
+  tabId?: string | null;
+  authorName?: string | null;
+  status?: 'streaming' | 'done' | 'skipped' | 'error' | null;
+  mediaCount?: number | null;
+  mediaKinds?: Array<'image' | 'video'>;
+  interactiveCard?: GroupRoomInteractiveCard | null;
+  cardSummary?: string | null;
+  hasPopup?: boolean;
+}
 
 export interface CollaborationMember { accountId: string; role: string }
 export interface CollaborationGroup {
