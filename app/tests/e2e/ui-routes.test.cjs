@@ -71,8 +71,8 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
       const dialog = page.locator('.workspace-dialog:modal');
       await expect(dialog.locator('#dialog-account')).toBeFocused();
       for (const field of ['#dialog-account', '#dialog-input', '#dialog-note']) {
-        await expect(dialog.locator(field)).toHaveCSS('background-color', 'rgb(32, 39, 53)');
-        await expect(dialog.locator(field)).toHaveCSS('color', 'rgb(219, 227, 242)');
+        await expect(dialog.locator(field)).toHaveCSS('background-color', 'rgb(21, 26, 36)');
+        await expect(dialog.locator(field)).toHaveCSS('color', 'rgb(226, 232, 245)');
       }
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
@@ -151,7 +151,7 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
     const page = await shell(browser, 'light', false);
     try {
       await route(page, 'creative-library');
-      await expect(page.locator('[data-library-save]')).toHaveCSS('background-color', 'rgb(82, 110, 219)');
+      await expect(page.locator('[data-library-save]')).toHaveCSS('background-color', 'rgb(59, 91, 219)');
       await route(page, 'local-queue');
       const add = page.locator('[data-queue-add]');
       await expect(add).toBeDisabled();

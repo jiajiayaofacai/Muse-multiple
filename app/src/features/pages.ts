@@ -33,7 +33,7 @@ export function homePage(snapshot: WorkspaceSnapshot | null, ready: boolean): st
       const runtime = snapshot?.runtimes.find(item => item.accountId === account.id);
       const identifier = displayAccountIdentifier(account);
       const label = accountLabel(account);
-      return `<button class="recent-card" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${esc(label)}" ${ready ? '' : 'disabled'}><span class="card-top">${accountAvatar(account.name, accountAvatarDataUrl(account, runtime?.museProfile?.avatarDataUrl))}<small>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</small></span><strong>${esc(account.name)}</strong>${identifier ? `<small class="recent-identifier">账号：${esc(identifier)}</small>` : ''}<span class="card-footer">打开工作空间 ${icon('forward')}</span></button>`;
+      return `<button class="recent-card" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${esc(label)}" ${ready ? '' : 'disabled'}><span class="card-top">${accountAvatarWithRing(account.name, accountAvatarDataUrl(account, runtime?.museProfile?.avatarDataUrl), runtime?.quota)}<small>${runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</small></span><strong>${esc(account.name)}</strong>${identifier ? `<small class="recent-identifier">账号：${esc(identifier)}</small>` : ''}<span class="card-footer">打开工作空间 ${icon('forward')}</span></button>`;
     }).join('')}</div>` : `<div class="home-empty">${icon('plus')}<strong>${snapshot ? '还没有账号档案' : '等待原生工作区连接'}</strong><p>${snapshot ? '点击上方按钮，为第一个账号填写名称。此处没有预置演示账号。' : '普通浏览器只展示应用壳；请通过 Tauri 桌面应用管理账号。'}</p></div>`}
     <div class="section-heading"><h2>工作台说明</h2></div>
     <div class="notice-row"><span class="notice-icon">${icon('shield')}</span><div><strong>原页登录与外部授权分开验证</strong><p>Muse 电话/邮箱 → 验证码 → 可选两步验证，在该账号原标签完成；页面就绪不等于已登录。连接第三方应用的外部授权使用来源账号内的新标签；授权后标签可能自动关闭，结果以 Muse 原页为准，标签关闭不代表连接成功。普通外链也在来源账号内打开标签，不自动转到系统浏览器。新窗口能力不是普通登录的前置条件，真实登录、第三方授权、账号隔离与重启恢复仍需实测。</p></div><button class="text-button" data-action="dashboard">查看仪表盘 ${icon('forward')}</button></div>
@@ -62,23 +62,6 @@ export function dashboardPage(
   return `<div class="page">${heading('WORKSPACE OVERVIEW', '仪表盘', '真实状态 · 不推断登录')}
     <p class="page-intro">${snapshot ? `来自原生完整快照 · revision ${esc(snapshot.revision)}。` : '未连接原生快照，计数未知。'} 不虚构在线状态、额度或内存测量。Muse 电话/邮箱、验证码与可选两步验证仍在原标签完成，不以弹窗能力为前置条件。第三方应用外部授权仅在实际发生时使用来源账号内的新标签；授权后标签可能自动关闭，但页面就绪或标签关闭都不代表连接成功，结果以 Muse 原页为准。普通外链也在来源账号内打开标签，不自动转到系统浏览器。额度只读取账号当前 Muse 标签可见的数据；未知或过期额度不参与切号，且不会自动切号或重发生成任务。真实登录、授权和重启恢复仍需单独验收。</p>
     <div class="metric-grid">${metrics.map(([label, value, detail]) => `<article class="metric-card"><span>${label}</span><strong>${value ?? '—'}</strong><small>${detail}</small></article>`).join('')}</div>
-    <div class="section-heading"><h2>账号运行状态</h2><span>会话与额度分别呈现</span><div class="dashboard-quota-actions"><button type="button" class="secondary" data-action="batch-probe-accounts" title="并行对已打开且就绪的 Muse 主站账号执行完整探测（会话、VM、资料、额度）" ${ready && refreshTargets.length && (!quotaRefresh || quotaRefresh.done) ? '' : 'disabled'}>${quotaRefresh && !quotaRefresh.done && probeMode ? `巡检中 ${quotaRefresh.completed}/${quotaRefresh.total}` : '批量巡检已打开账号'}</button><button type="button" class="secondary" data-action="refresh-all-quotas" aria-label="刷新全部额度" title="并行对已打开且就绪的 Muse 主站账号执行额度探测" ${ready && refreshTargets.length && (!quotaRefresh || quotaRefresh.done) ? '' : 'disabled'}>${quotaRefresh && !quotaRefresh.done && !probeMode ? `刷新中 ${quotaRefresh.completed}/${quotaRefresh.total}` : '刷新全部额度'}</button><button type="button" class="secondary" data-action="switch-highest-quota" ${ready ? '' : 'disabled'}>按已知余量切换</button></div></div>
-    <p class="dashboard-quota-hint">仅刷新已打开且就绪的 Muse 主站标签；未打开或休眠账号不会自动打开或唤醒。</p>
-    <p class="dashboard-quota-status" data-dashboard-quota-status role="status" aria-live="polite">${esc(refreshStatus ?? '')}</p>
-    <div class="overview-table"><table><thead><tr><th>账号档案</th><th>生命周期</th><th>会话状态</th><th>额度</th><th>标签</th><th>操作</th></tr></thead><tbody>${snapshot?.accounts.length ? snapshot.accounts.map(account => {
-      const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
-      const quota = runtime?.quota;
-      const activeTab = snapshot.tabs.find(tab => tab.accountId === account.id && tab.id === runtime?.activeTabId);
-      const quotaText = formatQuotaDisplay(quota);
-      const quotaDetail = quota?.safeMessage ?? '';
-      const cooldown = videoCooldownActive(runtime) ? videoCooldownLabel(runtime) : '';
-      const health = runtime?.pageHealth === 'blocked' ? '页面被拦截' : runtime?.pageHealth === 'error' ? '页面异常' : '';
-      const canRefresh = isReadyMuseTab(activeTab);
-      const profile = runtime?.museProfile;
-      const identifier = displayAccountIdentifier(account);
-      const label = esc(accountLabel(account));
-      return `<tr><td><div class="overview-account">${accountAvatar(account.name, accountAvatarDataUrl(account, profile?.avatarDataUrl))}<div>${esc(account.name)}${identifier ? `<small>账号：${esc(identifier)}</small>` : ''}${profile?.displayName && profile.displayName !== account.name ? `<small>页面昵称：${esc(profile.displayName)}</small>` : ''}${health ? `<small class="health-badge">${esc(health)}</small>` : ''}</div></div></td><td>${account.hibernated ? '休眠组' : runtime ? lifecycleLabels[runtime.lifecycle] : '未打开'}</td><td>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}${cooldown ? `<small class="cooldown-badge">${esc(cooldown)}</small>` : ''}</td><td>${esc(quotaText)}${quotaDetail ? `<small>${esc(quotaDetail)}</small>` : ''}</td><td>${snapshot.tabs.filter(tab => tab.accountId === account.id).length}</td><td><button type="button" class="text-button" data-action="refresh-quota" data-id="${esc(account.id)}" aria-label="刷新 ${label} 的额度" ${ready && canRefresh && quota?.state !== 'checking' ? '' : 'disabled'} title="${label}：${canRefresh ? '刷新此账号的额度' : '请打开 Muse 主站并等待页面就绪'}">刷新额度</button>${cooldown ? `<button type="button" class="text-button" data-action="clear-video-cooldown" data-id="${esc(account.id)}">解除冷却</button>` : ''}</td></tr>`;
-    }).join('') : '<tr><td colspan="6" class="table-empty">暂无可显示的账号状态</td></tr>'}</tbody></table></div>
     <div class="section-heading"><h2>一键账号体检</h2><span>汇总会话、资料、冷却、页面异常与代理诊断</span><div class="dashboard-quota-actions"><button type="button" class="secondary" data-action="run-account-audit" ${ready && !auditRunning ? '' : 'disabled'}>${auditRunning ? '体检中…' : '一键体检'}</button></div></div>
     ${auditReport ? `<section class="audit-panel" aria-label="账号体检结果"><div class="audit-summary"><span class="audit-pill err">严重 ${auditReport.summary.errors}</span><span class="audit-pill warn">提醒 ${auditReport.summary.warnings}</span><span class="audit-pill info">提示 ${auditReport.summary.infos}</span><small>检查于 ${esc(new Date(auditReport.checkedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))}（只读汇总，不证明最终出口或 Muse 登录）</small></div>${auditReport.items.length ? `<ul class="audit-list">${auditReport.items.map(item => {
       const actionBtn = item.action
@@ -92,6 +75,27 @@ export function dashboardPage(
         : '';
       return `<li class="audit-item severity-${item.severity}"><div class="audit-item-copy"><strong>${esc(item.title)}</strong><p>${esc(item.detail)}</p></div>${actionBtn}</li>`;
     }).join('')}</ul>` : '<p class="audit-clean">当前已检查项未发现异常。</p>'}</section>` : '<p class="dashboard-quota-hint">点击「一键体检」聚合会话、资料、冷却、同代理冲突、代理隧道延迟与系统环境变量诊断；不会自动打开未打开/休眠账号。</p>'}
+    <div class="section-heading"><h2>账号运行状态</h2><span>会话与额度分别呈现</span><div class="dashboard-quota-actions"><button type="button" class="secondary" data-action="batch-probe-accounts" title="并行对已打开且就绪的 Muse 主站账号执行完整探测（会话、VM、资料、额度）" ${ready && refreshTargets.length && (!quotaRefresh || quotaRefresh.done) ? '' : 'disabled'}>${quotaRefresh && !quotaRefresh.done && probeMode ? `巡检中 ${quotaRefresh.completed}/${quotaRefresh.total}` : '批量巡检已打开账号'}</button><button type="button" class="secondary" data-action="refresh-all-quotas" aria-label="刷新全部额度" title="并行对已打开且就绪的 Muse 主站账号执行额度探测" ${ready && refreshTargets.length && (!quotaRefresh || quotaRefresh.done) ? '' : 'disabled'}>${quotaRefresh && !quotaRefresh.done && !probeMode ? `刷新中 ${quotaRefresh.completed}/${quotaRefresh.total}` : '刷新全部额度'}</button><button type="button" class="secondary" data-action="switch-highest-quota" ${ready ? '' : 'disabled'}>按已知余量切换</button></div></div>
+    <p class="dashboard-quota-hint">仅刷新已打开且就绪的 Muse 主站标签；未打开或休眠账号不会自动打开或唤醒。</p>
+    <p class="dashboard-quota-status" data-dashboard-quota-status role="status" aria-live="polite">${esc(refreshStatus ?? '')}</p>
+    <div class="overview-table"><table><thead><tr><th>账号档案</th><th>生命周期</th><th>会话状态</th><th>额度</th><th>标签</th><th>操作</th></tr></thead><tbody>${snapshot?.accounts.length ? snapshot.accounts.map(account => {
+      const runtime = snapshot.runtimes.find(item => item.accountId === account.id);
+      const quota = runtime?.quota;
+      const ring = quotaRingSpec(quota);
+      const activeTab = snapshot.tabs.find(tab => tab.accountId === account.id && tab.id === runtime?.activeTabId);
+      const quotaText = formatQuotaDisplay(quota);
+      const quotaDetail = quota?.safeMessage ?? '';
+      const quotaBar = ring.percent != null ? `<span class="quota-bar" aria-hidden="true"><i class="quota-bar-fill tone-${ring.tone}" style="width:${ring.percent}%"></i></span>` : '';
+      const cooldown = videoCooldownActive(runtime) ? videoCooldownLabel(runtime) : '';
+      const health = runtime?.pageHealth === 'blocked' ? '页面被拦截' : runtime?.pageHealth === 'error' ? '页面异常' : '';
+      const canRefresh = isReadyMuseTab(activeTab);
+      const profile = runtime?.museProfile;
+      const identifier = displayAccountIdentifier(account);
+      const label = esc(accountLabel(account));
+      const lifecycleText = account.hibernated ? '休眠组' : runtime ? lifecycleLabels[runtime.lifecycle] : '未打开';
+      const lifecycleClass = !account.hibernated && runtime?.lifecycle === 'active' ? 'lifecycle-pill active' : 'lifecycle-pill';
+      return `<tr><td><div class="overview-account">${accountAvatarWithRing(account.name, accountAvatarDataUrl(account, profile?.avatarDataUrl), quota)}<div>${esc(account.name)}${identifier ? `<small>账号：${esc(identifier)}</small>` : ''}${profile?.displayName && profile.displayName !== account.name ? `<small>页面昵称：${esc(profile.displayName)}</small>` : ''}${health ? `<small class="health-badge">${esc(health)}</small>` : ''}</div></div></td><td><span class="${lifecycleClass}">${lifecycleText}</span></td><td>${runtime ? sessionLabels[runtime.sessionStatus] : '登录状态未验证'}${cooldown ? `<small class="cooldown-badge">${esc(cooldown)}</small>` : ''}</td><td><div class="quota-cell"><span>${esc(quotaText)}</span>${quotaBar}${quotaDetail ? `<small>${esc(quotaDetail)}</small>` : ''}</div></td><td>${snapshot.tabs.filter(tab => tab.accountId === account.id).length}</td><td><button type="button" class="text-button" data-action="refresh-quota" data-id="${esc(account.id)}" aria-label="刷新 ${label} 的额度" ${ready && canRefresh && quota?.state !== 'checking' ? '' : 'disabled'} title="${label}：${canRefresh ? '刷新此账号的额度' : '请打开 Muse 主站并等待页面就绪'}">刷新额度</button>${cooldown ? `<button type="button" class="text-button" data-action="clear-video-cooldown" data-id="${esc(account.id)}">解除冷却</button>` : ''}</td></tr>`;
+    }).join('') : '<tr><td colspan="6" class="table-empty">暂无可显示的账号状态</td></tr>'}</tbody></table></div>
     <div class="notice-row gate-status"><span class="notice-icon">${icon('shield')}</span><div><strong>原生状态</strong><p>${snapshot ? esc(snapshot.gateStatus) : '尚未收到原生状态。'} · 不代表真实 Muse 认证与免重复登录已验证。</p></div></div></div>`;
 }
 

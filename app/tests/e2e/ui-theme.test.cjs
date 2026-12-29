@@ -40,7 +40,7 @@ test('native workspace feature surfaces share light/dark tokens and fit narrow l
   for (const [index, surface] of light.surfaces.entries()) {
     assert.equal(surface.background, 'rgb(255, 255, 255)', `light surface ${index}`);
     assert.equal(surface.radius, '12px', `light radius ${index}`);
-    assert.equal(surface.border, 'rgb(229, 234, 242)', `light border ${index}`);
+    assert.equal(surface.border, 'rgb(220, 228, 240)', `light border ${index}`);
   }
   assert.equal(light.inputRadius, '8px');
   await page.locator('#shell').evaluate(shell => { shell.dataset.theme = 'dark'; });
@@ -52,10 +52,10 @@ test('native workspace feature surfaces share light/dark tokens and fit narrow l
     text: getComputedStyle(document.querySelector('.creative-library-page')).color,
     primary: getComputedStyle(document.querySelector('.account-organizer-page .primary')).backgroundColor,
   }));
-  assert.equal(dark.surface, 'rgb(32, 39, 53)');
-  assert.equal(dark.canvas, 'rgb(32, 39, 53)');
-  assert.equal(dark.text, 'rgb(219, 227, 242)');
-  assert.equal(dark.primary, 'rgb(69, 91, 184)');
+  assert.equal(dark.surface, 'rgb(21, 26, 36)');
+  assert.equal(dark.canvas, 'rgb(21, 26, 36)');
+  assert.equal(dark.text, 'rgb(226, 232, 245)');
+  assert.equal(dark.primary, 'rgb(79, 70, 229)');
   await page.setViewportSize({ width: 390, height: 844 });
   const narrow = await page.evaluate(() => ({
     libraryColumns: getComputedStyle(document.querySelector('.creative-library-page form')).gridTemplateColumns,
@@ -94,15 +94,15 @@ test('workspace and body-level native dialogs follow workspace light/dark theme'
       shellPrimary: getComputedStyle(document.querySelector('.workspace-dialog .primary')).backgroundColor,
     };
   });
-  assert.deepEqual(light.transfer, { background: 'rgb(255, 255, 255)', text: 'rgb(41, 52, 73)' });
-  assert.equal(light.transferPrimary, 'rgb(82, 110, 219)');
-  assert.deepEqual(light.shell, { background: 'rgb(255, 255, 255)', text: 'rgb(41, 52, 73)' });
-  assert.equal(light.shellPrimary, 'rgb(82, 110, 219)');
+  assert.deepEqual(light.transfer, { background: 'rgb(255, 255, 255)', text: 'rgb(30, 41, 59)' });
+  assert.equal(light.transferPrimary, 'rgb(59, 91, 219)');
+  assert.deepEqual(light.shell, { background: 'rgb(255, 255, 255)', text: 'rgb(30, 41, 59)' });
+  assert.equal(light.shellPrimary, 'rgb(59, 91, 219)');
   await page.locator('#shell').evaluate(shell => { shell.dataset.theme = 'dark'; });
   await page.waitForFunction(() => {
     const transfer = getComputedStyle(document.querySelector('.device-transfer-confirm .primary')).backgroundColor;
     const shell = getComputedStyle(document.querySelector('.workspace-dialog .primary')).backgroundColor;
-    return transfer === 'rgb(69, 91, 184)' && shell === 'rgb(69, 91, 184)';
+    return transfer === 'rgb(79, 70, 229)' && shell === 'rgb(79, 70, 229)';
   }, null, { timeout: 2000 });
   const dark = await page.evaluate(() => {
     const read = selector => {
@@ -116,8 +116,8 @@ test('workspace and body-level native dialogs follow workspace light/dark theme'
       shellPrimary: getComputedStyle(document.querySelector('.workspace-dialog .primary')).backgroundColor,
     };
   });
-  assert.deepEqual(dark.transfer, { background: 'rgb(32, 39, 53)', text: 'rgb(219, 227, 242)' });
-  assert.equal(dark.transferPrimary, 'rgb(69, 91, 184)');
-  assert.deepEqual(dark.shell, { background: 'rgb(32, 39, 53)', text: 'rgb(219, 227, 242)' });
-  assert.equal(dark.shellPrimary, 'rgb(69, 91, 184)');
+  assert.deepEqual(dark.transfer, { background: 'rgb(21, 26, 36)', text: 'rgb(226, 232, 245)' });
+  assert.equal(dark.transferPrimary, 'rgb(79, 70, 229)');
+  assert.deepEqual(dark.shell, { background: 'rgb(21, 26, 36)', text: 'rgb(226, 232, 245)' });
+  assert.equal(dark.shellPrimary, 'rgb(79, 70, 229)');
 });

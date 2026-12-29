@@ -135,10 +135,11 @@ describe('仪表盘额度状态', () => {
       runtimes: [{ ...accountStatusSnapshot.runtimes[0], quota: { state: 'available', remainingPercent: 42, checkedAt: 1, safeMessage: null } }],
     };
     const freshHtml = dashboardPage(fresh);
-    expect(freshHtml).toContain('<td>42%</td>');
+    expect(freshHtml).toContain('<span>42%</span>');
+    expect(freshHtml).toContain('quota-bar-fill');
     expect(freshHtml).not.toContain('余量 42%');
     const extraHtml = dashboardPage(withExtra);
-    expect(extraHtml).toContain('<td>80% 31B</td>');
+    expect(extraHtml).toContain('<span>80% 31B</span>');
     expect(extraHtml).not.toContain('+31B');
     expect(extraHtml).not.toContain('12月28日');
     expect(dashboardPage(stale)).toContain('已过期');
