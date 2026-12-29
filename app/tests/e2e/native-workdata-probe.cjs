@@ -112,8 +112,8 @@ async function withApp(root, run) {
     await assert.rejects(invoke('workdata_import_confirm', { previewId: preview.previewId, mapping, confirmed: false }));
     await assert.rejects(invoke('workdata_import_confirm', { previewId: preview.previewId, mapping: [{ ...mapping[0], targetAccountId: randomUUID() }], confirmed: true }));
     assert.equal((await invoke('groups_snapshot')).length, 0);
-    await shell.locator('[data-action="toggle-local-tools"]').click();
-    await shell.locator('[data-action="device-transfer"]').click();
+    await shell.locator('[data-action="open-tools-hub"]').click();
+    await shell.locator('.hub-tabs-bar [data-action="device-transfer"]').click();
     await shell.locator('#workdata-device-pass').fill(devicePassphrase);
     await shell.locator('[data-workdata-unlock] button').click();
     await shell.locator('[data-local-pairing-code]').waitFor();

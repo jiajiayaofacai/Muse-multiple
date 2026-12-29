@@ -238,7 +238,7 @@ export function createVideoCanvas(host: HTMLElement, bridge: NativeBridge) {
   const element = document.createElement('section');
   element.className = 'video-canvas-page';
   element.innerHTML = `<header class="canvas-heading">
-      <div><span class="eyebrow">CREATIVE STUDIO v2</span><h1>视频画布</h1><p>多画布管理、DAG 链路聚合、撤销重做与本机素材缓存。</p></div>
+      <div><h1>视频画布</h1><p>多画布管理、DAG 链路聚合、撤销重做与本机素材缓存。</p></div>
       <div class="canvas-doc-switcher"><select data-canvas-select aria-label="切换画布"></select><button type="button" data-canvas="new-canvas">新建</button><button type="button" data-canvas="rename-canvas">重命名</button><button type="button" data-canvas="delete-canvas">删除画布</button><span class="canvas-save-state" role="status" aria-live="polite">正在载入…</span></div>
     </header>
     <div class="canvas-toolbar">

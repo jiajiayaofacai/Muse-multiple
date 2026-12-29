@@ -1,6 +1,5 @@
 import { MAX_WORKDATA_PAYLOAD_BYTES } from '../../contracts/workdata-transfer';
 import { escapeHtml as esc, icon } from '../ui/markup';
-import './creative-library.css';
 
 export type LibraryAssetKind = 'prompt' | 'image' | 'video';
 export interface LibraryRecord {
@@ -154,7 +153,7 @@ function safeTags(value: string): string[] | null {
 export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibraryCallbacks): CreativeLibraryController {
   const element = document.createElement('section');
   element.className = 'creative-library-page';
-  element.innerHTML = `<header><div><span class="eyebrow">LOCAL CREATIVE LIBRARY</span><h1>提示词与作品库</h1><p>只保存你手动收藏的提示词和本机素材；不会读取 Muse 聊天或自动分享。</p></div><span data-library-status role="status" aria-live="polite"></span></header>
+  element.innerHTML = `<header><div><h1>提示词与作品库</h1><p>只保存你手动收藏的提示词和本机素材；不会读取 Muse 聊天或自动分享。</p></div><span data-library-status role="status" aria-live="polite"></span></header>
     <div class="library-workspace-grid">
       <form data-library-form>
         <div class="library-card-title"><strong>收藏提示词</strong><span>仅保存在本机</span></div>

@@ -2,7 +2,6 @@ import type { AccountDto } from '../../contracts/workspace';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import { accountAvatar } from './pages';
 import { accountAvatarDataUrl, displayAccountIdentifier } from './workspace-state';
-import './account-organizer.css';
 
 export interface AccountOrganization {
   accountId: string;
@@ -82,7 +81,7 @@ export function createAccountOrganizer(
 ): AccountOrganizerController {
   const element = document.createElement('section');
   element.className = 'account-organizer-page';
-  element.innerHTML = `<header><div><span class="eyebrow">ACCOUNT ORGANIZATION</span><h1>账号整理</h1><p>标签、分组、置顶和排序仅修改本机账号元数据，不改稳定账号 ID 或浏览资料。</p></div><span class="account-organizer-status" role="status" aria-live="polite"></span></header>
+  element.innerHTML = `<header><div><h1>账号整理</h1><p>标签、分组、置顶和排序仅修改本机账号元数据，不改稳定账号 ID 或浏览资料。</p></div><span class="account-organizer-status" role="status" aria-live="polite"></span></header>
     <div class="account-organizer-toolbar"><label class="organizer-search-field">${icon('search')}<span class="sr-only">筛选</span><input data-org-filter aria-label="筛选账号" placeholder="搜索账号名、标识、标签或分组…"></label><div class="account-organizer-actions"><button type="button" data-org-export>导出非敏感备份</button><button type="button" data-org-import>导入备份</button><input data-org-file type="file" accept="application/json,.json" hidden><button type="button" class="primary" data-org-save>保存整理</button></div></div>
     <div class="account-organizer-head" aria-hidden="true"><span>账号</span><span>标签</span><span>分组</span><span>置顶</span><span>顺序</span><span>操作</span></div>
     <div class="account-organizer-list" data-org-list></div><section class="account-import-preview" data-org-preview hidden></section>`;

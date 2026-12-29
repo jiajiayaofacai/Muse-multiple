@@ -28,14 +28,14 @@ async function shell(browser, mode, hasAccount = true) {
     } };
   }, hasAccount);
   await page.goto('http://tauri.localhost');
-  await expect(page.locator('.hero [data-action=add-account]')).toBeEnabled();
+  await expect(page.locator('.home-command-actions [data-action=add-account]')).toBeEnabled();
   return page;
 }
 
 async function route(page, action) {
-  const toggle = page.locator('[data-action=toggle-local-tools]');
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-  await page.locator(`.sidebar [data-action="${action}"]`).click();
+  const creative = ['creative-image', 'creative-video', 'video-canvas', 'creative-library'].includes(action);
+  await page.locator(`.sidebar [data-action="${creative ? 'open-creative-hub' : 'open-tools-hub'}"]`).click();
+  await page.locator(`.hub-tabs-bar [data-action="${action}"]`).click();
 }
 
 const color = (locator, property) => locator.evaluate((el, prop) => getComputedStyle(el)[prop], property);
@@ -67,7 +67,7 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
   await t.test('account dialog fields use the dark palette and retain keyboard focus', async () => {
     const page = await shell(browser, 'dark');
     try {
-      await page.locator('.hero [data-action=add-account]').click();
+      await page.locator('.home-command-actions [data-action=add-account]').click();
       const dialog = page.locator('.workspace-dialog:modal');
       await expect(dialog.locator('#dialog-account')).toBeFocused();
       for (const field of ['#dialog-account', '#dialog-input', '#dialog-note']) {

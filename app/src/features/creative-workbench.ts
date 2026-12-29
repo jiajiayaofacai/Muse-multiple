@@ -9,7 +9,6 @@ import type {
 } from '../../contracts/creative';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import { CREATIVE_INSPIRATIONS, inspirationCategories } from './creative-inspirations';
-import './creative-workbench.css';
 
 const specs = {
   image: {

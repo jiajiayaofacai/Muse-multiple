@@ -8,7 +8,6 @@ import type {
 } from '../../contracts/workdata-transfer';
 import { exportLibraryForTransfer, importLibraryFromTransfer } from './creative-library';
 import { escapeHtml as esc } from '../ui/markup';
-import './workdata-transfer-panel.css';
 
 export interface WorkdataTransferBridge {
   workdataDeviceSummary(devicePassphrase: string): Promise<WorkdataDeviceSummaryDto>;
@@ -83,7 +82,7 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
       return `<label class="workdata-map-row">来源「${esc(account.accountName)}」<select data-source-map="${esc(account.accountId)}"><option value="">跳过此账号</option>${options}</select></label>`;
     }).join('') : '';
     const review = preview ? `<div class="workdata-review"><h3>待导入内容</h3><p>来源设备 <code>${esc(preview.sourceDeviceId)}</code>；${preview.accounts.length} 个账号组织记录、${preview.groupCount} 个协作组、${preview.favoriteCount} 项收藏${preview.groupHistoryCount ? `、${preview.groupHistoryCount} 条群聊记录` : ''}。包将在 ${esc(new Date(preview.expiresAt).toLocaleString('zh-CN'))} 到期。</p>${mapping}<button type="button" data-workdata-import ${busy ? 'disabled' : ''}>映射并导入本机工作数据</button></div>` : '';
-    element.innerHTML = `<header><span class="eyebrow">ENCRYPTED WORK DATA</span><h2>跨设备工作数据迁移</h2><p>通过两台设备之间手动传递签名加密包；只包含你选择的账号组织资料，以及可选的协作组、本机收藏和群聊文本记录。不包含 Cookie、Profile、localStorage 或代理凭据。</p></header>
+    element.innerHTML = `<header><h2>跨设备工作数据迁移</h2><p>通过两台设备之间手动传递签名加密包；只包含你选择的账号组织资料，以及可选的协作组、本机收藏和群聊文本记录。不包含 Cookie、Profile、localStorage 或代理凭据。</p></header>
       <p class="workdata-status" role="status" aria-live="polite">${esc(error || notice || (busy ? '处理中…' : '尚未进行迁移。'))}</p>
       <section class="workdata-card"><h3 id="workdata-device-heading">本机设备配对</h3>${deviceBlock}</section>
       <section class="workdata-card"><h3 id="workdata-export-heading">导出非敏感工作数据</h3><form data-workdata-export aria-labelledby="workdata-export-heading"><fieldset><legend>选择来源账号（至少一个）</legend>${accountChoices || '<p>当前没有本机账号。</p>'}</fieldset><label class="workdata-choice"><input type="checkbox" data-include-groups ${includeGroups ? 'checked' : ''}>包含所选账号都属于的本机协作组</label><label class="workdata-choice"><input type="checkbox" data-include-group-history ${includeGroupHistory ? 'checked' : ''}>包含所选协作组的非敏感群聊文本记录（默认关闭）</label><label class="workdata-choice"><input type="checkbox" data-include-favorites ${includeFavorites ? 'checked' : ''}>包含本机提示词与素材收藏（最多 12 MiB）</label><label for="workdata-target-device">已配对目标设备</label><select id="workdata-target-device" name="targetDevice" required><option value="">选择目标设备</option>${targets}</select><label for="workdata-export-pass">加密口令（至少 12 个字符）</label><input id="workdata-export-pass" type="password" name="passphrase" minlength="12" maxlength="256" autocomplete="new-password" required><label for="workdata-export-confirm">确认加密口令</label><input id="workdata-export-confirm" type="password" name="passphraseConfirm" minlength="12" maxlength="256" autocomplete="new-password" required><button type="submit" ${busy || !device ? 'disabled' : ''}>生成签名加密包</button></form><label for="workdata-bundle">加密包（仅密文，可手动传到目标设备）</label><textarea id="workdata-bundle" data-workdata-bundle readonly rows="5">${esc(bundle)}</textarea></section>
