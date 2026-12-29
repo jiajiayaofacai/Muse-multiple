@@ -1596,4 +1596,18 @@ describe('累计本机功能导航', () => {
     await settle();
     expect(runtime.actions).toContainEqual({ type: 'activateAccount', accountId: 'a' });
   });
+
+  it('顶部一键切换浅色 D / 深曜 B 主题即时更新 data-theme 并写入设置', async () => {
+    await mount(true);
+    const shellEl = root.querySelector<HTMLElement>('.workspace-shell')!;
+    click(root, '[data-action="switch-theme-dark"]');
+    await settle();
+    expect(shellEl.dataset.theme).toBe('dark');
+    expect(root.querySelector('[data-action="switch-theme-dark"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(runtime.actions.some(a => a.type === 'updateSettings' && a.settings.theme === 'dark')).toBe(true);
+    click(root, '[data-action="switch-theme-light"]');
+    await settle();
+    expect(shellEl.dataset.theme).toBe('light');
+    expect(runtime.actions.some(a => a.type === 'updateSettings' && a.settings.theme === 'light')).toBe(true);
+  });
 });

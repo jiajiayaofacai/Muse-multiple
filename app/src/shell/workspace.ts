@@ -2,7 +2,7 @@ import type { CollaborationGroup } from '../../contracts/feature-expansion';
 import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, videoCooldownActive } from '../features/workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, quotaRingSpec, videoCooldownActive } from '../features/workspace-state';
 import { createProbeScheduler } from '../features/probe-scheduler';
 import { buildAccountHealthAudit, type AccountHealthAuditReport } from '../features/account-audit';
 import { accountAvatarWithRing, dashboardPage, homePage, settingsPage } from '../features/pages';
@@ -103,10 +103,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let dashboardQuotaRefresh: { mode: 'probe' | 'quota'; completed: number; total: number; failed: number; done: boolean } | null = null;
   let dashboardAuditReport: AccountHealthAuditReport | null = null;
   let dashboardAuditRunning = false;
+  let quickThemeOverride: 'light' | 'dark' | null = null;
 
   root.innerHTML = `<div class="workspace-shell${sidebarCompact ? ' compact' : ''}">
     <header class="topbar"><button class="brand" data-action="home" aria-label="Muse-multiple 首页"><span class="brand-mark">M</span><span>Muse<span class="brand-light">-multiple</span></span></button>
-      <nav class="top-actions" aria-label="工作台工具"><button data-action="dashboard" class="top-link" title="查看工作台运行快照">${icon('dashboard')}仪表盘</button><button data-action="console" class="top-link" aria-expanded="false" aria-controls="workspace-console" title="查看脱敏原生诊断">${icon('terminal')}控制台</button><span class="top-divider"></span><button data-action="docs" class="top-link" disabled title="通过受限原生接口打开项目使用文档">${icon('book')}使用文档</button><button data-action="github" class="top-link" disabled title="通过受限原生接口打开项目 GitHub">GitHub ${icon('external')}</button></nav></header>
+      <nav class="top-actions" aria-label="工作台工具"><div class="top-segmented"><button data-action="home" class="top-link" title="首页">首页</button><button data-action="dashboard" class="top-link" title="查看工作台运行快照">仪表盘</button><button data-action="console" class="top-link" aria-expanded="false" aria-controls="workspace-console" title="查看脱敏原生诊断">控制台</button></div><div class="top-utilities"><div class="theme-switcher" role="group" aria-label="界面主题切换"><button type="button" class="theme-pill" data-action="switch-theme-light" title="方案 D：Arc 悬浮浅色" aria-pressed="false">${icon('sun')}<span>浅色 D</span></button><button type="button" class="theme-pill" data-action="switch-theme-dark" title="方案 B：赛博深曜深色" aria-pressed="false">${icon('moon')}<span>深曜 B</span></button></div><span class="top-divider"></span><button data-action="docs" class="top-link" disabled title="通过受限原生接口打开项目使用文档">${icon('book')}<span>文档</span></button><button data-action="github" class="top-link" disabled title="通过受限原生接口打开项目 GitHub"><span>GitHub</span> ${icon('external')}</button></div></nav></header>
     <aside class="sidebar" aria-label="主导航"><div id="account-menu" class="account-menu" role="menu" hidden></div><div id="folder-menu" class="account-menu folder-menu" role="menu" hidden></div></aside>
     <main class="workspace"><div class="connection-banner" role="status"></div><div class="error-banner" role="alert" hidden><span></span><button data-action="dismiss-error" class="icon-button" aria-label="关闭错误提示">${icon('close')}</button></div>
       <div class="account-feedback" role="status" hidden></div>
@@ -379,9 +380,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const rowIdentifier = identifier || storedName;
     const name = storedName === rowIdentifier ? '' : storedName;
     const label = esc(accountLabel(account));
+    const quotaTone = quotaRingSpec(quota).tone;
     const detailParts = [
       name ? `<span class="account-name">${esc(name)}</span>` : '',
-      summary ? `<small class="account-probe-summary">${esc(summary)}</small>` : '',
+      summary ? `<small class="account-probe-summary" data-tone="${quotaTone}">${esc(summary)}</small>` : '',
       extraLabel ? `<small class="account-quota-extra">${esc(extraLabel)}</small>` : '',
     ].filter(Boolean);
     const detailTitle = [name, summary, extraLabel].filter(Boolean).join(' ');
@@ -650,16 +652,16 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const accounts = snapshot?.accounts ?? [];
     const menu = find<HTMLElement>('#account-menu');
     const folderMenu = find<HTMLElement>('#folder-menu');
-    sidebar.innerHTML = `<button class="nav-button ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
+    sidebar.innerHTML = `<button class="nav-button compact-home-nav ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
+      ${accounts.length ? `<div class="sidebar-search-wrap">${icon('search')}<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索账号、分组或群聊…" value="${esc(accountSearch)}"></div>` : ''}
       <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button><div class="account-group-actions"><button type="button" class="icon-button sidebar-add-folder" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button><button type="button" class="icon-button sidebar-add-account" data-action="add-account" title="新增账号${ready ? '' : '（需连接原生运行时）'}" aria-label="新增账号" ${ready ? '' : 'disabled'}>${icon('plus')}</button></div></div>
-      ${accounts.length ? `<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索…" value="${esc(accountSearch)}">` : ''}
       <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
       ${groupRoomsMarkup()}
-      <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
+      <div class="creative-group"><button class="group-toggle" data-action="toggle-creative" aria-expanded="${creativeExpanded}" aria-controls="creative-list"><span class="group-chevron ${creativeExpanded ? 'expanded' : ''}">${icon('chevron')}</span>${icon('sparkle')}<span class="nav-label">创意台</span></button><div id="creative-list" class="creative-subnav" ${creativeExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'creative-image' ? 'active' : ''}" data-action="creative-image" aria-current="${route === 'creative-image' ? 'page' : 'false'}">${icon('image')}<span class="nav-label">图片工作台</span></button><button class="nav-button ${route === 'creative-video' ? 'active' : ''}" data-action="creative-video" aria-current="${route === 'creative-video' ? 'page' : 'false'}">${icon('video')}<span class="nav-label">视频工作台</span></button><button class="nav-button ${route === 'video-canvas' ? 'active' : ''}" data-action="video-canvas" aria-current="${route === 'video-canvas' ? 'page' : 'false'}">${icon('canvas')}<span class="nav-label">视频画布</span></button></div></div>
       <button class="nav-button ${route === 'groups' ? 'active' : ''}" data-action="groups" aria-current="${route === 'groups' ? 'page' : 'false'}" title="共享知识与角色">${icon('groups')}<span class="nav-label">协作组</span></button>
       <button class="nav-button ${route === 'proxy-pools' ? 'active' : ''}" data-action="proxy-pools" aria-current="${route === 'proxy-pools' ? 'page' : 'false'}" title="代理池">${icon('proxy')}<span class="nav-label">代理池</span></button>
-      <div class="local-tools-group"><button class="group-toggle" data-action="toggle-local-tools" aria-expanded="${localToolsExpanded}" aria-controls="local-tools-list"><span class="group-chevron ${localToolsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">本机工具</span></button><div id="local-tools-list" class="creative-subnav" ${localToolsExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'account-organizer' ? 'active' : ''}" data-action="account-organizer" title="账号标签、分组、置顶与排序">账号整理</button><button class="nav-button ${route === 'task-history' ? 'active' : ''}" data-action="task-history" title="本机任务与下载历史">任务历史</button><button class="nav-button ${route === 'creative-library' ? 'active' : ''}" data-action="creative-library" title="本机提示词与素材收藏">创意素材库</button><button class="nav-button ${route === 'local-queue' ? 'active' : ''}" data-action="local-queue" title="应用运行期间的一次性队列">本机定时队列</button><button class="nav-button ${route === 'device-transfer' ? 'active' : ''}" data-action="device-transfer" title="手动配对并加密迁移所选本机工作数据，不迁移登录资料">设备迁移</button></div></div>
-      <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="${sidebarCompact ? '展开侧栏' : '收起侧栏'}" aria-label="展开或收起侧栏" aria-expanded="${!sidebarCompact}">${icon('panel')}<span class="nav-label">${sidebarCompact ? '展开侧栏' : '收起侧栏'}</span></button></div>`;
+      <div class="local-tools-group"><button class="group-toggle" data-action="toggle-local-tools" aria-expanded="${localToolsExpanded}" aria-controls="local-tools-list"><span class="group-chevron ${localToolsExpanded ? 'expanded' : ''}">${icon('chevron')}</span>${icon('wrench')}<span class="nav-label">本机工具</span></button><div id="local-tools-list" class="creative-subnav" ${localToolsExpanded ? '' : 'hidden'}><button class="nav-button ${route === 'account-organizer' ? 'active' : ''}" data-action="account-organizer" title="账号标签、分组、置顶与排序">账号整理</button><button class="nav-button ${route === 'task-history' ? 'active' : ''}" data-action="task-history" title="本机任务与下载历史">任务历史</button><button class="nav-button ${route === 'creative-library' ? 'active' : ''}" data-action="creative-library" title="本机提示词与素材收藏">创意素材库</button><button class="nav-button ${route === 'local-queue' ? 'active' : ''}" data-action="local-queue" title="应用运行期间的一次性队列">本机定时队列</button><button class="nav-button ${route === 'device-transfer' ? 'active' : ''}" data-action="device-transfer" title="手动配对并加密迁移所选本机工作数据，不迁移登录资料">设备迁移</button></div></div>
+      <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="${sidebarCompact ? '展开侧栏' : '收起侧栏'}" aria-label="展开或收起侧栏" aria-expanded="${!sidebarCompact}">${icon('panel')}<span class="nav-label">${sidebarCompact ? '展开' : '收起侧栏'}</span></button></div>`;
     sidebar.append(menu, folderMenu);
     const nextAccountList = sidebar.querySelector<HTMLElement>('#account-list');
     if (nextAccountList) nextAccountList.scrollTop = prevAccountsScrollTop;
@@ -714,9 +716,15 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     renderSidebar();
     const preferences = snapshot?.settings;
     const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-    const theme = preferences?.theme === 'system' || !preferences ? (prefersDark ? 'dark' : 'light') : preferences.theme;
-    shell.dataset.theme = theme;
-    shell.style.colorScheme = theme;
+    const resolvedTheme = quickThemeOverride ?? (preferences?.theme === 'system' || !preferences ? (prefersDark ? 'dark' : 'light') : preferences.theme);
+    shell.dataset.theme = resolvedTheme;
+    shell.style.colorScheme = resolvedTheme;
+    const lightBtn = find<HTMLButtonElement>('[data-action="switch-theme-light"]');
+    const darkBtn = find<HTMLButtonElement>('[data-action="switch-theme-dark"]');
+    lightBtn.classList.toggle('active', resolvedTheme === 'light');
+    lightBtn.setAttribute('aria-pressed', String(resolvedTheme === 'light'));
+    darkBtn.classList.toggle('active', resolvedTheme === 'dark');
+    darkBtn.setAttribute('aria-pressed', String(resolvedTheme === 'dark'));
     shell.style.zoom = preferences ? `${preferences.uiZoomPercent}%` : '100%';
     // Account WebViews live outside this host. Detach the old page so returning runs its mount path.
     if (route === 'account' && !page.hidden) page.replaceChildren();
@@ -757,6 +765,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       }
     }
     renderBrowser();
+    find<HTMLButtonElement>('.top-actions [data-action="home"]').classList.toggle('active', route === 'home');
     find<HTMLButtonElement>('.top-actions [data-action="dashboard"]').classList.toggle('active', route === 'dashboard');
     for (const kind of ['docs', 'github']) {
       const button = find<HTMLButtonElement>(`.top-actions [data-action="${kind}"]`);
@@ -1022,6 +1031,17 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const action = button.dataset.action;
     if (action && action !== 'delete-audit-log') void recordAudit(`ui:${action}`);
     if (action === 'home' || action === 'dashboard' || action === 'settings') return navigatePage(action);
+    if (action === 'switch-theme-light' || action === 'switch-theme-dark') {
+      const nextTheme = action === 'switch-theme-dark' ? 'dark' : 'light';
+      quickThemeOverride = nextTheme;
+      render();
+      if (ready && snapshot) {
+        const { customDownloadFolder: _ignored, ...restSettings } = snapshot.settings;
+        const ok = await perform({ type: 'updateSettings', settings: { ...restSettings, theme: nextTheme } });
+        if (ok) quickThemeOverride = null;
+      }
+      return;
+    }
     if (action === 'toggle-creative') { creativeExpanded = !creativeExpanded; renderSidebar(); return; }
     if (action === 'toggle-local-tools') { localToolsExpanded = !localToolsExpanded; renderSidebar(); return; }
     if (action && ['creative-image', 'creative-video', 'video-canvas', 'groups', 'proxy-pools', 'account-organizer', 'task-history', 'creative-library', 'local-queue', 'device-transfer'].includes(action)) {

@@ -822,7 +822,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       const stateClass = member.hibernated ? 'hibernated' : hasCard ? 'warning' : tab?.loadState === 'ready' ? 'ready' : 'checking';
       return `<button type="button" class="group-member-pill ${isDrawer ? 'visible' : ''} ${hasCard ? 'alert' : ''}" data-room-action="open-drawer" data-id="${esc(member.id)}" title="点击展开「${esc(shortName)}」原生页面"><span class="presence-pip ${stateClass}" aria-hidden="true"></span><span>${esc(shortName)}</span></button>`;
     }).join('');
-    header.innerHTML = `<div class="group-room-title"><h1>${esc(group.name)}</h1><span>${members.length} 位成员</span></div>
+    header.innerHTML = `<div class="group-room-title"><h1>${esc(group.name)}</h1><span class="group-count-pill">${members.length}</span></div>
       <div class="group-member-pills" aria-label="群成员原页抽屉">${pillsHtml}</div>
       <div class="group-room-controls">
         <button type="button" class="secondary group-compact-btn" data-room-action="clear-history" ${messages.length ? '' : 'disabled'}>清空记录</button>
@@ -933,6 +933,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       }
       if (msg.kind === 'user') {
         return `<div class="wechat-row self">
+          <span class="avatar self-avatar" aria-hidden="true">我</span>
           <div class="wechat-msg-col">
             <div class="wechat-meta"><span>${esc(formatTime(msg.createdAt))}</span><strong>我</strong></div>
             <div class="wechat-bubble">${formatMessageText(msg.text, searchQuery)}</div>
@@ -1067,10 +1068,12 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
       ${attachBar}
       <div class="group-composer-row">
         <div class="group-mention-popover" role="listbox" hidden></div>
-        <input type="file" class="group-file-input" accept="image/png,image/jpeg,image/webp" multiple hidden>
-        <button type="button" class="secondary group-compact-btn group-attach-btn" data-room-action="pick-images" title="添加图片（最多 4 张，超 7 MiB 自动压缩）" ${ready && !sending && draftAttachments.length < MAX_GROUP_IMAGES ? '' : 'disabled'}>图片</button>
-        <textarea rows="2" placeholder="输入消息或粘贴/拖入图片发到群聊；输入 @成员 或 @全体 触发对应成员回复（Enter 发送，Shift+Enter 换行）" ${ready && !sending ? '' : 'disabled'}>${esc(draftText)}</textarea>
-        <button type="button" class="primary" data-room-action="send" ${ready && !sending ? '' : 'disabled'}>${sending ? '发送中…' : '发送'}</button>
+        <div class="group-composer-shell">
+          <input type="file" class="group-file-input" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <button type="button" class="icon-button group-attach-btn" data-room-action="pick-images" aria-label="添加图片" title="添加图片（最多 4 张，超 7 MiB 自动压缩）" ${ready && !sending && draftAttachments.length < MAX_GROUP_IMAGES ? '' : 'disabled'}>${icon('image')}</button>
+          <textarea rows="1" placeholder="输入 @ 选择成员…（Enter 发送，Shift+Enter 换行）" ${ready && !sending ? '' : 'disabled'}>${esc(draftText)}</textarea>
+          <button type="button" class="primary group-send-btn" data-room-action="send" ${ready && !sending ? '' : 'disabled'}>${sending ? '发送中…' : '发送'}</button>
+        </div>
       </div>`;
     renderDispatchBar();
     const textarea = composer.querySelector<HTMLTextAreaElement>('textarea');
@@ -1091,7 +1094,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         <div class="group-room-split">
           <div class="wechat-chat-pane">
             <div class="group-history-toolbar" aria-label="群聊历史筛选与导出">
-              <input type="search" data-group-search aria-label="搜索群聊消息" placeholder="搜索消息…" autocomplete="off">
+              <div class="group-search-wrap">${icon('search')}<input type="search" data-group-search aria-label="搜索群聊消息" placeholder="搜索消息…" autocomplete="off"></div>
               <select data-group-member-filter aria-label="按成员筛选"><option value="">全部成员</option></select>
               <span class="group-history-count">0 条记录</span>
               <button type="button" class="secondary group-compact-btn" data-room-action="export-markdown">导出 Markdown</button>
