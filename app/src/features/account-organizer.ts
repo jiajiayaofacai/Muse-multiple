@@ -1,6 +1,7 @@
 import type { AccountDto } from '../../contracts/workspace';
-import { escapeHtml as esc } from '../ui/markup';
-import { accountLabel } from './workspace-state';
+import { escapeHtml as esc, icon } from '../ui/markup';
+import { accountAvatar } from './pages';
+import { accountAvatarDataUrl, displayAccountIdentifier } from './workspace-state';
 import './account-organizer.css';
 
 export interface AccountOrganization {
@@ -82,7 +83,8 @@ export function createAccountOrganizer(
   const element = document.createElement('section');
   element.className = 'account-organizer-page';
   element.innerHTML = `<header><div><span class="eyebrow">ACCOUNT ORGANIZATION</span><h1>账号整理</h1><p>标签、分组、置顶和排序仅修改本机账号元数据，不改稳定账号 ID 或浏览资料。</p></div><span class="account-organizer-status" role="status" aria-live="polite"></span></header>
-    <div class="account-organizer-toolbar"><label>筛选<input data-org-filter aria-label="筛选账号" placeholder="账号名、标签或分组"></label><button type="button" data-org-export>导出非敏感备份</button><button type="button" data-org-import>导入备份</button><input data-org-file type="file" accept="application/json,.json" hidden><button type="button" class="primary" data-org-save>保存整理</button></div>
+    <div class="account-organizer-toolbar"><label class="organizer-search-field">${icon('search')}<span class="sr-only">筛选</span><input data-org-filter aria-label="筛选账号" placeholder="搜索账号名、标识、标签或分组…"></label><div class="account-organizer-actions"><button type="button" data-org-export>导出非敏感备份</button><button type="button" data-org-import>导入备份</button><input data-org-file type="file" accept="application/json,.json" hidden><button type="button" class="primary" data-org-save>保存整理</button></div></div>
+    <div class="account-organizer-head" aria-hidden="true"><span>账号</span><span>标签</span><span>分组</span><span>置顶</span><span>顺序</span><span>操作</span></div>
     <div class="account-organizer-list" data-org-list></div><section class="account-import-preview" data-org-preview hidden></section>`;
 
   const status = element.querySelector<HTMLElement>('.account-organizer-status')!;
@@ -126,11 +128,21 @@ export function createAccountOrganizer(
       })
       .filter(account => {
         const entry = entries.get(account.id) ?? fromAccount(account, 0);
-        return !query || `${account.name} ${account.note} ${entry.tags.join(' ')} ${entry.groupName ?? ''}`.toLocaleLowerCase().includes(query);
+        const identifier = displayAccountIdentifier(account);
+        return !query || `${account.name} ${identifier} ${account.note} ${entry.tags.join(' ')} ${entry.groupName ?? ''}`.toLocaleLowerCase().includes(query);
       });
     list.innerHTML = visible.length ? visible.map(account => {
       const entry = entries.get(account.id) ?? fromAccount(account, 0);
-      return `<article class="account-organizer-row" data-account-id="${esc(account.id)}"><div class="account-organizer-identity"><strong>${esc(accountLabel(account))}</strong><small>${esc(account.note)}</small></div><label>标签<input data-org-tags value="${esc(entry.tags.join(', '))}" maxlength="700" ${busy || !loaded ? 'disabled' : ''}></label><label>分组<input data-org-group value="${esc(entry.groupName ?? '')}" maxlength="64" ${busy || !loaded ? 'disabled' : ''}></label><label class="account-organizer-pin"><input type="checkbox" data-org-pinned ${entry.pinned ? 'checked' : ''} ${busy || !loaded ? 'disabled' : ''}>置顶</label><label>顺序<input type="number" data-org-order min="0" max="100000" value="${entry.sortOrder}" ${busy || !loaded ? 'disabled' : ''}></label><button type="button" data-org-activate="${esc(account.id)}" ${busy ? 'disabled' : ''}>打开账号</button></article>`;
+      const identifier = displayAccountIdentifier(account);
+      const primary = account.name.trim() || identifier || '未命名账号';
+      const note = account.note.trim();
+      const secondaryParts = [
+        identifier && identifier !== primary ? identifier : '',
+        note && note !== primary && note !== identifier ? note : '',
+      ].filter(Boolean);
+      const secondary = secondaryParts.join(' · ');
+      const avatar = accountAvatar(primary, accountAvatarDataUrl(account));
+      return `<article class="account-organizer-row" data-account-id="${esc(account.id)}"><div class="account-organizer-identity">${avatar}<div class="account-organizer-identity-text"><strong title="${esc(primary)}">${esc(primary)}</strong>${secondary ? `<small title="${esc(secondary)}">${esc(secondary)}</small>` : ''}</div></div><label class="org-field"><span class="org-field-label">标签</span><input data-org-tags value="${esc(entry.tags.join(', '))}" placeholder="逗号分隔" maxlength="700" ${busy || !loaded ? 'disabled' : ''}></label><label class="org-field"><span class="org-field-label">分组</span><input data-org-group value="${esc(entry.groupName ?? '')}" placeholder="未分组" maxlength="64" ${busy || !loaded ? 'disabled' : ''}></label><label class="account-organizer-pin"><input type="checkbox" data-org-pinned ${entry.pinned ? 'checked' : ''} ${busy || !loaded ? 'disabled' : ''}><span>置顶</span></label><label class="org-field org-order-field"><span class="org-field-label">顺序</span><input type="number" data-org-order min="0" max="100000" value="${entry.sortOrder}" ${busy || !loaded ? 'disabled' : ''}></label><button type="button" class="org-open-btn" data-org-activate="${esc(account.id)}" ${busy ? 'disabled' : ''}>打开账号</button></article>`;
     }).join('') : '<p class="account-organizer-empty">没有匹配的账号。</p>';
     saveButton.disabled = busy || !loaded || !accounts.length;
     exportButton.disabled = busy || !loaded || !accounts.length;

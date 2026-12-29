@@ -1,7 +1,7 @@
 .workdata-transfer-panel{display:grid;gap:1rem;margin-block-start:1.5rem;color:var(--ink)}
-.workdata-transfer-panel>header,.workdata-card,.workdata-warning{padding:1rem;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface)}
+.workdata-transfer-panel>header,.workdata-card,.workdata-warning{padding:16px 18px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface);box-shadow:var(--shadow-card)}
 .workdata-transfer-panel h2,.workdata-transfer-panel h3{margin:0 0 .65rem;color:var(--ink)}
-.workdata-transfer-panel p{line-height:1.5;color:var(--muted)}
+.workdata-transfer-panel p{line-height:1.55;color:var(--muted)}
 .workdata-card form{display:grid;gap:.75rem;margin-block:.75rem}
 .workdata-transfer-panel label{display:grid;gap:.35rem}
 .workdata-transfer-panel input:not([type=checkbox]),.workdata-transfer-panel textarea,.workdata-transfer-panel select{box-sizing:border-box;width:100%;min-height:2.5rem;padding:.65rem;border:1px solid var(--line);border-radius:var(--radius-control);font:inherit;color:var(--ink);background:var(--surface)}

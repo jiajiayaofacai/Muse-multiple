@@ -1,16 +1,25 @@
-.task-history-page{width:100%;max-width:1160px;margin-inline:auto;padding:32px clamp(20px,4vw,56px);display:grid;gap:16px;color:var(--ink)}
-.task-history-page>header{display:flex;justify-content:space-between;align-items:center;gap:16px}
-.task-history-page h1{margin:5px 0;color:var(--ink);font-size:24px}
+.task-history-page{width:100%;max-width:1160px;margin-inline:auto;padding:24px 30px 32px;display:flex;flex-direction:column;gap:16px;color:var(--ink)}
+.task-history-page>header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.task-history-page h1{margin:4px 0 6px;color:var(--ink);font-size:23px;font-weight:650;letter-spacing:-.35px}
+.task-history-page header p{margin:0;line-height:1.6}
 .task-history-page header p,.task-history-status,.task-history-sections span,.task-history-sections small,.task-history-sections time{color:var(--muted);font-size:12px}
-.task-history-filter{display:grid;gap:6px;max-width:380px;color:var(--muted);font-size:11px}
-.task-history-filter input{padding:9px 11px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--surface);color:var(--ink)}
+.task-history-status:empty{display:none}
+.task-history-status{margin:0;padding:8px 12px;border-radius:var(--radius-control);background:var(--surface-muted);border:1px solid var(--line)}
+.task-history-filter{display:grid;gap:6px;max-width:420px;color:var(--muted);font-size:11.5px;font-weight:550}
+.task-history-filter input{width:100%;min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--surface);color:var(--ink);font-size:12.5px}
 .task-history-sections{display:grid;gap:18px;grid-template-columns:1fr}
-.task-history-sections section{min-width:0}
-.task-history-sections h2{font-size:15px;color:var(--ink)}
-.task-history-sections article{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;margin-bottom:8px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface);box-shadow:var(--shadow-card)}
-.task-history-sections article>div:first-child{display:grid;gap:5px;min-width:0}
-.task-history-sections time{font-size:10px}
-.task-history-actions{display:flex;gap:7px}
-.task-history-empty{padding:14px;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius-card);background:var(--surface-muted)}
-.task-history-page button,.task-history-page input{font:inherit}
+.task-history-sections section{min-width:0;display:grid;gap:8px}
+.task-history-sections h2{margin:0;font-size:14px;font-weight:650;color:var(--ink)}
+.task-history-sections article{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface);box-shadow:var(--shadow-card);transition:border-color .16s ease}
+.task-history-sections article:hover{border-color:color-mix(in srgb,var(--accent) 42%,var(--line))}
+.task-history-sections article>div:first-child{display:grid;gap:4px;min-width:0}
+.task-history-sections article strong{font-size:13px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.task-history-sections time{font-size:10.5px}
+.task-history-actions{display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0}
+.task-history-page button{font:inherit;font-size:12px;font-weight:500;padding:7px 12px;min-height:33px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--surface);color:var(--ink);cursor:pointer;white-space:nowrap}
+.task-history-page button:hover:not(:disabled){background:var(--surface-muted);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.task-history-page button:disabled{opacity:.55;cursor:not-allowed}
+.task-history-empty{margin:0;padding:22px 16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius-card);background:var(--surface-muted);font-size:12px}
+.task-history-page input{font:inherit}
 .task-history-page button:focus-visible,.task-history-page input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(max-width:620px){.task-history-page{padding:20px 18px 26px}.task-history-page>header{flex-direction:column}.task-history-sections article{flex-direction:column;align-items:flex-start}}
