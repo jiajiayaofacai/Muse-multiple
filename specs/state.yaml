@@ -1,7 +1,7 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-28"
-active_flow: released_v0_4_0_planning_v0_5_0
+updated_at: "2026-12-29"
+active_flow: releasing_v0_7_0
 active_bug_id: null
 bug_cycle:
   current_step: 5
@@ -9,26 +9,26 @@ bug_cycle:
 active_epic_id: e18
 active_story_id: e18s01
 git:
-  branch: main
-  hash: dc36fa7
-  release_source_commit: b9c24f8
-  feature_commit: 754caa5
-  pr: "#13"
-  tag: v0.4.0
-  hash_basis: merged_release_commit
-  remote_product_head: synced-origin-main-and-v0.4.0
-  remote_verified_at: "2026-12-27"
-  remote_evidence: v0.4.0-merged-tagged-built-readonly-verified-and-github-release-uploaded
-  worktree: main-only-old-worktrees-cleaned
-  main_worktree: clean-except-docs-and-ignored-local-tools
-  merge_or_publish: merged-to-main-and-tagged-v0.4.0
-  pr_ci_current_state: merged-local-gates-passed
+  branch: feat/v060-slim-rail-health-history
+  hash: 4fa9d8d
+  release_source_commit: pending-merge
+  feature_commit: 4fa9d8d
+  pr: pending
+  tag: v0.7.0
+  hash_basis: release_branch_pre_merge
+  remote_product_head: synced-origin-feat-v060
+  remote_verified_at: "2026-12-29"
+  remote_evidence: v0.7.0-full-gates-native-probes-and-rotating-cli-probe-recorded
+  worktree: feature-branch-ready-for-pr
+  main_worktree: clean-except-ignored-local-tools
+  merge_or_publish: opening-pr-to-main-and-tagging-v0.7.0
+  pr_ci_current_state: local-gates-and-native-probes-passed
 current:
-  status: v0.4.0-released-on-main-v050-p0-and-v060-p1-planned
+  status: v0.7.0-ui-v2-and-v060-p1-verified-preparing-release
   background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
-  background_probe_real: 0.3.0-historical-all-6-session-confirmed-workspace-assigned-quota-available-identityHook-true; profile-available-5-of-6-account-3-missing; switch-2-6-2-isolated-100-31B-vs-97-4B; live-image-5-22.7s-ok; live-multiref-1-26.7s-ok; live-cool-skip-2-video-4.1MB-74.8s-ok; recovery-image-5-303506B-16.7s-ok; recovery-image-1-10030B-12.7s-ok; recovery-video-1-lazy-wrapper-fail-closed; reauth-not-destructively-triggered
+  background_probe_real: 0.7.0-rotating-cli-account-3-confirmed-profile-available-98-ok; switch-4-5-cold-page-not-ready-stepA2-4-ok-99; switch-1-6-account-6-ok-100-4B-account-1-natural-401-reauthRequired-cleared-stale-quota-preserved-metadata
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
-  feature_summary: wechat-single-stream-group-chat-with-native-drawer; sidebar-add-account-and-scroll-preserve; parallel-batch-probe-and-quota-refresh; merged-probe-account-with-vm-wake; generic-avatar-placeholder-filter; probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit; chrome-bookmark-sidebar-drag-and-folders; image-recovery-groupable-bubble-same-origin-blob
+  feature_summary: 3-pane-desktop-workbench-ui-v2-arc-light-D-obsidian-dark-B; slim-rail-64px-svg-quota-ring; dashboard-one-click-health-audit-proxy-speedtest-env-diagnostics; rust-persisted-group-history-search-markdown-export-and-optional-workdata-migration; wechat-single-stream-group-chat-with-native-drawer; group-notifications-image-relay-oauth-hardening-keepalive-quota-debounce; sidebar-add-account-and-scroll-preserve; parallel-batch-probe-and-quota-refresh; merged-probe-account-with-vm-wake; generic-avatar-placeholder-filter; probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit; chrome-bookmark-sidebar-drag-and-folders; image-recovery-groupable-bubble-same-origin-blob
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
   singleton_reuse: restored-live-window-only; second-launch-signals-still-running-owner; no-credential-capture-or-replay
@@ -200,20 +200,36 @@ current:
       sha256: 75651D8B31B6A2D867669D56B636DC6FD7520B30607EF88DE63A901DEF2659C5
     old_packages_and_caches: cleaned-only-release-0.4.0-kept
     install_upgrade: not-run-not-signed
+    v070_release:
+      product_version: 0.7.0
+      tag: v0.7.0
+      passing:
+        vitest_files: 31
+        vitest: 429
+        site_tests: 99
+        connector_e2e: 4
+        edge_e2e: 12
+        native_probe_scratch_webview2: 23
+        native_group_room_probe_scratch_webview2: 8
+        native_workdata_probe_scratch_webview2: 5
+        rust_total: 148
+        clippy: true
+        fmt: true
+        ui_v2_screenshots: 10
+      coverage_percent: {statements: 86.8, branches: 80.67, functions: 88.08, lines: 92.27}
+      rotating_cli_probe: "account #3 ok (session=confirmed, profile=available, 98%, 31B); switch #4->#5->#4 cold page_not_ready on A1/B, stepA2 #4 ok (99%, 31B); switch #1->#6->#1 #6 ok (100%, 4B), #1 natural 401 reauthRequired cleared stale quota & preserved metadata"
   remaining:
-    - v0.5.0-P0-group-notifications-images-oauth-hardening-keepalive-quota-debounce
-    - v0.6.0-P1-slim-rail-health-audit-proxy-speedtest-group-history-persistence
-    - real-Muse-expired-session-manual-reauth-verification
+    - manual-reauth-verification-for-naturally-expired-account-1
     - decide-whether-read-only-video-recovery-may-click-lazy-preview-wrapper
     - real-proxy-exit-and-musecred-physical-two-device-acceptance
     - rollback-safe-MSI-NSIS-install-upgrade-and-code-signing
-  report: specs/verifications/probe-creative-v2.md
+  report: specs/verifications/v070-release-verification.md
   quota_report: specs/verifications/quota-refresh-v020.md
   security_review: specs/security/REVIEW.md
 handoff:
-  last_step_completed: docs-synced-to-v0.4.0-and-v050-p0-v060-p1-plans-created
-  current_task: awaiting-approval-to-start-v0.5.0-p0-on-new-branch
-  next_action: review-v050-plan-and-start-feat-v050-group-chat-2-hardening
+  last_step_completed: v070-full-gates-native-probes-and-rotating-cli-probe-complete
+  current_task: pr-merge-tag-clean-scratch-build-and-github-release-v070
+  next_action: merge-v070-pr-build-signed-status-packages-publish-release-and-launch
   next_skill: verify-work
   open_decisions: [v050-notification-backend-preference, video-recovery-lazy-wrapper-click-policy, optional-code-signing]
   latest_user_choices:

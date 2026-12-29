@@ -53,7 +53,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
     const state = await act({ type: 'createTab', accountId: account.id, url: site });
     const tab = state.tabs.at(-1);
     await shell.locator(`.sidebar [data-action="select-account"][data-id="${account.id}"]`).click();
-    await shell.waitForFunction(id => document.querySelector(`.sidebar [data-id="${id}"]`)?.getAttribute('aria-current') === 'page', account.id);
+    await shell.waitForFunction(id => document.querySelector(`.sidebar [data-action="select-account"][data-id="${id}"]`)?.getAttribute('aria-current') === 'page', account.id);
     if (!accountBrowsers.has(account.id)) {
       const findPort = async directory => {
         for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
@@ -158,7 +158,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   const marker = await same.page.evaluate(() => { window.__nativeProbeRetained = crypto.randomUUID(); return window.__nativeProbeRetained; });
   const beforePopup = await snapshot();
   await shell.locator(`.sidebar [data-action="select-account"][data-id="${b.id}"]`).click();
-  await shell.waitForFunction(id => document.querySelector(`.sidebar [data-id="${id}"]`)?.getAttribute('aria-current') === 'page', b.id);
+  await shell.waitForFunction(id => document.querySelector(`.sidebar [data-action="select-account"][data-id="${id}"]`)?.getAttribute('aria-current') === 'page', b.id);
   const accountEndpoint = async account => {
     const contents = await fs.readFile(path.join(dataRoot, 'profiles', account.id, 'EBWebView', 'DevToolsActivePort'), 'utf8');
     return `http://127.0.0.1:${Number(contents.split('\n')[0])}`;

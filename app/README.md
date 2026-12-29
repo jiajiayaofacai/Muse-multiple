@@ -10,18 +10,13 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 如果账号列表为空，先检查是否误开了 scratch 测试窗口、不同版本或不同 Windows 用户；不要通过复制 Profile、清理目录或重新创建同名账号来猜测恢复。显示名相同不等于 UUID 相同。
 
-## 0.4.0 正式版本（2026-12-27）
+## 0.7.0 正式版本（2026-12-29）
 
-基于干净标签 `v0.4.0`（`main@dc36fa7`，PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`）在独立 scratch 目录完成 Release 构建与打包，可通过 [GitHub Releases](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.4.0) 获取：
+在 `v0.5.0`（P0 群聊通知、图片预览/中继、OAuth 加固与保活防抖）基础上，整合 **`v0.6.0` P1**（极简侧栏额度环、一键账号体检与代理测速诊断、Rust 群聊历史持久化/搜索/导出）与 **Muse-multiple 2.0 三栏桌面工作台 UI 全面重构**（App Dock + 独立账号栏 + 悬浮画布、浅色 D / 深曜 B 双主题、`.ui-switch` 开关、可视化芯片与双栏页面布局）。
 
-| 文件 | 类型 | 大小（字节） | 签名状态 | SHA-256 |
-| --- | --- | ---: | --- | --- |
-| `muse-multiple.exe` | 独立便携版 EXE（`ProductVersion=0.4.0`） | `14,849,536` | `NotSigned` | `8B3C921CAD64414111F715140FE8665F92EDF1E5BBBEE58A2390BD76539963B0` |
-| `Muse-multiple_0.4.0_x64-setup.exe` | NSIS 安装版 EXE（`ProductVersion=0.4.0`） | `3,756,433` | `NotSigned` | `EFBACAAFCCA4585362A9712C8EE87BCA099251A337A875F7786526AA181CF1F9` |
-| `Muse-multiple_0.4.0_x64_en-US.msi` | Windows Installer MSI | `5,312,512` | `NotSigned` | `B7DFEC24111835C10E922B758DE6B1E8A3C6A85D4F429DF84C88BC2B321E010D` |
-| `SHA256SUMS.txt` | 校验清单 | `287` | — | `75651D8B31B6A2D867669D56B636DC6FD7520B30607EF88DE63A901DEF2659C5` |
+全量验证结果详见 [v0.7.0 验证报告](../specs/verifications/v070-release-verification.md)；历史 `0.3.0` 综合验证数据见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；`0.2.0` 记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
 
-MSI 已通过 Windows Installer COM 只读核验：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.4.0`、`File=muse-multiple.exe (14849536 B)`、`Media=#app.cab`。三份产物均未签名、尚未执行实机安装升级验收。历史 `0.3.0` 综合验证数据见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；`0.2.0` 记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
+安装包由干净标签 `v0.7.0` 在独立 scratch 目录构建并通过 Windows Installer COM 只读核验（未签名、尚未执行实机安装升级验收），发布页见 [GitHub Releases](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.7.0)。
 
 ## 开发启动（仅隔离测试）
 
@@ -140,7 +135,7 @@ Pop-Location
 
 ## 合成站点与统一验证
 
-当前正式版基线 `v0.4.0`（`main@dc36fa7`，PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`）：前端 `typecheck`/`lint`/`build`、**411 Vitest**（30 文件，语句 `86.9%`、分支 `80.41%`、函数 `89.09%`、行 `92.54%`）、**96 站点**（含 `group-room-observe.test.cjs` 4 项、`group-room-send.test.cjs` 5 项与「虚拟形象」占位名过滤回归）、Rust `fmt`/`clippy --locked`/**142 测试**、以及 Windows WebView2 隔离探针 `native-group-room-probe.cjs` **8/8** 通过。历史 `0.3.0` 真机 6 账号轮换实测详情见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；后续规划见 [`v0.5.0` P0 开发计划](../specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md) 与 [`v0.6.0` P1 规划方案](../specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)。
+当前 `v0.7.0` 全量门禁：前端 `typecheck`/`lint`/`build`、**429 Vitest**（31 文件，语句 `86.8%`、分支 `80.67%`、函数 `88.08%`、行 `92.27%`）、**99 站点**、**4 连接器**、**12 Edge UI E2E**、Rust `fmt`/`clippy --locked`/**148 测试**、以及三套 Windows WebView2 隔离探针（`native-probe.cjs` **23/23**、`native-group-room-probe.cjs` **8/8**、`native-workdata-probe.cjs` **5/5**）全部通过。详见 [v0.7.0 验证报告](../specs/verifications/v070-release-verification.md)。
 
 下面命令在仓库根目录执行。先构建再运行生产路由 Edge 测试；Windows Debug、原生探针、真实 Muse 和安装升级须分别记录，不能因命令列在这里就称其本轮通过。
 ```powershell
