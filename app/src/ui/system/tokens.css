@@ -1,6 +1,6 @@
-/* Muse-multiple Design System — Dual Theme Tokens
- * Light  = Scheme D (Arc Floating Inset Cockpit)
- * Dark   = Scheme B (Obsidian Dark + 64px Slim Rail + Neon Accents)
+/* Muse-multiple 2.0 — Desktop Workbench Design Tokens
+ * Light (D) = Arc Soft Mist + Pure White Floating Stage + Cobalt Gradient
+ * Dark  (B) = Obsidian Void + Layered Midnight Stage + Indigo/Cyan Glow
  */
 
 :root {
@@ -13,102 +13,116 @@
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
 
-  /* Typography scale */
+  /* Geometry */
+  --dock-width: 68px;
+  --roster-width: 256px;
+  --rail-width: 64px;
+  --radius-sm: 7px;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-shell: 18px;
+  --radius-pill: 999px;
+
+  /* Type Scale */
   --text-xs: 11px;
   --text-sm: 12px;
   --text-base: 13px;
   --text-md: 14px;
   --text-lg: 16px;
   --text-xl: 20px;
-  --text-2xl: 24px;
-  --text-kpi: 28px;
+  --text-2xl: 25px;
+  --text-kpi: 30px;
 
-  /* Spacing & geometry */
-  --radius-sm: 6px;
-  --radius-control: 8px;
-  --radius-card: 12px;
-  --radius-shell: 16px;
-  --radius-pill: 999px;
-  --sidebar-width: 248px;
-  --rail-width: 64px;
-  --topbar-height: 54px;
-
-  /* Scheme D — Light Palette */
+  /* Light Theme (Scheme D) */
   --frame: #e8eef7;
-  --frame-elevated: #eff4fb;
-  --side: transparent;
+  --dock-bg: #dde5f2;
+  --roster-bg: #eef3fa;
   --surface: #ffffff;
-  --surface-muted: #f4f7fc;
-  --surface-hover: #edf2fa;
+  --surface-muted: #f3f6fb;
+  --surface-hover: #e9eff8;
+  --surface-pressed: #dfe7f4;
   --ink: #0f172a;
   --ink-secondary: #334155;
   --muted: #52627a;
-  --line: #dce4f0;
-  --line-subtle: #e7edf6;
+  --line: #d9e2ef;
+  --line-subtle: #e9eff7;
   --border: var(--line);
 
   --accent: #3b5bdb;
-  --accent-strong: #2f4cc0;
+  --accent-strong: #2d4bc4;
   --focus: #3b5bdb;
-  --soft: #e9efff;
+  --soft: #e8efff;
   --cyan: #0284c7;
   --cyan-soft: #e0f2fe;
 
   --primary-bg: #3b5bdb;
   --primary-hover: #2f4cc0;
+  --primary-grad: linear-gradient(135deg, #4b6ef5 0%, #3451d1 100%);
+  --primary-grad-hover: linear-gradient(135deg, #3f60e8 0%, #2a46bf 100%);
+  --primary-shadow: 0 6px 16px rgba(59, 91, 219, .28), inset 0 1px 0 rgba(255, 255, 255, .28);
   --on-primary: #ffffff;
 
-  --success: #16794f;
+  --switch-track: #cfd8e6;
+  --switch-knob: #ffffff;
+
+  --success: #14734a;
   --success-dot: #22c55e;
-  --success-surface: #e8f7ef;
-  --warning: #9a6209;
+  --success-surface: #e6f6ed;
+  --warning: #9a6006;
   --warning-dot: #f59e0b;
-  --warning-surface: #fef5e0;
-  --danger: #bf2f34;
+  --warning-surface: #fef4dd;
+  --danger: #bf2d33;
   --danger-dot: #ef4444;
-  --danger-surface: #fdecec;
+  --danger-surface: #fdeaea;
 
   --bubble-self-bg: #dcf4d1;
-  --bubble-self-border: #bce3a8;
-  --bubble-self-ink: #132c16;
+  --bubble-self-border: #b9e0a6;
+  --bubble-self-ink: #132d17;
   --bubble-member-bg: #ffffff;
-  --bubble-member-border: #dce4f0;
+  --bubble-member-border: #d9e2ef;
 
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, .04);
-  --shadow-card: 0 2px 10px rgba(15, 23, 42, .04), 0 1px 2px rgba(15, 23, 42, .03);
-  --shadow-card-hover: 0 8px 24px rgba(15, 23, 42, .08);
-  --shadow-shell: 0 10px 30px rgba(15, 23, 42, .07), 0 1px 2px rgba(15, 23, 42, .04);
-  --shadow-popover: 0 12px 32px rgba(15, 23, 42, .16);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, .05);
+  --shadow-card: 0 4px 14px rgba(15, 23, 42, .04), 0 1px 2px rgba(15, 23, 42, .03);
+  --shadow-card-hover: 0 10px 26px rgba(15, 23, 42, .08);
+  --shadow-shell: 0 14px 36px rgba(15, 23, 42, .08), 0 1px 3px rgba(15, 23, 42, .04);
+  --shadow-popover: 0 16px 40px rgba(15, 23, 42, .16);
 }
 
 .workspace-shell[data-theme="dark"],
 :root:has(.workspace-shell[data-theme="dark"]) :is(.workspace-dialog, .device-transfer-confirm) {
   color-scheme: dark;
 
-  /* Scheme B — Obsidian Dark Palette */
-  --frame: #0b0e15;
-  --frame-elevated: #10141f;
-  --side: transparent;
+  /* Dark Theme (Scheme B — Obsidian) */
+  --frame: #090c12;
+  --dock-bg: #0c1018;
+  --roster-bg: #101520;
   --surface: #151a24;
-  --surface-muted: #1b2230;
-  --surface-hover: #212a3b;
+  --surface-muted: #1b2231;
+  --surface-hover: #222b3e;
+  --surface-pressed: #29334a;
   --ink: #e2e8f5;
-  --ink-secondary: #cbd5e8;
-  --muted: #93a3bc;
-  --line: #252d3f;
-  --line-subtle: #1e2535;
+  --ink-secondary: #c9d4e8;
+  --muted: #8fa0ba;
+  --line: #232c40;
+  --line-subtle: #1c2435;
   --border: var(--line);
 
   --accent: #818cf8;
   --accent-strong: #6366f1;
   --focus: #818cf8;
-  --soft: #222945;
+  --soft: rgba(99, 102, 241, .16);
   --cyan: #38bdf8;
-  --cyan-soft: rgba(56, 189, 248, .14);
+  --cyan-soft: rgba(56, 189, 248, .15);
 
   --primary-bg: #4f46e5;
   --primary-hover: #6366f1;
+  --primary-grad: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  --primary-grad-hover: linear-gradient(135deg, #7179f7 0%, #5850ec 100%);
+  --primary-shadow: 0 6px 20px rgba(79, 70, 229, .42), inset 0 1px 0 rgba(255, 255, 255, .2);
   --on-primary: #ffffff;
+
+  --switch-track: #2b354b;
+  --switch-knob: #f1f5f9;
 
   --success: #4ade80;
   --success-dot: #22c55e;
@@ -118,17 +132,17 @@
   --warning-surface: rgba(245, 158, 11, .14);
   --danger: #f87171;
   --danger-dot: #ef4444;
-  --danger-surface: rgba(239, 68, 68, .14);
+  --danger-surface: rgba(239, 68, 68, .15);
 
-  --bubble-self-bg: #16443a;
-  --bubble-self-border: #1f5c4e;
+  --bubble-self-bg: #15453b;
+  --bubble-self-border: #1e5e50;
   --bubble-self-ink: #ecfdf5;
-  --bubble-member-bg: #1b2230;
-  --bubble-member-border: #2a344a;
+  --bubble-member-bg: #1a2130;
+  --bubble-member-border: #2a344c;
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, .28);
-  --shadow-card: 0 4px 16px rgba(0, 0, 0, .26), inset 0 1px 0 rgba(255, 255, 255, .03);
-  --shadow-card-hover: 0 10px 28px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .05);
-  --shadow-shell: 0 14px 36px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .05);
-  --shadow-popover: 0 16px 40px rgba(0, 0, 0, .55);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, .3);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .04);
+  --shadow-card-hover: 0 12px 30px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, .06);
+  --shadow-shell: 0 16px 40px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .05);
+  --shadow-popover: 0 20px 46px rgba(0, 0, 0, .6);
 }

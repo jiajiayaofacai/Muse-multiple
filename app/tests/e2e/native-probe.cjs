@@ -269,7 +269,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   await shell.locator(`.sidebar [data-action="select-account"][data-id="${a.id}"]`).click();
   await shell.locator('.account-notice').waitFor({ state: 'visible' });
   assert.match(await shell.locator('.account-notice').textContent(), /M0 合成 A/);
-  await shell.locator('.top-actions [data-action="console"]').click();
+  await shell.locator('.app-dock [data-action="console"]').click();
   await shell.locator('#workspace-console').waitFor({ state: 'visible' });
   await waitFor(() => shell.evaluate(() => {
     const slot = document.querySelector('.native-slot').getBoundingClientRect();
@@ -284,7 +284,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   }, 'actual native viewport follows reserved slot');
   assert(await shell.locator('.error-banner').isHidden());
   assert.equal(await same.page.evaluate(() => window.__nativeProbeRetained), marker, 'popup/console must not reload source');
-  await shell.locator('.top-actions [data-action="console"]').click();
+  await shell.locator('.app-dock [data-action="console"]').click();
   passed('popup lifecycle and console retain original page and native viewport layout');
   const orphan = await open(parentA);
   await click(orphan.page, 'close-opener');

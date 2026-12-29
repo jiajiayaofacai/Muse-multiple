@@ -26,10 +26,10 @@ export const TOOLS_HUB_TABS: readonly HubTabDef[] = [
 
 export function renderHubTabs(hub: HubId, activeAction: string): string {
   const tabs = hub === 'creative' ? CREATIVE_HUB_TABS : TOOLS_HUB_TABS;
-  return tabs.map(tab => {
+  return `<div class="hub-tabs-inner">${tabs.map(tab => {
     const active = tab.action === activeAction;
     return `<button type="button" class="hub-tab${active ? ' active' : ''}" data-action="${tab.action}" title="${esc(tab.title)}" aria-current="${active ? 'page' : 'false'}">${icon(tab.glyph)}<span>${esc(tab.label)}</span></button>`;
-  }).join('');
+  }).join('')}</div>`;
 }
 
 export function renderDisclosure(summary: string, bodyHtml: string): string {

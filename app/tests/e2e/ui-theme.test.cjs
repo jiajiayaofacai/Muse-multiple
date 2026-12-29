@@ -35,10 +35,10 @@ test('native workspace feature surfaces share light/dark tokens and fit narrow l
   });
   for (const [index, surface] of light.surfaces.entries()) {
     assert.equal(surface.background, 'rgb(255, 255, 255)', `light surface ${index}`);
-    assert.equal(surface.radius, '12px', `light radius ${index}`);
-    assert.equal(surface.border, 'rgb(220, 228, 240)', `light border ${index}`);
+    assert.equal(surface.radius, '14px', `light radius ${index}`);
+    assert.equal(surface.border, 'rgb(217, 226, 239)', `light border ${index}`);
   }
-  assert.equal(light.inputRadius, '8px');
+  assert.equal(light.inputRadius, '10px');
   await page.locator('#shell').evaluate(shell => { shell.dataset.theme = 'dark'; });
   await page.mouse.move(1270, 890);
   await page.waitForTimeout(250);

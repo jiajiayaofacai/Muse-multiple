@@ -74,9 +74,33 @@ export function creativePage(mode: CreativeMode): string {
   const spec = specs[mode];
   const aspectId = mode === 'image' ? 'creative-size' : 'creative-ratio';
   const categories = inspirationCategories(mode);
+  const ratioGlyph = (value: string): string => {
+    const map: Record<string, [number, number]> = {
+      '1024x1024': [12, 12], '1:1': [12, 12],
+      '1536x1024': [14, 10], '3:2': [14, 10],
+      '1024x1536': [10, 14], '2:3': [10, 14],
+      '16:9': [15, 9], '9:16': [9, 15],
+      '4:3': [13, 10], '3:4': [10, 13], '21:9': [16, 7],
+    };
+    const [w, h] = map[value] ?? [12, 12];
+    return `<i class="ratio-glyph" style="width:${w}px;height:${h}px" aria-hidden="true"></i>`;
+  };
+  const ratioChips = `<div class="ui-chip-group" data-chip-group="${aspectId}" role="group" aria-label="${mode === 'image' ? '图片' : '视频'}比例快捷选择">${spec.options.map(([value], idx) => {
+    const shortLabel = value.includes('x') ? (value === '1024x1024' ? '1:1' : value === '1536x1024' ? '3:2' : '2:3') : value;
+    return `<button type="button" class="ui-chip${idx === 0 ? ' active' : ''}" data-select-target="${aspectId}" data-select-value="${value}">${ratioGlyph(value)}<span>${shortLabel}</span></button>`;
+  }).join('')}</div>`;
+  const durationChips = mode === 'video'
+    ? `<div class="creative-control-block"><span class="creative-control-label">视频时长</span><div class="ui-chip-group" data-chip-group="creative-duration" role="group" aria-label="视频时长快捷选择">${VIDEO_DURATIONS.map(sec => `<button type="button" class="ui-chip${sec === 8 ? ' active' : ''}" data-select-target="creative-duration" data-select-value="${sec}">${sec}s</button>`).join('')}</div></div>`
+    : '';
+  const strategyChips = `<div class="ui-chip-group" data-chip-group="creative-strategy" role="group" aria-label="账号策略快捷选择">${[
+    ['videoReady', mode === 'video' ? '视频就绪' : '就绪优先'],
+    ['highestQuota', '最高额度'],
+    ['random', '随机分配'],
+    ['fixed', '指定账号'],
+  ].map(([value, label], idx) => `<button type="button" class="ui-chip${idx === 0 ? ' active' : ''}" data-select-target="creative-strategy" data-select-value="${value}">${label}</button>`).join('')}</div>`;
   const videoExtras = mode === 'video'
     ? `<label class="creative-inline-field" for="creative-video-mode"><span>视频模式</span><select id="creative-video-mode" name="videoMode"><option value="standard">标准生成</option><option value="edit">视频编辑 (edit)</option><option value="extend">视频续写 (extend)</option></select></label>
-       <label class="creative-inline-field" for="creative-duration"><span>时长</span><select id="creative-duration" name="duration">${VIDEO_DURATIONS.map(sec => `<option value="${sec}" ${sec === 8 ? 'selected' : ''}>${sec} 秒</option>`).join('')}</select></label>`
+       <label class="creative-inline-field visually-hidden" for="creative-duration"><span>时长</span><select id="creative-duration" name="duration">${VIDEO_DURATIONS.map(sec => `<option value="${sec}" ${sec === 8 ? 'selected' : ''}>${sec} 秒</option>`).join('')}</select></label>`
     : '';
   return `<div class="page creative-page" data-creative-mode="${mode}">
     <header class="page-heading creative-heading">
@@ -86,14 +110,17 @@ export function creativePage(mode: CreativeMode): string {
     <div class="creative-grid"><form class="creative-generate-form" action="#" method="post" novalidate aria-labelledby="creative-prompt-heading">
       <div class="creative-section-heading"><h2 id="creative-prompt-heading">${spec.field}</h2><span>最多 4000 字</span></div>
       <label class="visually-hidden" for="creative-prompt">${spec.field}</label><textarea id="creative-prompt" name="prompt" rows="5" maxlength="4000" required placeholder="${spec.placeholder}" aria-describedby="creative-prompt-help creative-submit-error"></textarea>
+      <div class="creative-control-block"><span class="creative-control-label">${mode === 'image' ? '画面比例' : '视频比例'}</span>${ratioChips}</div>
+      ${durationChips}
       <div class="creative-options">
-        <label class="creative-inline-field" for="${aspectId}"><span>${mode === 'image' ? '图片' : '视频'}比例</span><select id="${aspectId}" name="${mode === 'image' ? 'size' : 'aspectRatio'}">${spec.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <label class="creative-inline-field visually-hidden" for="${aspectId}"><span>${mode === 'image' ? '图片' : '视频'}比例</span><select id="${aspectId}" name="${mode === 'image' ? 'size' : 'aspectRatio'}">${spec.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
         ${videoExtras}
       </div>
+      <div class="creative-control-block"><span class="creative-control-label">账号策略</span>${strategyChips}</div>
       <div class="creative-strategy-row">
-        <label class="creative-inline-field" for="creative-strategy"><span>账号策略</span><select id="creative-strategy" name="strategy"><option value="videoReady">${mode === 'video' ? '视频就绪优先' : '就绪账号优先'}</option><option value="highestQuota">最高额度优先</option><option value="random">随机分配</option><option value="fixed">指定账号</option></select></label>
+        <label class="creative-inline-field visually-hidden" for="creative-strategy"><span>账号策略</span><select id="creative-strategy" name="strategy"><option value="videoReady">${mode === 'video' ? '视频就绪优先' : '就绪账号优先'}</option><option value="highestQuota">最高额度优先</option><option value="random">随机分配</option><option value="fixed">指定账号</option></select></label>
         <label class="creative-inline-field creative-fixed-account-wrap" for="creative-fixed-account" hidden><span>目标账号</span><select id="creative-fixed-account" name="fixedAccountId"><option value="">请选择账号</option></select></label>
-        <label class="creative-check-inline"><input type="checkbox" name="autoFailover" checked> 冷却自动换号</label>
+        <label class="ui-switch creative-check-inline"><input type="checkbox" name="autoFailover" checked><span>冷却自动换号</span></label>
       </div>
       <div class="creative-reference" data-dropzone="creative-ref">
         <label for="creative-reference">${spec.reference}（可选）</label>

@@ -34,7 +34,7 @@ async function shell(browser, mode, hasAccount = true) {
 
 async function route(page, action) {
   const creative = ['creative-image', 'creative-video', 'video-canvas', 'creative-library'].includes(action);
-  await page.locator(`.sidebar [data-action="${creative ? 'open-creative-hub' : 'open-tools-hub'}"]`).click();
+  await page.locator(`.app-dock [data-action="${creative ? 'open-creative-hub' : 'open-tools-hub'}"]`).click();
   await page.locator(`.hub-tabs-bar [data-action="${action}"]`).click();
 }
 
@@ -51,7 +51,7 @@ test('production shell theme and controls', { timeout: 60000 }, async t => {
   await t.test('enabled navigation text contrasts with the top bar', async () => {
     const page = await shell(browser, 'light');
     try {
-      const ratio = contrast(await color(page.locator('.top-actions [data-action=dashboard]'), 'color'), await color(page.locator('.topbar'), 'backgroundColor'));
+      const ratio = contrast(await color(page.locator('.app-dock [data-action=dashboard]'), 'color'), await color(page.locator('.app-dock'), 'backgroundColor'));
       assert.ok(ratio >= 4.5, `navigation contrast ${ratio.toFixed(2)}:1`);
     } finally { await page.close(); }
   });

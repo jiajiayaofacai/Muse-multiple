@@ -227,10 +227,10 @@ describe('工作台壳状态与路由', () => {
     await mount(false);
     expect(root.querySelector('.connection-banner')?.textContent).toContain('未连接原生运行时');
     expect(root.querySelector('.page-view h1')?.textContent).toBe('工作空间');
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('仪表盘');
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     expect(root.querySelector<HTMLElement>('.console')?.hidden).toBe(false);
     click(root, '.console [data-action="console"]');
     expect(root.querySelector<HTMLElement>('.console')?.hidden).toBe(true);
@@ -250,7 +250,7 @@ describe('工作台壳状态与路由', () => {
     expect(runtime.actions[0]).toEqual({ type: 'activateAccount', accountId: 'a' });
     expect(root.querySelector<HTMLElement>('.browser-view')?.hidden).toBe(false);
     expect(root.querySelector('.slot-placeholder')?.textContent).toContain('这里还没有网页标签');
-    click(root, '.brand[data-action="home"]');
+    click(root, '.dock-brand[data-action="home"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('工作空间');
     runtime.receive?.({ ...runtime.snapshot!, revision: 10, accounts: runtime.snapshot!.accounts.filter(account => account.id !== 'a') });
@@ -260,7 +260,7 @@ describe('工作台壳状态与路由', () => {
 
   it('记录用户触发的界面操作而不带入操作值', async () => {
     await mount(true);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     expect(runtime.auditEvents).toEqual([{ action: 'ui:dashboard', outcome: 'requested' }]);
   });
@@ -268,7 +268,7 @@ describe('工作台壳状态与路由', () => {
   it('控制台隐藏仅影响当前显示；明确删除才清除持久日志并保留删除记录', async () => {
     runtime.auditSnapshot.records = [{ sequence: 1, timestamp: Date.now(), action: 'workspace:open-muse', outcome: 'succeeded' }];
     await mount(true);
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     await settle();
     expect(root.querySelector('.logs')?.textContent).toContain('workspace:open-muse');
     click(root, '.console [data-action="clear-console"]');
@@ -313,7 +313,7 @@ describe('工作台操作与输入校验', () => {
 
   it('设置页拒绝无效代理，保存有效设置并显示完成反馈', async () => {
     await mount(true);
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     const form = root.querySelector<HTMLFormElement>('.settings-form')!;
     (form.elements.namedItem('proxyEnabled') as HTMLInputElement).checked = true;
@@ -366,7 +366,7 @@ describe('工作台操作与输入校验', () => {
       { id: 2, timestamp: 2, level: 'error', accountId: null, code: 'error_event', safeMessage: 'error' },
     ] };
     runtime.receive?.(runtime.snapshot);
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     const filter = root.querySelector<HTMLSelectElement>('.console select')!;
     filter.value = 'error';
     filter.dispatchEvent(new Event('change', { bubbles: true }));
@@ -374,7 +374,7 @@ describe('工作台操作与输入校验', () => {
     expect(root.querySelector('.logs')?.textContent).not.toContain('info_event');
     click(root, '.console [data-action="clear-console"]');
     expect(root.querySelector('.logs')?.textContent).toContain('暂无符合条件');
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     click(root, '.settings-page [data-action="check-updates"]');
     await settle();
@@ -555,7 +555,7 @@ describe('工作台活动标签与账号菜单', () => {
     runtime.snapshot = snapshot;
     runtime.delayQuotaResults = true;
     runtime.receive?.(snapshot);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     click(root, '[data-action="refresh-all-quotas"]');
     await vi.waitFor(() => {
@@ -580,7 +580,7 @@ describe('工作台活动标签与账号菜单', () => {
     ];
     runtime.snapshot = snapshot;
     runtime.receive?.(snapshot);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     runtime.failActions = ['refreshQuota'];
     click(root, '[data-action="refresh-all-quotas"]');
@@ -651,7 +651,7 @@ describe('工作台活动标签与账号菜单', () => {
     search.value = 'LOCAL-A';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect([...root.querySelectorAll<HTMLElement>('.account-row')].map(item => item.dataset.id)).toEqual(['a']);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     const [target, other] = root.querySelectorAll('.overview-account');
     expect(target.textContent).toContain('智能体甲');
@@ -717,14 +717,14 @@ describe('工作台错误与确认分支', () => {
   it('invalid_layout 写入控制台；普通布局错误显示横幅', async () => {
     await mount(true);
     runtime.layoutError = { code: 'invalid_layout' };
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     expect(root.querySelector<HTMLElement>('.error-banner')?.hidden).toBe(true);
-    click(root, '.top-actions [data-action="console"]');
+    click(root, '.app-dock [data-action="console"]');
     expect(root.querySelector('.logs')?.textContent).toContain('layout_rejected');
 
     runtime.layoutError = { safeMessage: '一般布局错误' };
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     expect(root.querySelector<HTMLElement>('.error-banner')?.hidden).toBe(false);
     expect(root.querySelector('.error-banner')?.textContent).toContain('一般布局错误');
@@ -745,14 +745,14 @@ describe('工作台错误与确认分支', () => {
 
     window.confirm = (() => true) as typeof window.confirm;
     runtime.actionError = { safeMessage: '合成管理操作失败' };
-    click(root, '.top-actions [data-action="github"]');
+    click(root, '.app-dock [data-action="github"]');
     await settle();
     expect(root.querySelector('.error-banner')?.textContent).toContain('合成管理操作失败');
 
     runtime.actionError = null;
     click(root, '.error-banner [data-action="dismiss-error"]');
     expect(root.querySelector<HTMLElement>('.error-banner')?.hidden).toBe(true);
-    click(root, '.top-actions [data-action="docs"]');
+    click(root, '.app-dock [data-action="docs"]');
     await settle();
     expect(runtime.actions.at(-1)).toEqual({ type: 'openProjectLink', kind: 'docs' });
   });
@@ -871,7 +871,7 @@ describe('工作台编辑与清理路径', () => {
     ] };
     runtime.snapshot = snapshot;
     runtime.receive?.(snapshot);
-    click(root, '.sidebar [data-action="settings"]');
+    click(root, '.app-dock [data-action="settings"]');
     await settle();
     expect(root.querySelector('.settings-page')?.textContent).toContain('重试资料清理');
     window.confirm = (() => false) as typeof window.confirm;
@@ -887,11 +887,10 @@ describe('工作台编辑与清理路径', () => {
 });
 
 describe('创意台导航与生成流程', () => {
-  it('出现在账号列表下方，点击进入创意台并通过顶部 Hub Tabs 切换图片和视频工作台', async () => {
+  it('出现在左侧 App Dock，点击进入创意台并通过顶部 Hub Tabs 切换图片和视频工作台', async () => {
     await mount(true);
-    const accountList = root.querySelector('#account-list')!;
-    const studio = root.querySelector('.sidebar-workspaces [data-action="open-creative-hub"]')!;
-    expect(accountList.compareDocumentPosition(studio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const studio = root.querySelector('.app-dock [data-action="open-creative-hub"]')!;
+    expect(studio).not.toBeNull();
     expect(root.querySelector('.sidebar .add-nav')).toBeNull();
     click(root, '[data-action="open-creative-hub"]');
     await settle();
@@ -1136,23 +1135,23 @@ describe('创意台任务、草稿和账号池', () => {
 describe('新增功能路由', () => {
   it('从侧栏进入视频画布、共享知识与角色及代理池页面，并记住 Hub 上次子页', async () => {
     await mount(false);
-    click(root, '.sidebar [data-action="open-creative-hub"]');
+    click(root, '.app-dock [data-action="open-creative-hub"]');
     await settle();
     click(root, '.hub-tabs-bar [data-action="video-canvas"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('视频画布');
 
-    click(root, '.sidebar [data-action="open-tools-hub"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     click(root, '.hub-tabs-bar [data-action="groups"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('共享知识与角色');
 
-    click(root, '.sidebar [data-action="proxy-pools"]');
+    click(root, '.app-dock [data-action="proxy-pools"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('账号代理池');
 
-    click(root, '.sidebar [data-action="open-creative-hub"]');
+    click(root, '.app-dock [data-action="open-creative-hub"]');
     await settle();
     expect(root.querySelector('.page-view h1')?.textContent).toBe('视频画布');
   });
@@ -1160,7 +1159,7 @@ describe('新增功能路由', () => {
 describe('累计本机功能导航', () => {
   it('从设备迁移切到账号再返回时重新显示空的解锁表单', async () => {
     await mount(true);
-    click(root, '.sidebar [data-action="open-tools-hub"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     click(root, '.hub-tabs-bar [data-action="device-transfer"]');
     await settle();
@@ -1170,7 +1169,7 @@ describe('累计本机功能导航', () => {
     await settle();
     expect(root.querySelector<HTMLElement>('.page-view')!.hidden).toBe(true);
     expect(field()).toBeNull();
-    click(root, '.sidebar [data-action="open-tools-hub"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     expect(field()?.value).toBe('');
   });
@@ -1180,7 +1179,7 @@ describe('累计本机功能导航', () => {
     runtime.taskHistory.mockResolvedValue({ revision: 1, downloads: [], creativeTasks: [
       { id: 'old', accountId: 'b', mode: 'image', status: 'unknown', threadId: 'thread', updatedAt: 1 },
     ] });
-    click(root, '.sidebar [data-action="open-tools-hub"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     click(root, '.hub-tabs-bar [data-action="task-history"]');
     await settle();
@@ -1191,14 +1190,14 @@ describe('累计本机功能导航', () => {
     expect(runtime.taskHistory).toHaveBeenCalledOnce();
     click(root, '.account-row[data-id="a"]');
     await settle();
-    click(root, '.sidebar [data-action="open-tools-hub"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     expect(runtime.taskHistory).toHaveBeenCalledTimes(2);
   });
 
   it('新增账号整理、任务历史、创意素材库和定时队列均可从 Hub Tabs 访问，支持 Ctrl+K 搜索', async () => {
     await mount(false);
-    click(root, '.sidebar [data-action="open-tools-hub"]');
+    click(root, '.app-dock [data-action="open-tools-hub"]');
     await settle();
     const toolsRoutes: Array<[string, string]> = [
       ['account-organizer', '账号整理'],
@@ -1211,7 +1210,7 @@ describe('累计本机功能导航', () => {
       expect(root.querySelector('.page-view h1')?.textContent).toBe(heading);
       expect(root.querySelector(`.hub-tabs-bar [data-action="${action}"]`)?.classList.contains('active')).toBe(true);
     }
-    click(root, '.sidebar [data-action="open-creative-hub"]');
+    click(root, '.app-dock [data-action="open-creative-hub"]');
     await settle();
     click(root, '.hub-tabs-bar [data-action="creative-library"]');
     await settle();
@@ -1402,7 +1401,7 @@ describe('累计本机功能导航', () => {
     ];
     runtime.snapshot = snapshot;
     runtime.receive?.(snapshot);
-    click(root, '.top-actions [data-action="dashboard"]');
+    click(root, '.app-dock [data-action="dashboard"]');
     await settle();
     click(root, '[data-action="batch-probe-accounts"]');
     await vi.waitFor(() => expect(root.querySelector('[data-dashboard-quota-status]')?.textContent).toContain('批量巡检完成'));
@@ -1515,7 +1514,7 @@ describe('累计本机功能导航', () => {
     runtime.groups = vi.fn(async () => savedGroups);
     runtime.saveGroup = vi.fn(async (group: CollaborationGroup) => { savedGroups.push(group); return [...savedGroups]; });
     await mount(true);
-    const header = root.querySelector('.account-group .account-group-head')!;
+    const header = root.querySelector('.roster-header')!;
     expect(header.querySelector('[data-action="create-group"]')).not.toBeNull();
     expect(header.querySelector('[data-action="add-account"]')).not.toBeNull();
     expect(root.querySelector('.sidebar .add-nav')).toBeNull();

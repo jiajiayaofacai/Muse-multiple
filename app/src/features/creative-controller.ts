@@ -554,7 +554,17 @@ export function createCreativeWorkbench(host: HTMLElement, bridge: NativeBridge)
       view.dropzone.classList.remove('dragover');
       if (event.dataTransfer?.files?.length) addExtraFiles(view, event.dataTransfer.files);
     };
-    view.strategy.onchange = () => { renderAccountsDropdown(view); };
+    function syncChipsFromSelect(targetId: string, value: string) {
+      view.page.querySelectorAll<HTMLButtonElement>(`[data-select-target="${targetId}"]`).forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.selectValue === value);
+      });
+    }
+    view.strategy.onchange = () => {
+      syncChipsFromSelect('creative-strategy', view.strategy.value);
+      renderAccountsDropdown(view);
+    };
+    view.aspect.addEventListener('change', () => { syncChipsFromSelect(view.aspect.id, view.aspect.value); });
+    view.duration?.addEventListener('change', () => { if (view.duration) syncChipsFromSelect(view.duration.id, view.duration.value); });
     view.projectSelect.onchange = () => {
       view.activeProjectId = view.projectSelect.value;
       applyProjectFilter(view);
@@ -567,6 +577,16 @@ export function createCreativeWorkbench(host: HTMLElement, bridge: NativeBridge)
     view.form.onsubmit = event => { event.preventDefault(); void generate(view); };
     view.page.onclick = event => {
       const target = event.target as Element;
+      const chipBtn = target.closest<HTMLButtonElement>('[data-select-target]');
+      if (chipBtn?.dataset.selectTarget && chipBtn.dataset.selectValue !== undefined) {
+        const selectEl = view.page.querySelector<HTMLSelectElement>(`#${chipBtn.dataset.selectTarget}`);
+        if (selectEl) {
+          selectEl.value = chipBtn.dataset.selectValue;
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+          syncChipsFromSelect(chipBtn.dataset.selectTarget, selectEl.value);
+        }
+        return;
+      }
       const insertBtn = target.closest<HTMLButtonElement>('[data-insert-tag]');
       if (insertBtn?.dataset.insertTag) { insertAtCursor(view.prompt, insertBtn.dataset.insertTag); return; }
       const removeExtra = target.closest<HTMLButtonElement>('[data-remove-extra]');
@@ -597,6 +617,10 @@ export function createCreativeWorkbench(host: HTMLElement, bridge: NativeBridge)
       if (action === 'creative-reset-form') {
         view.form.reset();
         view.extraRefs = [];
+        syncChipsFromSelect(view.aspect.id, view.aspect.value);
+        syncChipsFromSelect('creative-strategy', view.strategy.value);
+        if (view.duration) syncChipsFromSelect(view.duration.id, view.duration.value);
+        renderAccountsDropdown(view);
         fileChanged();
         find(view.page, '#creative-submit-error').textContent = '';
         return;

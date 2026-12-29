@@ -111,9 +111,29 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let quickThemeOverride: 'light' | 'dark' | null = null;
 
   root.innerHTML = `<div class="workspace-shell${sidebarCompact ? ' compact' : ''}">
-    <header class="topbar"><button class="brand" data-action="home" aria-label="Muse-multiple 首页"><span class="brand-mark">M</span><span>Muse<span class="brand-light">-multiple</span></span></button>
-      <nav class="top-actions" aria-label="工作台工具"><div class="top-segmented"><button data-action="home" class="top-link" title="首页">首页</button><button data-action="dashboard" class="top-link" title="查看工作台运行快照">仪表盘</button><button data-action="console" class="top-link" aria-expanded="false" aria-controls="workspace-console" title="查看脱敏原生诊断">控制台</button></div><div class="top-utilities"><div class="theme-switcher" role="group" aria-label="界面主题切换"><button type="button" class="theme-pill" data-action="switch-theme-light" title="方案 D：Arc 悬浮浅色" aria-pressed="false">${icon('sun')}<span>浅色 D</span></button><button type="button" class="theme-pill" data-action="switch-theme-dark" title="方案 B：赛博深曜深色" aria-pressed="false">${icon('moon')}<span>深曜 B</span></button></div><span class="top-divider"></span><button data-action="docs" class="top-link" disabled title="通过受限原生接口打开项目使用文档">${icon('book')}<span>文档</span></button><button data-action="github" class="top-link" disabled title="通过受限原生接口打开项目 GitHub"><span>GitHub</span> ${icon('external')}</button></div></nav></header>
-    <aside class="sidebar" aria-label="主导航"><div id="account-menu" class="account-menu" role="menu" hidden></div><div id="folder-menu" class="account-menu folder-menu" role="menu" hidden></div></aside>
+    <nav class="app-dock" aria-label="主导航坞">
+      <button type="button" class="dock-brand" data-action="home" aria-label="Muse-multiple 总览" title="Muse-multiple 总览"></button>
+      <div class="dock-nav">
+        <button type="button" class="dock-btn" data-action="home" title="总览">${icon('home')}<span>总览</span></button>
+        <button type="button" class="dock-btn" data-action="dashboard" title="仪表盘">${icon('dashboard')}<span>仪表盘</span></button>
+        <button type="button" class="dock-btn" data-action="open-creative-hub" title="创意工坊：图片 / 视频 / 画布 / 素材库">${icon('sparkle')}<span>创意</span></button>
+        <button type="button" class="dock-btn" data-action="proxy-pools" title="代理池">${icon('proxy')}<span>代理</span></button>
+        <button type="button" class="dock-btn" data-action="open-tools-hub" title="工具箱：整理 / 历史 / 队列 / 协作组 / 迁移">${icon('wrench')}<span>工具</span></button>
+      </div>
+      <div class="dock-bottom">
+        <div class="dock-theme-toggle" role="group" aria-label="界面主题切换">
+          <button type="button" class="dock-theme-btn" data-action="switch-theme-light" title="浅色 D（Arc 悬浮）" aria-label="浅色 D" aria-pressed="false">${icon('sun')}</button>
+          <button type="button" class="dock-theme-btn" data-action="switch-theme-dark" title="深曜 B（赛博深曜）" aria-label="深曜 B" aria-pressed="false">${icon('moon')}</button>
+        </div>
+        <button type="button" class="dock-btn" data-action="console" aria-expanded="false" aria-controls="workspace-console" title="诊断控制台">${icon('terminal')}<span>日志</span></button>
+        <button type="button" class="dock-btn" data-action="settings" title="设置：管理工作台偏好">${icon('settings')}<span>设置</span></button>
+        <div class="dock-mini-row">
+          <button type="button" class="dock-mini-btn" data-action="docs" disabled title="打开使用文档" aria-label="打开使用文档">${icon('book')}</button>
+          <button type="button" class="dock-mini-btn" data-action="github" disabled title="打开项目 GitHub" aria-label="打开项目 GitHub">${icon('external')}</button>
+        </div>
+      </div>
+    </nav>
+    <aside class="sidebar" aria-label="账号与群聊"><div id="account-menu" class="account-menu" role="menu" hidden></div><div id="folder-menu" class="account-menu folder-menu" role="menu" hidden></div></aside>
     <main class="workspace"><div class="connection-banner" role="status"></div><div class="error-banner" role="alert" hidden><span></span><button data-action="dismiss-error" class="icon-button" aria-label="关闭错误提示">${icon('close')}</button></div>
       <div class="account-feedback" role="status" hidden></div>
       <nav class="hub-tabs-bar" aria-label="工作区子页面" hidden></nav>
@@ -661,19 +681,27 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const folderMenu = find<HTMLElement>('#folder-menu');
     const inCreativeHub = CREATIVE_ROUTES.has(route);
     const inToolsHub = TOOLS_ROUTES.has(route);
-    sidebar.innerHTML = `<button class="nav-button compact-home-nav ${route === 'home' ? 'active' : ''}" data-action="home" ${route === 'home' ? 'aria-current="page"' : ''} title="首页">${icon('home')}<span class="nav-label">首页</span></button>
-      ${accounts.length ? `<div class="sidebar-search-wrap">${icon('search')}<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索账号、分组或群聊…" value="${esc(accountSearch)}"><kbd class="search-kbd" aria-hidden="true">Ctrl K</kbd></div>` : ''}
-      <div class="sidebar-scroll">
-        <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button><div class="account-group-actions"><button type="button" class="icon-button sidebar-add-folder" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button><button type="button" class="icon-button sidebar-add-account" data-action="add-account" title="新增账号${ready ? '' : '（需连接原生运行时）'}" aria-label="新增账号" ${ready ? '' : 'disabled'}>${icon('plus')}</button></div></div>
-        <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
-        ${groupRoomsMarkup()}
-        <div class="sidebar-workspaces">
-          <button class="nav-button ${inCreativeHub ? 'active' : ''}" data-action="open-creative-hub" aria-current="${inCreativeHub ? 'page' : 'false'}" title="创意台：图片 / 视频 / 画布 / 素材库">${icon('sparkle')}<span class="nav-label">创意台</span></button>
-          <button class="nav-button ${route === 'proxy-pools' ? 'active' : ''}" data-action="proxy-pools" aria-current="${route === 'proxy-pools' ? 'page' : 'false'}" title="代理池">${icon('proxy')}<span class="nav-label">代理池</span></button>
-          <button class="nav-button ${inToolsHub ? 'active' : ''}" data-action="open-tools-hub" aria-current="${inToolsHub ? 'page' : 'false'}" title="本机工具：账号整理 / 历史 / 队列 / 协作组 / 迁移">${icon('wrench')}<span class="nav-label">本机工具</span></button>
+    sidebar.innerHTML = `<div class="roster-header">
+        <span class="roster-title">账号空间</span>
+        <div class="roster-header-actions">
+          <button type="button" class="roster-icon-btn" data-action="create-group" title="新建分组" aria-label="新建分组" ${ready ? '' : 'disabled'}>${icon('folder-plus')}</button>
+          <button type="button" class="roster-icon-btn" data-action="add-account" title="新增账号${ready ? '' : '（需连接原生运行时）'}" aria-label="新增账号" ${ready ? '' : 'disabled'}>${icon('plus')}</button>
+          <button type="button" class="roster-icon-btn collapse-button" data-action="collapse-sidebar" title="${sidebarCompact ? '展开账号栏' : '收起为头像条'}" aria-label="展开或收起侧栏" aria-expanded="${!sidebarCompact}">${icon('panel')}</button>
         </div>
       </div>
-      <div class="sidebar-bottom"><button class="nav-button ${route === 'settings' ? 'active' : ''}" data-action="settings" ${route === 'settings' ? 'aria-current="page"' : ''} title="设置：管理工作台偏好">${icon('settings')}<span class="nav-label">设置</span></button><button class="nav-button collapse-button" data-action="collapse-sidebar" title="${sidebarCompact ? '展开侧栏' : '收起侧栏'}" aria-label="展开或收起侧栏" aria-expanded="${!sidebarCompact}">${icon('panel')}<span class="nav-label">${sidebarCompact ? '展开' : '收起侧栏'}</span></button></div>`;
+      ${accounts.length ? `<div class="sidebar-search-wrap">${icon('search')}<input class="account-search" aria-label="搜索账号标识、名称、备注、分组或标签" placeholder="搜索账号、分组或群聊…" value="${esc(accountSearch)}"><kbd class="search-kbd" aria-hidden="true">Ctrl K</kbd></div>` : ''}
+      <div class="sidebar-scroll">
+        <div class="account-group"><div class="account-group-head"><button class="group-toggle" data-action="toggle-accounts" aria-expanded="${accountsExpanded}" aria-controls="account-list"><span class="group-chevron ${accountsExpanded ? 'expanded' : ''}">${icon('chevron')}</span><span class="nav-label">对话</span><span class="nav-count">${snapshot ? accounts.length : '—'}</span></button></div>
+        <div id="account-list" class="accounts">${accountRowsMarkup()}</div>${hibernatedGroupMarkup()}</div>
+        ${groupRoomsMarkup()}
+      </div>`;
+    const dock = find<HTMLElement>('.app-dock');
+    dock.querySelector('.dock-btn[data-action="home"]')?.classList.toggle('active', route === 'home');
+    dock.querySelector('.dock-btn[data-action="dashboard"]')?.classList.toggle('active', route === 'dashboard');
+    dock.querySelector('.dock-btn[data-action="open-creative-hub"]')?.classList.toggle('active', inCreativeHub);
+    dock.querySelector('.dock-btn[data-action="proxy-pools"]')?.classList.toggle('active', route === 'proxy-pools');
+    dock.querySelector('.dock-btn[data-action="open-tools-hub"]')?.classList.toggle('active', inToolsHub);
+    dock.querySelector('.dock-btn[data-action="settings"]')?.classList.toggle('active', route === 'settings');
     sidebar.append(menu, folderMenu);
     const nextAccountList = sidebar.querySelector<HTMLElement>('#account-list');
     if (nextAccountList) nextAccountList.scrollTop = prevAccountsScrollTop;
@@ -782,17 +810,15 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       } else if (route === 'home') page.innerHTML = homePage(snapshot, ready);
       else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready, dashboardQuotaRefresh, dashboardAuditReport, dashboardAuditRunning);
       else if (route === 'settings') {
-        page.innerHTML = settingsPage(snapshot, updateStatus);
+        page.innerHTML = settingsPage(snapshot, updateStatus, quickThemeOverride);
         page.querySelector('.update-status')?.setAttribute('id', 'update-status');
         const check = page.querySelector<HTMLButtonElement>('[data-action="check-updates"]');
         if (check) check.disabled = !snapshot || checkingUpdates;
       }
     }
     renderBrowser();
-    find<HTMLButtonElement>('.top-actions [data-action="home"]').classList.toggle('active', route === 'home');
-    find<HTMLButtonElement>('.top-actions [data-action="dashboard"]').classList.toggle('active', route === 'dashboard');
     for (const kind of ['docs', 'github']) {
-      const button = find<HTMLButtonElement>(`.top-actions [data-action="${kind}"]`);
+      const button = find<HTMLButtonElement>(`.app-dock [data-action="${kind}"]`);
       button.disabled = !ready;
       button.title = ready ? '通过原生固定链接在系统浏览器打开' : '需连接原生运行时；不使用浏览器外链替代';
     }
@@ -1344,10 +1370,21 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     }
     if (action === 'close-dialog') { if (!busy) dialog.close(); return; }
     if (action === 'dismiss-error') { errorBanner.hidden = true; layout.schedule(); return; }
+    if (action === 'select-theme-card' && button.dataset.themeChoice) {
+      const choice = button.dataset.themeChoice as 'system' | 'light' | 'dark';
+      const select = page.querySelector<HTMLSelectElement>('select[name="theme"]');
+      if (select) select.value = choice;
+      page.querySelectorAll('.theme-preview-card').forEach(el => {
+        el.classList.toggle('active', (el as HTMLElement).dataset.themeChoice === choice);
+      });
+      quickThemeOverride = choice === 'system' ? null : choice;
+      render();
+      return;
+    }
     if (action === 'console') {
       consoleOpen = !consoleOpen;
       consolePanel.hidden = !consoleOpen;
-      const toggle = find<HTMLButtonElement>('.top-actions [data-action="console"]');
+      const toggle = find<HTMLButtonElement>('.app-dock [data-action="console"]');
       toggle.setAttribute('aria-expanded', String(consoleOpen));
       toggle.classList.toggle('active', consoleOpen);
       if (consoleOpen) renderConsole();

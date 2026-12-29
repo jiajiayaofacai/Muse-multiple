@@ -108,7 +108,7 @@ async function main() {
     const snapshot = await invoke('workspace_snapshot');
     assert.deepEqual(snapshot.accounts.map(a => a.id), [accountId]);
     assert.equal(snapshot.settings.downloadDirectory, 'downloads');
-    await shell.locator('.sidebar [data-action="settings"]').click();
+    await shell.locator('.app-dock [data-action="settings"]').click();
     await shell.locator('select[name="downloadDirectory"]').selectOption('documents');
     await shell.locator('.settings-form button[type="submit"]').click();
     await waitFor('saved documents preference', async () => (await invoke('workspace_snapshot')).settings.downloadDirectory === 'documents');

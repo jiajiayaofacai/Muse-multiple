@@ -168,7 +168,16 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
         <div class="library-spec-pills"><span>PNG / JPEG / WebP ≤ 8 MiB</span><span>MP4 ≤ 32 MiB</span><span>总空间 ≤ 256 MiB</span></div>
       </div>
     </div>
-    <div class="library-toolbar"><label class="library-search">${icon('search')}<span class="sr-only">筛选</span><input type="search" data-library-search placeholder="搜索标题、提示词或标签…"></label><span class="library-count" data-library-count></span></div>
+    <div class="library-toolbar">
+      <label class="library-search">${icon('search')}<span class="sr-only">筛选</span><input type="search" data-library-search placeholder="搜索标题、提示词或标签…"></label>
+      <div class="ui-chip-group" role="group" aria-label="按类型筛选">
+        <button type="button" class="ui-chip active" data-library-kind-filter="all">全部</button>
+        <button type="button" class="ui-chip" data-library-kind-filter="prompt">提示词</button>
+        <button type="button" class="ui-chip" data-library-kind-filter="image">图片</button>
+        <button type="button" class="ui-chip" data-library-kind-filter="video">视频</button>
+      </div>
+      <div class="library-toolbar-right"><span class="library-count" data-library-count></span></div>
+    </div>
     <div data-library-items></div>`;
 
   const status = element.querySelector<HTMLElement>('[data-library-status]')!;
@@ -181,6 +190,7 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
   const saveButton = element.querySelector<HTMLButtonElement>('[data-library-save]')!;
   const cancelEdit = element.querySelector<HTMLButtonElement>('[data-library-cancel-edit]')!;
   let items: LibraryRecord[] = [];
+  let kindFilter: 'all' | LibraryAssetKind = 'all';
   let urls = new Map<string, string>();
   let ready = false;
   let busy = false;
@@ -195,7 +205,13 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
   function render(): void {
     if (disposed) return;
     const query = search.value.trim().toLocaleLowerCase();
-    const shown = items.filter(item => !query || `${item.title} ${item.prompt} ${item.tags.join(' ')}`.toLocaleLowerCase().includes(query));
+    const shown = items.filter(item =>
+      (kindFilter === 'all' || item.kind === kindFilter)
+      && (!query || `${item.title} ${item.prompt} ${item.tags.join(' ')}`.toLocaleLowerCase().includes(query)),
+    );
+    element.querySelectorAll<HTMLButtonElement>('[data-library-kind-filter]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.libraryKindFilter === kindFilter);
+    });
     count.textContent = items.length ? `共 ${shown.length} / ${items.length} 项` : '0 项收藏';
     list.innerHTML = shown.length ? shown.map(item => {
       const media = item.kind === 'prompt'
@@ -408,6 +424,11 @@ export function createCreativeLibrary(host: HTMLElement, callbacks: CreativeLibr
     if (busy || disposed) return;
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!button) return;
+    if (button.dataset.libraryKindFilter) {
+      kindFilter = button.dataset.libraryKindFilter as 'all' | LibraryAssetKind;
+      render();
+      return;
+    }
     const id = button.dataset.use ?? button.dataset.edit ?? button.dataset.copy ?? button.dataset.delete;
     const item = items.find(record => record.id === id);
     if (!item) return;
