@@ -1,7 +1,7 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-29"
-active_flow: releasing_v0_7_0
+updated_at: "2026-12-30"
+active_flow: released_v0_7_0
 active_bug_id: null
 bug_cycle:
   current_step: 5
@@ -9,22 +9,22 @@ bug_cycle:
 active_epic_id: e18
 active_story_id: e18s01
 git:
-  branch: feat/v060-slim-rail-health-history
-  hash: 4fa9d8d
-  release_source_commit: pending-merge
-  feature_commit: 4fa9d8d
-  pr: pending
+  branch: main
+  hash: 472f187
+  release_source_commit: 472f187
+  feature_commit: c624ec0
+  pr: "#16"
   tag: v0.7.0
-  hash_basis: release_branch_pre_merge
-  remote_product_head: synced-origin-feat-v060
-  remote_verified_at: "2026-12-29"
-  remote_evidence: v0.7.0-full-gates-native-probes-and-rotating-cli-probe-recorded
-  worktree: feature-branch-ready-for-pr
+  hash_basis: merged_release_commit
+  remote_product_head: synced-origin-main-and-v0.7.0
+  remote_verified_at: "2026-12-30"
+  remote_evidence: v0.7.0-merged-tagged-built-readonly-verified-and-github-release-assets-uploaded
+  worktree: docs-sync-branch-from-main
   main_worktree: clean-except-ignored-local-tools
-  merge_or_publish: opening-pr-to-main-and-tagging-v0.7.0
-  pr_ci_current_state: local-gates-and-native-probes-passed
+  merge_or_publish: merged-to-main-and-tagged-v0.7.0
+  pr_ci_current_state: merged-local-gates-and-native-probes-passed
 current:
-  status: v0.7.0-ui-v2-and-v060-p1-verified-preparing-release
+  status: v0.7.0-released-on-main-with-github-release-assets
   background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
   background_probe_real: 0.7.0-rotating-cli-account-3-confirmed-profile-available-98-ok; switch-4-5-cold-page-not-ready-stepA2-4-ok-99; switch-1-6-account-6-ok-100-4B-account-1-natural-401-reauthRequired-cleared-stale-quota-preserved-metadata
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
@@ -171,38 +171,23 @@ current:
         fmt: true
         clean_scratch_release_and_bundles: true
       coverage_percent: {statements: 86.9, branches: 80.41, functions: 89.09, lines: 92.54}
-  release_usage:
-    user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
-    last_open_observation: v0.4.0-clean-scratch-built-readonly-verified-and-uploaded-to-github-release; not-installed
-    account_or_login_verified: true-via-redacted-cli-probe-v030-historical-not-destructive-reauth
-    existing_release_version: "0.4.0"
-    existing_release_source_commit: dc36fa7
-    existing_release_dir: app/src-tauri/target/release/0.4.0
-    portable_exe:
-      path: app/src-tauri/target/release/0.4.0/muse-multiple.exe
-      bytes: 14849536
-      sha256: 8B3C921CAD64414111F715140FE8665F92EDF1E5BBBEE58A2390BD76539963B0
-      signature: NotSigned
-    nsis_setup_exe:
-      path: app/src-tauri/target/release/0.4.0/Muse-multiple_0.4.0_x64-setup.exe
-      bytes: 3756433
-      sha256: EFBACAAFCCA4585362A9712C8EE87BCA099251A337A875F7786526AA181CF1F9
-      signature: NotSigned
-    msi_package:
-      path: app/src-tauri/target/release/0.4.0/Muse-multiple_0.4.0_x64_en-US.msi
-      bytes: 5312512
-      sha256: B7DFEC24111835C10E922B758DE6B1E8A3C6A85D4F429DF84C88BC2B321E010D
-      signature: NotSigned
-      com_check: "Template=x64;0; ProductName=Muse-multiple; ProductVersion=0.4.0; File=muse-multiple.exe(14849536B); Media=#app.cab"
-    sha256sums:
-      path: app/src-tauri/target/release/0.4.0/SHA256SUMS.txt
-      bytes: 287
-      sha256: 75651D8B31B6A2D867669D56B636DC6FD7520B30607EF88DE63A901DEF2659C5
-    old_packages_and_caches: cleaned-only-release-0.4.0-kept
-    install_upgrade: not-run-not-signed
+    v050_release:
+      merge_commit: 99ef5b4
+      source_commit: 5b998b5
+      feature_commit: 37a55b6
+      pr: "#15"
+      tag: v0.5.0
+      product_version: 0.5.0
+      github_release: "https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.5.0"
+      note: "v0.5.0 P0 released independently; v0.6.0 P1 merged into v0.7.0 without separate release"
     v070_release:
-      product_version: 0.7.0
+      merge_commit: 472f187
+      source_commit: c624ec0
+      feature_commit: 4fa9d8d
+      pr: "#16"
       tag: v0.7.0
+      product_version: 0.7.0
+      github_release: "https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.7.0"
       passing:
         vitest_files: 31
         vitest: 429
@@ -216,8 +201,38 @@ current:
         clippy: true
         fmt: true
         ui_v2_screenshots: 10
+        clean_scratch_release_and_bundles: true
       coverage_percent: {statements: 86.8, branches: 80.67, functions: 88.08, lines: 92.27}
       rotating_cli_probe: "account #3 ok (session=confirmed, profile=available, 98%, 31B); switch #4->#5->#4 cold page_not_ready on A1/B, stepA2 #4 ok (99%, 31B); switch #1->#6->#1 #6 ok (100%, 4B), #1 natural 401 reauthRequired cleared stale quota & preserved metadata"
+  release_usage:
+    user_direction: daily-login-uses-Release-default-data-not-Debug-or-scratch
+    last_open_observation: v0.7.0-clean-scratch-built-readonly-verified-and-uploaded-to-github-release; not-installed
+    account_or_login_verified: true-via-redacted-cli-probe-v070-account-3-4-6-valid-account-1-natural-401
+    existing_release_version: "0.7.0"
+    existing_release_source_commit: 472f187
+    existing_release_dir: app/src-tauri/target/release/0.7.0
+    portable_exe:
+      path: app/src-tauri/target/release/0.7.0/muse-multiple.exe
+      bytes: 15236608
+      sha256: 46D4D87B98ADBA818FFABF1363BD53B2D9780C2B4A54392C58E93A8C9B1F90C6
+      signature: NotSigned
+    nsis_setup_exe:
+      path: app/src-tauri/target/release/0.7.0/Muse-multiple_0.7.0_x64-setup.exe
+      bytes: 3831383
+      sha256: 81699CBEB6CB37A52E5AAA357A67DDF141D1F49932A685D5ED85A9F038D3E1C0
+      signature: NotSigned
+    msi_package:
+      path: app/src-tauri/target/release/0.7.0/Muse-multiple_0.7.0_x64_en-US.msi
+      bytes: 5431296
+      sha256: CD0B46A068711B304101FDC60A53D204CE2C139BFA5C09C0A3B9B2F7A90A25EB
+      signature: NotSigned
+      com_check: "Template=x64;0; ProductName=Muse-multiple; ProductVersion=0.7.0; File=muse-multiple.exe(15236608B); Media=#app.cab"
+    sha256sums:
+      path: app/src-tauri/target/release/0.7.0/SHA256SUMS.txt
+      bytes: 287
+      sha256: 231B5CBDC436D891DD49AA9EA796004BB2D66ABEF3E98BB9A581FAD1EC20848D
+    old_packages_and_caches: cleaned-only-release-0.7.0-kept
+    install_upgrade: not-run-not-signed
   remaining:
     - manual-reauth-verification-for-naturally-expired-account-1
     - decide-whether-read-only-video-recovery-may-click-lazy-preview-wrapper
@@ -227,9 +242,9 @@ current:
   quota_report: specs/verifications/quota-refresh-v020.md
   security_review: specs/security/REVIEW.md
 handoff:
-  last_step_completed: v070-full-gates-native-probes-and-rotating-cli-probe-complete
-  current_task: pr-merge-tag-clean-scratch-build-and-github-release-v070
-  next_action: merge-v070-pr-build-signed-status-packages-publish-release-and-launch
+  last_step_completed: docs-and-screenshots-synced-to-v0.7.0-release-assets-verified
+  current_task: ready-for-real-reauth-and-next-milestone
+  next_action: manual-reauth-account-1-and-plan-next-feature-round
   next_skill: verify-work
   open_decisions: [v050-notification-backend-preference, video-recovery-lazy-wrapper-click-policy, optional-code-signing]
   latest_user_choices:

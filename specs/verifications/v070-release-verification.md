@@ -62,3 +62,17 @@
 - **真实代理出口与 `407` 认证中继**：尚未连接真实外部付费代理出口验收。
 - **物理双设备迁移**：`.musecred` 与签名工作数据仅完成单机双 scratch 档案验收，未在物理双设备验收；不实现完整 Profile/Cookie 静默同步。
 - **代码签名与实机安装升级**：交付产物为 `NotSigned`，未在系统上执行 MSI / NSIS 覆盖安装升级测试；安装包仅完成 Windows Installer COM 只读校验与 SHA-256 核对。
+
+## 六、正式发布与安装包校验（`v0.7.0`）
+
+- **合并提交**：`main@472f18752af1874c3345d0bb1a791f3a481d6069`（PR #16）
+- **标签与 Release**：`https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.7.0`
+- **版本说明**：`v0.6.0` 未单独发版，已与 Muse-multiple 2.0 UI 重构一并交付为 `v0.7.0`；`v0.5.0` 独立安装包发布于 `https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.5.0`。
+- **MSI Windows Installer COM 只读核验**：`Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.7.0`、`File=muse-multiple.exe (15236608 B)`、`Media=#app.cab`。
+
+| 文件 | 类型 | 大小（字节） | 签名状态 | SHA-256 |
+| --- | --- | ---: | --- | --- |
+| `muse-multiple.exe` | 独立便携版 EXE | `15,236,608` | `NotSigned` | `46D4D87B98ADBA818FFABF1363BD53B2D9780C2B4A54392C58E93A8C9B1F90C6` |
+| `Muse-multiple_0.7.0_x64-setup.exe` | NSIS 安装版 EXE | `3,831,383` | `NotSigned` | `81699CBEB6CB37A52E5AAA357A67DDF141D1F49932A685D5ED85A9F038D3E1C0` |
+| `Muse-multiple_0.7.0_x64_en-US.msi` | Windows Installer MSI | `5,431,296` | `NotSigned` | `CD0B46A068711B304101FDC60A53D204CE2C139BFA5C09C0A3B9B2F7A90A25EB` |
+| `SHA256SUMS.txt` | 校验清单 | `287` | — | `231B5CBDC436D891DD49AA9EA796004BB2D66ABEF3E98BB9A581FAD1EC20848D` |

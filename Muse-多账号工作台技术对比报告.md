@@ -2,7 +2,7 @@
 
 本报告说明为什么选用独立浏览资料，而不是在同一资料里覆盖 Cookie。参考项目及其 CodeGraph 索引不随本仓库分发；下文的引用路径按相应参考项目的源码根目录定位。参考设计不是工作台的验收结果。
 
-截至 **2026-12-28**，产品正式版基线为 **`v0.4.0`**（`main@dc36fa7`，PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`）。本报告覆盖 **7 个参考项目**（6 个 Muse 相关项目与 `rust-anything` Rust 工程参考）。产品概览见 [README.md](README.md)，开发与安装包校验见 [app/README.md](app/README.md)，参考项目早期核对见 [v2 升级计划](specs/plans/PLAN-2026-12-26-probe-and-creative-upgrade.md)，原生群聊方案见 [`v0.4.0` 群聊方案](specs/plans/PLAN-2026-12-27-native-group-chat-room.md)，后续规划见 [`v0.5.0`（P0）开发计划](specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md) 与 [`v0.6.0`（P1）规划方案](specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)；历史 `v0.3.0` 自动化门禁与脱敏实测见 [probe-creative-v2 验证报告](specs/verifications/probe-creative-v2.md)，更早阶段证据保留在 [e16 验证矩阵](specs/verifications/e16-local-completion.md)。已实现的是签名加密非敏感工作数据迁移与可选 `.musecred` 口令加密凭证备份，不是完整跨设备 Profile 登录态迁移；定时队列也不在工作台退出后执行。
+截至 **2026-12-30**，产品正式版基线为 **`v0.7.0`**（`main@472f187`，PR #16，标签 `v0.7.0`，整合 `v0.6.0` P1 与 Muse-multiple 2.0 三栏桌面工作台 UI 全面重构；`v0.5.0` P0 为 `main@99ef5b4` / PR #15）。本报告覆盖 **7 个参考项目**（6 个 Muse 相关项目与 `rust-anything` Rust 工程参考）。产品概览见 [README.md](README.md)，开发与安装包校验见 [app/README.md](app/README.md)，`v0.7.0` 全量验证见 [v070 验证报告](specs/verifications/v070-release-verification.md)，参考项目早期核对见 [v2 升级计划](specs/plans/PLAN-2026-12-26-probe-and-creative-upgrade.md)，原生群聊方案见 [`v0.4.0` 群聊方案](specs/plans/PLAN-2026-12-27-native-group-chat-room.md)，P0/P1 历史规划见 [`v0.5.0`（P0）开发计划](specs/plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md) 与 [`v0.6.0`（P1）规划方案](specs/plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)；历史 `v0.3.0` 自动化门禁与脱敏实测见 [probe-creative-v2 验证报告](specs/verifications/probe-creative-v2.md)，更早阶段证据保留在 [e16 验证矩阵](specs/verifications/e16-local-completion.md)。已实现的是签名加密非敏感工作数据迁移与可选 `.musecred` 口令加密凭证备份，不是完整跨设备 Profile 登录态迁移；定时队列也不在工作台退出后执行。
 
 ## 选型结论
 
@@ -114,16 +114,18 @@ codegraph files --path .\muse2api-main\muse2api-main --filter tests --format gro
 - **探测、代理与凭证边界（`v0.3.0`）。** 额度探测支持页面面板、React Fiber 与 RSC 回退三路读取；带账密代理通过本机认证中继转发，不向远端网页暴露凭据；`.musecred` 强制用户口令加密导出（`PBKDF2 + AES-256-GCM`），与仅含组织信息/收藏/协作组的非敏感工作数据迁移严格区分。
 - **历史线程只读恢复边界（`v0.3.0`）。** 实测确认新版 Muse 将历史图片渲染在 `DIV[data-testid="hatch-chat-attachment-presentation-image"] > ... > BUTTON.hatch-chat-groupable-bubble > IMG`，且 `currentSrc` 为同源 `blob:https://muse.ai/`。`recovery.js` 已精准放行该容器与严格同源 `blob:`（继续拒绝 `blob:null`、跨站 `blob:`、`data:`、`http:`、重定向、`USER` 气泡与游离 `bare` 节点，隔离 `group/status-avatar` 视频干扰项）。历史视频在当前网页端为惰性占位 `[data-hatch-video-wrapper]`，在严格零点击只读红线下保持 fail-closed，不自动点击展开预览弹窗。
 
+- **`v0.5.0`–`v0.7.0` 落地演进**：`v0.5.0` 已合入桌面通知、群聊发图/缩略图预览、OAuth 加固与 6h `POST /api/auth/check` 保活防抖；`v0.6.0` P1 已实现 `64px` 极简侧栏额度环、仪表盘一键体检与代理测速/环境变量诊断、Rust 按群分片群聊历史持久化/搜索/Markdown 导出及可选工作数据迁移，并与 **Muse-multiple 2.0 三栏桌面工作台 UI 重构**（`68px` App Dock + 独立账号栏 + 圆角悬浮画布、浅色 D / 深曜 B 双主题、渐变主按钮、`.ui-switch` 开关、可视化芯片与双栏页面布局）一并发布为 `v0.7.0`。
+
 ## 验收清单
 
-| 优先级 | 场景 | 通过标准 | 当前状态（`v0.4.0`） |
+| 优先级 | 场景 | 通过标准 | 当前状态（`v0.7.0`） |
 | --- | --- | --- | --- |
-| P0 | 多账号独立会话与原页登录 | 各自在 Muse 原网页完成验证并进入对话，互不串号 | **部分通过**（脱敏轮换探测确认 6/6 会话有效、工作区已分配、双层额度可读；首次新账号完整验证码流程仍由用户手动执行） |
-| P0 | A → B → A 同进程切换隔离 | 切换与切回显示各自正确身份与额度，不串号 | **已通过**（`#2 ↔ #6` 同进程切换余量与附加包互不串扰） |
-| P0 | 真实生成、多参考与冷却换号 | 正常捕获线程并返回合法媒体字节，冷却账号被跳过 | **已通过**（生图、双参考图、冷却跳过与真实 MP4 视频生成均通过） |
+| P0 | 多账号独立会话与原页登录 | 各自在 Muse 原网页完成验证并进入对话，互不串号 | **部分通过**（`v0.3.0` 历史探测 6/6 会话有效；`v0.7.0` 轮换探测 `#3`/`#4` 热/`#6` 有效且 `#3` 资料恢复可用，`#1` 自然过期返回 `401` 需手动重登） |
+| P0 | A → B → A 同进程切换隔离 | 切换与切回显示各自正确身份与额度，不串号 | **已通过**（`v0.3.0` `#2 ↔ #6` 隔离通过；`v0.7.0` 隔离探针 `native-probe` **23/23**、`native-group-room-probe` **8/8** 通过；`v0.7.0` 实网 `#4↔#5` 冷加载 `page_not_ready`、`#1↔#6` 中 `#6` 通过且 `#1` `401` 不影响 `#6`） |
+| P0 | 真实生成、多参考与冷却换号 | 正常捕获线程并返回合法媒体字节，冷却账号被跳过 | **已通过**（`v0.3.0` 生图、双参考图、冷却跳过与真实 MP4 视频生成均通过） |
 | P0 | 跨进程原任务只读恢复 | 不重发、不写输入框，仅从原线程只读取回媒体 | **图片通过 / 视频保守失败**（历史图片跨进程只读恢复通过；历史视频因惰性占位在零点击红线下维持 fail-closed） |
-| P0 | 真实会话过期重登与断网区分 | 仅当前账号提示重新验证，断网单独提示可重试，不影响其他账号 | **合成通过，真实重登待验收**（为保护现有已登录账号未人为注销） |
-| P1 | 代理中继、`.musecred` 物理双设备迁移与安装包升级 | 真实出口可用、跨机解密导入、MSI/NSIS 覆盖升级保留资料 | **未验收**（`v0.4.0` 便携 EXE / NSIS / MSI 已完成构建与 COM 只读核验，未签名且未执行实机安装升级） |
+| P0 | 真实会话过期重登与断网区分 | 仅当前账号提示重新验证，断网单独提示可重试，不影响其他账号 | **401 清额度已实测，手动重登待验收**（`v0.7.0` `#1` 自然 `401` 正确清除旧额度并保留原资料，待用户原页手动重登） |
+| P1 | 代理中继、`.musecred` 物理双设备迁移与安装包升级 | 真实出口可用、跨机解密导入、MSI/NSIS 覆盖升级保留资料 | **未验收**（`v0.7.0` 便携 EXE / NSIS / MSI 已完成构建、COM 只读核验并上传 GitHub Release，未签名且未执行实机安装升级） |
 | P1 | 2、5、10 个账号的热切换、冷恢复与资源占用 | 区分内存页与持久化资料，不无故驱逐活动页面 | [Windows 合成测量](specs/verifications/e16-webview2-prewarm.md)已覆盖本地页与双空白预热槽；真实 Muse 长时容量另测 |
 
 验收时，分别记录热切换、重建、应用重启后的真实账号身份与服务端会话是否仍有效。不要把“无需重复登录”预填为通过。下面是参考源码的静态导航命令，需另备相应源码和索引，不访问 Muse、也不验证登录。

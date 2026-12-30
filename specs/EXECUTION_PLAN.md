@@ -1,12 +1,12 @@
 ---
 type: execution-plan
-status: v0.4.0-released-on-main-v050-p0-v060-p1-planned
-context: Windows Muse workspace; current release v0.4.0 (main@dc36fa7, PR #13); v0.5.0 P0 and v0.6.0 P1 plans written
+status: v0.7.0-released-on-main
+context: Windows Muse workspace; current release v0.7.0 (main@472f187, PR #16); v0.5.0 P0 released via PR #15 (main@99ef5b4); v0.6.0 P1 merged into v0.7.0
 ---
 
 # Muse-multiple 正式应用执行计划
 
-状态（2026-12-28）：**`v0.4.0`**（PR #13，功能提交 `754caa5`，版本号提交 `b9c24f8`，合并提交 `main@dc36fa7`，标签 `v0.4.0`）已发布到 GitHub Releases，详见文末第 21 节。下一阶段规划见第 22 节与 [`v0.5.0`（P0）开发计划](plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md)、[`v0.6.0`（P1）规划方案](plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)。下方 2026-12-26 及更早段落按历史保留。
+状态（2026-12-30）：**`v0.7.0`**（PR #16，合并提交 `main@472f187`，标签 `v0.7.0`，整合 `v0.6.0` P1 与 **Muse-multiple 2.0 三栏桌面工作台 UI 重构**）已发布到 GitHub Releases 并上传全部 4 份安装包与校验文件，详见文末第 23 节与 [v0.7.0 验证报告](verifications/v070-release-verification.md)。`v0.5.0`（P0，PR #15，`main@99ef5b4`）同步发布独立安装包；`v0.6.0`（P1）未单独发版，已并入 `v0.7.0`。下方 2026-12-27 及更早段落按历史保留。
 
 历史状态（2026-12-14）：`25e3f54` 已恢复 Windows 同资料再次启动唤醒，并已推送回读。此前 `b78df9a` 的账号行纯值显示、完整邮箱换行和多WebView托盘恢复均保留；UUID、Profile路径和账号资料未改。唤醒只恢复仍在运行的窗口与内存页面，不提取或重放Cookie/token。完整退出后真实Muse会话是否仍有效，仍待用户在原页确认。
 
@@ -372,8 +372,14 @@ Git历史确认 `04f0abf` 曾实现 `single_instance::claim/listen`：第二个�
 - **自动化门禁**：前端 `typecheck`/`lint`/`build`、**411 Vitest**（30 文件，语句 `86.9%` / 分支 `80.41%` / 函数 `89.09%` / 行 `92.54%`）、**96 站点**、Windows WebView2 隔离探针 `native-group-room-probe.cjs` **8/8 PASS**、Rust `fmt`/`clippy --locked`/**142 测试**通过。
 - **正式交付包（`app/src-tauri/target/release/0.4.0/`，均 `NotSigned`）**：便携版 `muse-multiple.exe`（`14,849,536` B）、NSIS `Muse-multiple_0.4.0_x64-setup.exe`（`3,756,433` B）、MSI `Muse-multiple_0.4.0_x64_en-US.msi`（`5,312,512` B，COM 只读核验通过）及 `SHA256SUMS.txt`（`287` B）。尚未执行实机安装升级验收。
 
-## 22. v0.5.0（P0）与 v0.6.0（P1）后续规划（2026-12-28，待批准实施）
+## 22. v0.5.0（P0）与 v0.6.0（P1）计划执行结果（2026-12-28—2026-12-29，已完成）
 
-- **`v0.5.0`（P0 范围，详见 [`PLAN-2026-12-28-v050-group-chat-2-and-hardening.md`](plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md)）**：群聊系统桌面通知与未读角标、群聊发图（最多 4 张，复用 7 MiB 预压缩）与时间线缩略图直览/保存、连接器 OAuth 授权白名单与回归加固、以及 6h `POST /api/auth/check` 保活与额外词元额度读数防抖。
-- **`v0.6.0`（P1 范围，详见 [`PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md`](plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)）**：侧栏极简折叠模式（Slim Rail）与头像额度环、仪表盘「一键账号体检」+ 代理真实出口测速与 Windows `:80`/TUN 边界诊断、以及群聊历史迁入 Rust 本机持久化 + 关键词搜索 / Markdown 导出 / 非敏感迁移集成。
-- **P2 备选（暂不排期）**：WebDAV 加密备份同步、历史视频惰性占位点击恢复策略拍板、代码签名与 MSI/NSIS 安装升级自动化验收。
+- **`v0.5.0`（P0，已完成，PR #15，`main@99ef5b4`，标签 `v0.5.0`）**：详见 [`PLAN-2026-12-28-v050-group-chat-2-and-hardening.md`](plans/PLAN-2026-12-28-v050-group-chat-2-and-hardening.md)——群聊系统桌面通知与未读角标、群聊发图（最多 4 张，复用 7 MiB 预压缩）与时间线缩略图直览/保存、连接器 OAuth 授权白名单与回归加固、以及 6h `POST /api/auth/check` 保活与额外词元额度读数防抖。
+- **`v0.6.0`（P1，已完成并并入 `v0.7.0`，提交 `5842ea2`）**：详见 [`PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md`](plans/PLAN-2026-12-28-v060-slim-rail-health-audit-and-history.md)——`64px` 极简侧栏折叠模式（Slim Rail）与 SVG 头像额度环、仪表盘「一键账号体检」+ 代理延迟测速与 Windows `:80`/环境变量诊断、以及群聊历史迁入 Rust 本机持久化 + 搜索 / Markdown 导出 / 非敏感迁移集成。未单独发 `v0.6.0` 安装包，已随 `v0.7.0` 统一交付。
+
+## 23. v0.7.0 交付与全量验证（2026-12-29—2026-12-30）
+
+- **交付基线**：PR #16 合入 `main@472f187`，标签 `v0.7.0`；包含 `v0.6.0` P1 与 **Muse-multiple 2.0 三栏桌面工作台 UI 全面重构**（`68px` App Dock + `256px`/`64px` 独立账号栏 + 全高圆角悬浮画布、浅色 D / 深曜 B 双主题、渐变主按钮、`.ui-switch` 开关、可视化芯片与双栏页面布局）。
+- **自动化门禁与原生探针**：详见 [`specs/verifications/v070-release-verification.md`](verifications/v070-release-verification.md)——Rust `fmt`/`clippy --locked`/**148/148**、前端 `typecheck`/`lint`/`build`、**429 Vitest**（31 文件，语句 `86.8%` / 分支 `80.67%` / 函数 `88.08%` / 行 `92.27%`）、**99 站点**、**4 连接器**、**12 Edge E2E**、以及三套 Windows WebView2 隔离探针（`native-probe` **23/23**、`native-group-room-probe` **8/8**、`native-workdata-probe` **5/5**）全部通过。
+- **正式交付包（`app/src-tauri/target/release/0.7.0/`，已上传 GitHub Release `v0.7.0`，均 `NotSigned`）**：便携版 `muse-multiple.exe`（`15,236,608` B）、NSIS `Muse-multiple_0.7.0_x64-setup.exe`（`3,831,383` B）、MSI `Muse-multiple_0.7.0_x64_en-US.msi`（`5,431,296` B，COM 只读核验通过）及 `SHA256SUMS.txt`（`287` B）。
+- **P2 备选与待人工验收**：`#1` 自然过期（`401`）待原页手动重登、历史视频惰性占位恢复策略、真实外部代理出口/`407`、物理双设备迁移、WebDAV 加密同步备选、代码签名与 MSI/NSIS 实机安装升级验收。
