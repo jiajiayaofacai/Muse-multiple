@@ -12,11 +12,18 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 ## 0.7.0 正式版本（2026-12-29）
 
-在 `v0.5.0`（P0 群聊通知、图片预览/中继、OAuth 加固与保活防抖）基础上，整合 **`v0.6.0` P1**（极简侧栏额度环、一键账号体检与代理测速诊断、Rust 群聊历史持久化/搜索/导出）与 **Muse-multiple 2.0 三栏桌面工作台 UI 全面重构**（App Dock + 独立账号栏 + 悬浮画布、浅色 D / 深曜 B 双主题、`.ui-switch` 开关、可视化芯片与双栏页面布局）。
+在 `v0.5.0`（P0 群聊通知、图片预览/中继、OAuth 加固与保活防抖）基础上，整合 **`v0.6.0` P1**（极简侧栏额度环、一键账号体检与代理测速诊断、Rust 群聊历史持久化/搜索/导出）与 **Muse-multiple 2.0 三栏桌面工作台 UI 全面重构**（App Dock + 独立账号栏 + 悬浮画布、浅色 D / 深曜 B 双主题、`.ui-switch` 开关、可视化芯片与双栏页面布局）。`v0.6.0` 未单独发布安装包，已随 `v0.7.0` 统一交付。
 
-全量验证结果详见 [v0.7.0 验证报告](../specs/verifications/v070-release-verification.md)；历史 `0.3.0` 综合验证数据见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；`0.2.0` 记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
+基于干净标签 `v0.7.0`（`main@472f187`，PR #16）在独立 scratch 目录完成 Release 构建与打包，可通过 [GitHub Releases](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.7.0) 获取：
 
-安装包由干净标签 `v0.7.0` 在独立 scratch 目录构建并通过 Windows Installer COM 只读核验（未签名、尚未执行实机安装升级验收），发布页见 [GitHub Releases](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.7.0)。
+| 文件 | 类型 | 大小（字节） | 签名状态 | SHA-256 |
+| --- | --- | ---: | --- | --- |
+| `muse-multiple.exe` | 独立便携版 EXE（`ProductVersion=0.7.0`） | `15,236,608` | `NotSigned` | `46D4D87B98ADBA818FFABF1363BD53B2D9780C2B4A54392C58E93A8C9B1F90C6` |
+| `Muse-multiple_0.7.0_x64-setup.exe` | NSIS 安装版 EXE（`ProductVersion=0.7.0`） | `3,831,383` | `NotSigned` | `81699CBEB6CB37A52E5AAA357A67DDF141D1F49932A685D5ED85A9F038D3E1C0` |
+| `Muse-multiple_0.7.0_x64_en-US.msi` | Windows Installer MSI | `5,431,296` | `NotSigned` | `CD0B46A068711B304101FDC60A53D204CE2C139BFA5C09C0A3B9B2F7A90A25EB` |
+| `SHA256SUMS.txt` | 校验清单 | `287` | — | `231B5CBDC436D891DD49AA9EA796004BB2D66ABEF3E98BB9A581FAD1EC20848D` |
+
+MSI 已通过 Windows Installer COM 只读核验：`Summary.Template=x64;0`、`ProductName=Muse-multiple`、`ProductVersion=0.7.0`、`File=muse-multiple.exe (15236608 B)`、`Media=#app.cab`。三份产物均未签名、尚未执行实机安装升级验收。全量验证结果详见 [v0.7.0 验证报告](../specs/verifications/v070-release-verification.md)；历史 `0.3.0` 综合验证数据见 [probe-creative-v2 验证报告](../specs/verifications/probe-creative-v2.md)；`0.2.0` 记录保留在 [quota-refresh-v020.md](../specs/verifications/quota-refresh-v020.md)。
 
 ## 开发启动（仅隔离测试）
 
@@ -69,7 +76,7 @@ npm.cmd run tauri -- build --ci --bundles msi,nsis -- --locked -j 2
 Pop-Location
 ```
 
-仅从已核对的干净提交在独立 scratch `CARGO_TARGET_DIR` 构建，并用 Windows Installer COM 只读核对 MSI 版本、`File` 表与 `#app.cab` 及副本 SHA-256；不要覆盖日常运行程序或未经确认自动安装。`v0.4.0` 的 MSI 与 NSIS Setup EXE 均已构建并完成只读核验（未签名、未实机安装升级验收）。
+仅从已核对的干净提交在独立 scratch `CARGO_TARGET_DIR` 构建，并用 Windows Installer COM 只读核对 MSI 版本、`File` 表与 `#app.cab` 及副本 SHA-256；不要覆盖日常运行程序或未经确认自动安装。`v0.7.0` 的便携 EXE、MSI 与 NSIS Setup EXE 均已构建、上传至 GitHub Releases 并完成只读核验（未签名、未实机安装升级验收）。
 
 ## 当前功能
 
@@ -124,6 +131,9 @@ Pop-Location
 
 **UI 视觉统一**：共用亮/暗主题 token，覆盖卡片、表单、按钮、状态和两类弹窗。`ui-theme.test.cjs` 检查 9 个模块；`ui-routes.test.cjs` 操作生产构建的实际页面，验证对比度、内部窄屏溢出、焦点、取消及禁用状态。它们使用模拟 IPC，不访问真实 Muse。
 
+- **三栏桌面工作台 UI 2.0（`v0.7.0`）**：全新 `68px` 左侧 App Dock、`256px`/`64px` 独立账号与群聊栏、全高圆角悬浮主画布，浅色 D / 深曜 B 双主题与底部日夜快捷切换，渐变主按钮、`.ui-switch` 拨动开关、可视化芯片与 Master-Detail 双栏布局。
+- **极简侧栏、一键体检与群聊持久化（`v0.6.0`–`v0.7.0`）**：`64px` 窄轨头像条与 SVG 额度环；仪表盘「一键体检」聚合会话失效、资料缺失、冷却、页面异常、同代理冲突、代理延迟测速（区分超时/`407`）与环境变量诊断；群聊历史迁入 Rust 按群分片原子持久化（最多 2,000 条），支持搜索/成员筛选/高亮、导出 Markdown 与工作数据迁移中默认关闭的可选导出。
+- **群聊 2.0、OAuth 加固与保活防抖（`v0.5.0`）**：群聊桌面未读通知、发图（最多 4 张，复用 7 MiB 预压缩）与缩略图直览/保存、OAuth 长 query 与嵌套弹窗加固、6h `POST /api/auth/check` 保活与额外词元防抖缓存。
 - **微信群式单流群聊与原生抽屉（`v0.4.0`）**：共享群聊上下文，普通消息记入上下文、`@成员` / `@全体` 按需并发触发并保留 `@` 前缀；`@` 候选弹窗按「加粗名称在前、普通账号在后」展示；审批卡、安全卡片与连接器 OAuth 授权自动滑出右侧原生 WebView2 抽屉供本人直接填写；群聊标签自动触发会话检查且不污染单视图 `opened` 状态。
 - **并行巡检与精简账号菜单（`v0.4.0`）**：仪表盘批量巡检与刷新全部额度支持多账号并行派发（同账号内保持顺序，定时巡检跨代理并发、同代理 `1.2s` 错峰）；三点菜单将「同步智能体头像与名称」和「唤醒工作区 VM」合并进单一「探测账号」（`vmState === STOPPED` 时自动唤醒），并修复 `account-probe.js` 将「虚拟形象」等通用占位名误探测为账号名的问题。
 - **侧栏滚动保持与按钮布局（`v0.3.2`–`v0.4.0`）**：点击底部账号、收到快照或折叠分组时保持侧栏滚动位置；「新增账号」移至左侧「对话」栏，与「新建分组」并排展示。

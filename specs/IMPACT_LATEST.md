@@ -1,12 +1,22 @@
 ---
 type: impact-assessment
-context: v0.3.0 release (main@70106bd, source e79db66) probe/creative v2, bookmark-style sidebar and recovery.js fix; earlier assessments are historical
+context: v0.7.0 release (main@472f187, PR #16) combining v0.6.0 P1 and 3-pane desktop workbench UI v2.0, plus v0.5.0 P0 (main@99ef5b4, PR #15); earlier assessments are historical
 ---
 
 # Muse-multiple 变更影响记录
 
 
-## 最新影响：v0.3.0 探测增强、创意台/画布 v2、书签式侧栏与 recovery.js 修复（2026-12-26）
+## 最新影响：v0.5.0 P0、v0.6.0 P1 与 v0.7.0 三栏桌面工作台 UI 2.0（2026-12-29）
+
+- Target：
+  - `v0.5.0`（PR #15，`main@99ef5b4`，`37a55b6`）：群聊桌面未读通知、群聊发图与缩略图直览/保存、连接器 OAuth 长 query 与嵌套弹窗加固、6h `POST /api/auth/check` 保活与额外词元防抖缓存。
+  - `v0.6.0` P1（`5842ea2`）：`feature_store.rs` 按 `groupId` 分片群聊历史持久化/搜索/Markdown 导出、`workdata_transfer.rs` 可选「群聊文本记录」迁移、`account-audit.ts` 仪表盘一键体检与 `proxy_env_diagnostics`、`64px` 极简侧栏与 SVG 额度环。
+  - `v0.7.0` UI 2.0（PR #16，`main@472f187`，`e5b972f` → `4fa9d8d`）：新增 `app/src/ui/system/{tokens,primitives,shell,pages}.css` 与 `primitives.ts`，移除旧顶部横栏与 7 个旧 CSS 文件，改为 `68px` App Dock + 独立账号栏 + 全高圆角悬浮画布、浅色 D / 深曜 B 双主题、触感渐变主按钮、macOS `.ui-switch`、对称比例芯片与 Master-Detail 双栏布局。
+- Dependents：无新增 Rust IPC 破坏性变更；前端路由与壳层选择器已同步更新至 `.app-dock` / `.roster-header`（含 `native-probe.cjs` 与 `native-group-room-probe.cjs`）。
+- Test Coverage：Rust `fmt`/`clippy --locked`/**148/148**、前端 `typecheck`/`lint`/`build`、**31 文件 / 429 Vitest**（语句 `86.8%` / 分支 `80.67%` / 函数 `88.08%` / 行 `92.27%`）、**99 站点**、**4 连接器**、**12 Edge E2E**、Windows WebView2 原生隔离探针 `native-probe` **23/23**、`native-group-room-probe` **8/8**、`native-workdata-probe` **5/5**。
+- Risk: Low-Medium — `#1` 实测自然过期（`401 reauthRequired`）正确清额度并保留原资料，待原页手动重登；历史视频惰性占位仍维持零点击 fail-closed；安装包均 `NotSigned` 且未执行实机安装升级。详见 [v0.7.0 验证报告](verifications/v070-release-verification.md)。
+
+## 历史影响：v0.3.0 探测增强、创意台/画布 v2、书签式侧栏与 recovery.js 修复（2026-12-26）
 
 - Target：`feat/probe-creative-v2`（Phase 0–8，最终合并为 `main@70106bd`，版本号源码 `e79db66`，标签 `v0.3.0`）。涉及：
   - 探测与安全后端：`browser/{account-probe.js,account-identity.js,auto-approve.js,background.rs,credential_vault.rs,proxy_relay.rs,quota.rs,video_cooldown.rs,probe.rs,registry.rs,actions.rs,views.rs}`

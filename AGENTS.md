@@ -28,7 +28,7 @@
 - `v0.4.0` 自动化门禁：前端 `typecheck`/`lint`/`build`、**411 Vitest**（30 文件，语句 `86.9%`、分支 `80.41%`、函数 `89.09%`、行 `92.54%`，门槛各 `80%`）、**96 站点**（含 `group-room-observe.test.cjs` 4 项、`group-room-send.test.cjs` 5 项及「虚拟形象」占位名过滤回归）、Windows WebView2 隔离探针 `native-group-room-probe.cjs` **8/8 PASS**；Rust `fmt`/`clippy --locked`/**142 测试**通过。
 - 历史 `v0.3.0` 真实 6 账号轮换实测（零 CDP、脱敏）：6/6 会话有效、6/6 工作区已分配、6/6 双层额度可读、5/6 资料可用（`#3` 为 `profile=missing`）；`#2→#6→#2` 切换隔离、真实生图（`#5` 22.7s）、多参考（`#1` 26.7s）、冷却跳过与真实 MP4 视频（`#1` 74.8s `4.1MB`）、`#5`（`303506` B）与 `#1`（`10030` B）历史图片只读恢复通过。真实会话过期重登、真实代理出口、`.musecred` 物理双设备迁移与 MSI/NSIS 安装升级仍未验收。
 - 用户日常登录必须用 Release 与默认资料，不打开 Debug 或临时档案替代日常账号。只让用户在原页输入认证信息；不读取真实 Profile、截图认证内容或向真实账号启用 CDP。
-- 正式发布产物交付至 `app/src-tauri/target/release/0.7.0/`（由干净标签 `v0.7.0` 在独立 scratch 目录构建并完成 Windows Installer COM 只读核验，未签名、未执行实机安装升级）。
+- 正式发布产物交付至 `app/src-tauri/target/release/0.7.0/`（基于 `main@472f187` / PR #16 / 标签 `v0.7.0` 在独立 scratch 目录构建并通过 Windows Installer COM 只读核验，已上传 GitHub Release `v0.7.0`，未签名、未执行实机安装升级）：`muse-multiple.exe`（`15,236,608` B，SHA-256 `46D4D87B98ADBA818FFABF1363BD53B2D9780C2B4A54392C58E93A8C9B1F90C6`）、`Muse-multiple_0.7.0_x64-setup.exe`（`3,831,383` B，SHA-256 `81699CBEB6CB37A52E5AAA357A67DDF141D1F49932A685D5ED85A9F038D3E1C0`）、`Muse-multiple_0.7.0_x64_en-US.msi`（`5,431,296` B，SHA-256 `CD0B46A068711B304101FDC60A53D204CE2C139BFA5C09C0A3B9B2F7A90A25EB`）与 `SHA256SUMS.txt`（`287` B）。`v0.6.0` 未单独发版，已并入 `v0.7.0`；`v0.5.0` 安装包同步发布于 GitHub Release `v0.5.0`。
 
 ## 参考项目与源码边界
 
