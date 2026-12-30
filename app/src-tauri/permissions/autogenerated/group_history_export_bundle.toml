@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-group-history-export-bundle"
+description = "Enables the group_history_export_bundle command without any pre-configured scope."
+commands.allow = ["group_history_export_bundle"]
+
+[[permission]]
+identifier = "deny-group-history-export-bundle"
+description = "Denies the group_history_export_bundle command without any pre-configured scope."
+commands.deny = ["group_history_export_bundle"]

@@ -126,4 +126,21 @@ describe('buildAccountHealthAudit', () => {
     expect(report.items.some(i => i.id === 'proxy-speed-fail-acc-1' && i.action?.kind === 'proxy-pools')).toBe(true);
     expect(buildAccountHealthAudit(null).summary.total).toBe(0);
   });
+
+  it('高占用空闲账号触发内存提醒，激活账号与低占用账号不告警', () => {
+    const snap = baseSnapshot();
+    const report = buildAccountHealthAudit(snap, null, null, [], Date.now(), {
+      sampledAt: Date.now(),
+      available: true,
+      totalProcessCount: 5,
+      totalPrivateMiB: 1080,
+      totalWorkingSetMiB: 1200,
+      accounts: [
+        { accountId: 'acc-1', processCount: 2, privateMiB: 600, workingSetMiB: 640, isActive: true },
+        { accountId: 'acc-2', processCount: 3, privateMiB: 480, workingSetMiB: 560, isActive: false },
+      ],
+    });
+    expect(report.items.some(i => i.id === 'memory-high-acc-2' && i.category === 'memory' && i.action?.kind === 'sleep-account')).toBe(true);
+    expect(report.items.some(i => i.id === 'memory-high-acc-1')).toBe(false);
+  });
 });

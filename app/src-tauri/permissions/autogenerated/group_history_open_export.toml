@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-group-history-open-export"
+description = "Enables the group_history_open_export command without any pre-configured scope."
+commands.allow = ["group_history_open_export"]
+
+[[permission]]
+identifier = "deny-group-history-open-export"
+description = "Denies the group_history_open_export command without any pre-configured scope."
+commands.deny = ["group_history_open_export"]

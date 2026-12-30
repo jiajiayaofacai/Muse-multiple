@@ -18,6 +18,7 @@ pub(crate) const SINGLE_FLAG: &str = "--probe-account";
 pub(crate) const SWITCH_FLAG: &str = "--verify-switch";
 pub(crate) const CREATIVE_FLAG: &str = "--verify-creative";
 pub(crate) const RECOVER_FLAG: &str = "--verify-recover";
+pub(crate) const LOAD_WAIT_FLAG: &str = "--load-wait-secs";
 pub(crate) const REPORT_FILE: &str = "background-probe-report.json";
 pub(crate) const LIVE_REPORT_FILE: &str = "live-verify-report.json";
 pub(super) const PURPOSE: &str = "background-probe";
@@ -43,7 +44,9 @@ const HOME: &str = "https://muse.ai/";
 const SHELL_ROUTE: &str = "https://muse.ai/thread/new";
 const MUSE_ORIGIN: &str = "https://muse.ai";
 const TAB_LIMIT: usize = 100;
-const LOAD_WAIT: Duration = Duration::from_secs(45);
+const DEFAULT_LOAD_WAIT_SECS: u64 = 60;
+const MIN_LOAD_WAIT_SECS: u64 = 15;
+const MAX_LOAD_WAIT_SECS: u64 = 120;
 const SETTLE: Duration = Duration::from_secs(5);
 const RETRY_WAIT: Duration = Duration::from_secs(4);
 const PROFILE_ATTEMPTS: u32 = 3;
@@ -146,6 +149,33 @@ where
     None
 }
 
+pub(crate) fn parse_load_wait<I, S>(args: I) -> Result<Duration, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let items: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+    let Some(pos) = items.iter().position(|arg| arg == LOAD_WAIT_FLAG) else {
+        return Ok(Duration::from_secs(DEFAULT_LOAD_WAIT_SECS));
+    };
+    let Some(raw) = items.get(pos + 1) else {
+        return Err(format!(
+            "{LOAD_WAIT_FLAG} 缺少秒数参数（允许范围 {MIN_LOAD_WAIT_SECS}..={MAX_LOAD_WAIT_SECS}）。"
+        ));
+    };
+    let secs = raw.parse::<u64>().map_err(|_| {
+        format!(
+            "{LOAD_WAIT_FLAG} 参数无效（允许范围 {MIN_LOAD_WAIT_SECS}..={MAX_LOAD_WAIT_SECS} 的整数秒）。"
+        )
+    })?;
+    if !(MIN_LOAD_WAIT_SECS..=MAX_LOAD_WAIT_SECS).contains(&secs) {
+        return Err(format!(
+            "{LOAD_WAIT_FLAG} 超出允许范围（{MIN_LOAD_WAIT_SECS}..={MAX_LOAD_WAIT_SECS} 秒）。"
+        ));
+    }
+    Ok(Duration::from_secs(secs))
+}
+
 #[allow(dead_code)]
 pub(crate) fn requested<I, S>(args: I) -> bool
 where
@@ -230,17 +260,17 @@ impl Report {
 }
 
 /// Probe all accounts (or one 1-based account index for rotating real-account checks), hidden and redacted.
-pub(crate) fn run(app: &AppHandle, target: ProbeTarget) -> Report {
+pub(crate) fn run(app: &AppHandle, target: ProbeTarget, load_wait: Duration) -> Report {
     let accounts = account_ids(app);
     let entries = match target {
         ProbeTarget::All => accounts
             .iter()
             .enumerate()
-            .map(|(position, account)| probe_account(app, account, position + 1))
+            .map(|(position, account)| probe_account(app, account, position + 1, load_wait))
             .collect(),
         ProbeTarget::Single(index) => {
             match index.checked_sub(1).and_then(|pos| accounts.get(pos)) {
-                Some(account) => vec![probe_account(app, account, index)],
+                Some(account) => vec![probe_account(app, account, index, load_wait)],
                 None => Vec::new(),
             }
         }
@@ -402,7 +432,7 @@ struct RecoverLiveReport {
     ok: bool,
 }
 
-fn run_switch_verify(app: &AppHandle, idx_a: usize, idx_b: usize) -> i32 {
+fn run_switch_verify(app: &AppHandle, idx_a: usize, idx_b: usize, load_wait: Duration) -> i32 {
     let ids = account_ids(app);
     let (Some(id_a), Some(id_b)) = (
         idx_a.checked_sub(1).and_then(|i| ids.get(i)).cloned(),
@@ -411,11 +441,11 @@ fn run_switch_verify(app: &AppHandle, idx_a: usize, idx_b: usize) -> i32 {
         eprintln!("switch indices out of range");
         return 1;
     };
-    let step_a1 = probe_account(app, &id_a, idx_a);
+    let step_a1 = probe_account(app, &id_a, idx_a, load_wait);
     let hash_a1 = profile_hash(app, &id_a);
-    let step_b = probe_account(app, &id_b, idx_b);
+    let step_b = probe_account(app, &id_b, idx_b, load_wait);
     let hash_b = profile_hash(app, &id_b);
-    let step_a2 = probe_account(app, &id_a, idx_a);
+    let step_a2 = probe_account(app, &id_a, idx_a, load_wait);
     let distinct = match (hash_a1, hash_b) {
         (Some(ha), Some(hb)) => Some(ha != hb),
         _ => None,
@@ -692,15 +722,15 @@ fn run_recover_verify(app: &AppHandle, mode: String, task_id: String) -> i32 {
     if report.ok { 0 } else { 1 }
 }
 
-pub(crate) fn run_cli(app: &AppHandle, target: ProbeTarget) -> i32 {
+pub(crate) fn run_cli(app: &AppHandle, target: ProbeTarget, load_wait: Duration) -> i32 {
     match target {
         ProbeTarget::All | ProbeTarget::Single(_) => {
-            let report = run(app, target);
+            let report = run(app, target, load_wait);
             let _ = write(app, &report);
             eprintln!("{}", summary(&report));
             report.exit_code()
         }
-        ProbeTarget::Switch(a, b) => run_switch_verify(app, a, b),
+        ProbeTarget::Switch(a, b) => run_switch_verify(app, a, b, load_wait),
         ProbeTarget::Creative {
             mode,
             index,
@@ -749,7 +779,12 @@ pub(crate) fn finish(report: &Report) -> ! {
     std::process::exit(report.exit_code())
 }
 
-fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport {
+fn probe_account(
+    app: &AppHandle,
+    account: &str,
+    index: usize,
+    load_wait: Duration,
+) -> AccountReport {
     let tab = match open_probe_view(app, account) {
         Ok(tab) => tab,
         Err(_) => return entry(index, &runtime(app, account), Some("view_open_failed")),
@@ -757,7 +792,7 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
     if let Ok(mut slot) = app.state::<BrowserState>().api_diagnostic.lock() {
         *slot = ApiDiagnostic::default();
     }
-    let mut step = wait_for_page(app, &tab).err();
+    let mut step = wait_for_page(app, &tab, load_wait).err();
     if step.is_none() {
         // The single-page app keeps hydrating after the load event; the page script waits for its own controls.
         thread::sleep(SETTLE);
@@ -777,7 +812,7 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
                 .as_ref()
                 .is_some_and(|quota| known_quota(quota.state));
             if (state.profile_status != "available" || !quota_known)
-                && open_shell_route(app, account, &tab)
+                && open_shell_route(app, account, &tab, load_wait)
             {
                 thread::sleep(SETTLE);
                 read_identity_and_quota(app, account, &tab);
@@ -819,11 +854,11 @@ fn probe_account(app: &AppHandle, account: &str, index: usize) -> AccountReport 
         );
     }
 
-    fn open_shell_route(app: &AppHandle, account: &str, tab: &str) -> bool {
+    fn open_shell_route(app: &AppHandle, account: &str, tab: &str, load_wait: Duration) -> bool {
         let (Ok(view), Ok(url)) = (views::get(app, account, tab), views::url(SHELL_ROUTE)) else {
             return false;
         };
-        view.navigate(url).is_ok() && wait_for_page(app, tab).is_ok()
+        view.navigate(url).is_ok() && wait_for_page(app, tab, load_wait).is_ok()
     }
     report.json_keys = diagnostic.keys;
     report.identity_hook = diagnostic.hook;
@@ -951,6 +986,7 @@ fn open_probe_view(app: &AppHandle, account: &str) -> Result<String, AppError> {
             title: String::new(),
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,
+            load_started_at: Some(registry::now()),
             can_go_back: false,
             can_go_forward: false,
         });
@@ -963,8 +999,8 @@ fn open_probe_view(app: &AppHandle, account: &str) -> Result<String, AppError> {
     Ok(id)
 }
 
-fn wait_for_page(app: &AppHandle, tab: &str) -> Result<(), &'static str> {
-    let deadline = Instant::now() + LOAD_WAIT;
+fn wait_for_page(app: &AppHandle, tab: &str, load_wait: Duration) -> Result<(), &'static str> {
+    let deadline = Instant::now() + load_wait;
     loop {
         let state = registry::lock(app).ok().and_then(|registry| {
             registry
@@ -983,11 +1019,11 @@ fn wait_for_page(app: &AppHandle, tab: &str) -> Result<(), &'static str> {
         match state {
             Some((true, _, url)) if url == MUSE_ORIGIN => return Ok(()),
             Some((true, _, _)) => return Err("page_not_muse"),
-            Some((false, true, _)) => return Err("page_error"),
+            Some((false, true, _)) => return Err("navigation_error"),
             _ => {}
         }
         if Instant::now() >= deadline {
-            return Err("page_not_ready");
+            return Err("slow_load_timeout");
         }
         thread::sleep(POLL);
     }
@@ -1183,9 +1219,29 @@ mod tests {
             assert!(report.failure.is_some(), "{session}/{profile}/{state}");
         }
         // An explicit step failure wins over any status-derived reason.
-        let blocked = entry(1, &ok, Some("page_not_ready"));
-        assert_eq!(blocked.failure, Some("page_not_ready"));
+        let blocked = entry(1, &ok, Some("slow_load_timeout"));
+        assert_eq!(blocked.failure, Some("slow_load_timeout"));
         assert!(!blocked.ok);
+    }
+
+    #[test]
+    fn load_wait_flag_is_bounded_and_fails_clearly_on_bad_input() {
+        assert_eq!(
+            parse_load_wait(["muse-multiple.exe", "--probe-all"]),
+            Ok(Duration::from_secs(60))
+        );
+        assert_eq!(
+            parse_load_wait(["--probe-account", "1", "--load-wait-secs", "15"]),
+            Ok(Duration::from_secs(15))
+        );
+        assert_eq!(
+            parse_load_wait(["--probe-account", "1", "--load-wait-secs", "120"]),
+            Ok(Duration::from_secs(120))
+        );
+        assert!(parse_load_wait(["--load-wait-secs"]).is_err());
+        assert!(parse_load_wait(["--load-wait-secs", "abc"]).is_err());
+        assert!(parse_load_wait(["--load-wait-secs", "14"]).is_err());
+        assert!(parse_load_wait(["--load-wait-secs", "121"]).is_err());
     }
 
     #[test]

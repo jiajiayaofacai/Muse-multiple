@@ -30,6 +30,9 @@ jobs:
       - run: node --test app/tests/e2e/studio-composer.test.cjs
       - run: npm --prefix app run build
       - run: node --test app/tests/e2e/settings-menu.test.cjs
+      - run: node --test app/tests/e2e/ui-theme.test.cjs
+      - run: node --test app/tests/e2e/ui-routes.test.cjs
+      - run: node --test app/tests/e2e/command-palette.test.cjs
 
   rust:
     runs-on: windows-latest

@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run only (verify and upload workflow artifacts without publishing a GitHub Release)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --prefix app --include=dev
+      - run: npm --prefix app run typecheck
+      - run: npm --prefix app run lint
+      - run: npm --prefix app run test:coverage
+      - run: npm --prefix app run test:sites
+      - run: npx playwright install msedge
+        working-directory: app
+      - run: npm --prefix app run test:connectors
+      - run: node --test app/tests/e2e/studio-composer.test.cjs
+      - run: npm --prefix app run build
+      - run: node --test app/tests/e2e/settings-menu.test.cjs
+      - run: node --test app/tests/e2e/ui-theme.test.cjs
+      - run: node --test app/tests/e2e/ui-routes.test.cjs
+      - run: node --test app/tests/e2e/command-palette.test.cjs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+        working-directory: app/src-tauri
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: app/src-tauri
+      - run: cargo test --locked -j 1
+        working-directory: app/src-tauri
+
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify version consistency
+        shell: pwsh
+        run: |
+          $tag = if ('${{ github.ref }}'.StartsWith('refs/tags/v')) { '${{ github.ref_name }}' } else { '' }
+          ./scripts/verify-release-version.ps1 -Tag $tag
+      - run: npm ci --prefix app --include=dev
+      - name: Build Windows exe, MSI and NSIS
+        shell: pwsh
+        run: npx --prefix app tauri build --ci --bundles msi,nsis -- --locked
+      - name: Optional code signing (disabled until certificate secrets are configured)
+        if: false
+        shell: pwsh
+        run: Write-Output 'Signing hook placeholder.'
+      - name: Verify MSI read-only and collect artifacts
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -LiteralPath 'app/package.json' -Raw | ConvertFrom-Json).version
+          $out = "dist-release/$ver"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $exe = 'app/src-tauri/target/release/muse-multiple.exe'
+          $msi = "app/src-tauri/target/release/bundle/msi/Muse-multiple_${ver}_x64_en-US.msi"
+          $nsis = "app/src-tauri/target/release/bundle/nsis/Muse-multiple_${ver}_x64-setup.exe"
+          ./scripts/verify-msi-readonly.ps1 -MsiPath $msi -ExpectedVersion $ver
+          Copy-Item -LiteralPath $exe,$msi,$nsis -Destination $out
+          $files = Get-ChildItem -LiteralPath $out -File | Sort-Object Name
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+            "$hash  $($f.Name)"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path $out 'SHA256SUMS.txt'), $lines, [System.Text.UTF8Encoding]::new($false))
+          Get-ChildItem -LiteralPath $out -File | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-assets
+          path: dist-release/*/*
+          if-no-files-found: error
+
+  publish-release:
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.dry_run == false)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-assets
+          path: release-assets
+      - name: Publish GitHub Release and verify all uploaded assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $files = Get-ChildItem -LiteralPath 'release-assets' -File | Sort-Object Name
+          if ($files.Count -ne 4) {
+            throw "Expected exactly 4 release assets, got $($files.Count)."
+          }
+          $exists = $true
+          gh release view $TAG --repo '${{ github.repository }}' *> $null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+          if (-not $exists) {
+            gh release create $TAG --repo '${{ github.repository }}' --title $TAG --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
+          }
+          $paths = $files | ForEach-Object { $_.FullName }
+          gh release upload $TAG --repo '${{ github.repository }}' @paths --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
+          $remote = gh release view $TAG --repo '${{ github.repository }}' --json assets | ConvertFrom-Json
+          foreach ($f in $files) {
+            $match = $remote.assets | Where-Object { $_.name -eq $f.Name }
+            if (-not $match) { throw "Missing uploaded asset: $($f.Name)" }
+            if ($match.state -ne 'uploaded') { throw "Asset not in uploaded state: $($f.Name) ($($match.state))" }
+            if ([int64]$match.size -ne [int64]$f.Length) {
+              throw "Asset size mismatch for $($f.Name): remote=$($match.size) local=$($f.Length)"
+            }
+          }
+          Write-Output "RELEASE_ASSETS_VERIFIED count=$($files.Count) tag=$TAG"

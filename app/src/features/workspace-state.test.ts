@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, formatQuotaDisplay, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, quotaRingSpec, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, formatQuotaDisplay, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, quotaRingSpec, slowLoadBannerState, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
 
 const snapshot = (revision: number): WorkspaceSnapshot => ({
   revision, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -335,5 +335,43 @@ describe('五态健康度、视频冷却与双层额度摘要', () => {
     expect(quotaRingSpec({ state: 'available', remainingPercent: 10, checkedAt: now, safeMessage: null }, now)).toEqual({ percent: 10, tone: 'low', label: '10%' });
     expect(quotaRingSpec({ state: 'available', remainingPercent: null, checkedAt: now, safeMessage: null, quotaTier: 'low' }, now).tone).toBe('low');
     expect(quotaRingSpec({ state: 'available', remainingPercent: null, checkedAt: now, safeMessage: null, quotaTier: 'normal' }, now).tone).toBe('high');
+  });
+});
+
+describe('slowLoadBannerState 冷加载慢提示', () => {
+  const baseTab = {
+    id: 't1',
+    accountId: 'a1',
+    openerTabId: null,
+    purpose: 'normal' as const,
+    title: '',
+    displayUrl: 'https://muse.ai',
+    loadState: 'loading' as const,
+    canGoBack: false,
+    canGoForward: false,
+  };
+
+  it('未满 15 秒或非 loading 状态不显示提示', () => {
+    const now = 100_000;
+    expect(slowLoadBannerState(undefined, now)).toBeNull();
+    expect(slowLoadBannerState({ ...baseTab, loadState: 'ready', loadStartedAt: now - 60_000 }, now)).toBeNull();
+    expect(slowLoadBannerState({ ...baseTab, loadState: 'error', loadStartedAt: now - 60_000 }, now)).toBeNull();
+    expect(slowLoadBannerState({ ...baseTab, loadStartedAt: null }, now)).toBeNull();
+    expect(slowLoadBannerState({ ...baseTab, loadStartedAt: now - 14_999 }, now)).toBeNull();
+  });
+
+  it('15 秒到 44 秒显示非阻塞慢加载提示，45 秒起显示快捷操作', () => {
+    const now = 200_000;
+    const slow = slowLoadBannerState({ ...baseTab, loadStartedAt: now - 15_000 }, now);
+    expect(slow?.stage).toBe('slow');
+    expect(slow?.elapsedSec).toBe(15);
+    expect(slow?.showActions).toBe(false);
+    expect(slow?.message).toContain('不代表账号掉线');
+
+    const stalled = slowLoadBannerState({ ...baseTab, loadStartedAt: now - 45_200 }, now);
+    expect(stalled?.stage).toBe('stalled');
+    expect(stalled?.elapsedSec).toBe(45);
+    expect(stalled?.showActions).toBe(true);
+    expect(stalled?.message).toContain('不代表账号掉线');
   });
 });

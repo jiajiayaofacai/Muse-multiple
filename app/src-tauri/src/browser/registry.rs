@@ -858,6 +858,7 @@ impl Registry {
             title: String::new(),
             display_url,
             load_state: LoadState::Loading,
+            load_started_at: Some(now()),
             can_go_back: false,
             can_go_forward: false,
         });
@@ -917,6 +918,7 @@ impl Registry {
             title: String::new(),
             display_url,
             load_state: LoadState::Loading,
+            load_started_at: Some(now()),
             can_go_back: false,
             can_go_forward: false,
         });
@@ -1137,6 +1139,7 @@ mod tests {
                 title: String::new(),
                 display_url: "about:blank".into(),
                 load_state: LoadState::Loading,
+                load_started_at: Some(now()),
                 can_go_back: false,
                 can_go_forward: false,
             });
@@ -2071,6 +2074,7 @@ mod tests {
             title: String::new(),
             display_url: "about:blank".into(),
             load_state: LoadState::Loading,
+            load_started_at: Some(now()),
             can_go_back: false,
             can_go_forward: false,
         });

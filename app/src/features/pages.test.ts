@@ -216,4 +216,54 @@ describe('设置页', () => {
     const completed = { ...withPending, diagnostics: [...withPending.diagnostics, { id: 3, timestamp: 1, level: 'info' as const, accountId: null, code: 'profile_cleanup_completed', safeMessage: 'done' }] };
     expect(settingsPage(completed)).not.toContain('重试资料清理');
   });
+
+  it('仪表盘展示内存占用条、高占用空闲休眠按钮与不可用降级文案', () => {
+    const html = dashboardPage(accountStatusSnapshot, true, null, null, false, {
+      sampledAt: Date.now(),
+      available: true,
+      totalProcessCount: 4,
+      totalPrivateMiB: 520,
+      totalWorkingSetMiB: 600,
+      accounts: [{ accountId: 'a', processCount: 4, privateMiB: 520, workingSetMiB: 600, isActive: false }],
+    });
+    expect(html).toContain('专用 520 MiB');
+    expect(html).toContain('高占用空闲');
+    expect(html).toContain('data-action="sleep-high-memory-accounts"');
+
+    const unavailable = dashboardPage(accountStatusSnapshot, true, null, null, false, {
+      sampledAt: Date.now(),
+      available: false,
+      totalProcessCount: 0,
+      totalPrivateMiB: 0,
+      totalWorkingSetMiB: 0,
+      accounts: [],
+      safeMessage: '内存采样超时',
+    });
+    expect(unavailable).toContain('内存采样超时');
+
+    const empty = dashboardPage(accountStatusSnapshot, true, null, null, false, {
+      sampledAt: Date.now(),
+      available: true,
+      totalProcessCount: 0,
+      totalPrivateMiB: 0,
+      totalWorkingSetMiB: 0,
+      accounts: [],
+    });
+    expect(empty).toContain('当前没有归属到账号档案的运行中 WebView2 进程');
+
+    const withUpdate = settingsPage(snapshot, '发现新版本', null, {
+      status: 'update-available',
+      currentVersion: '0.7.0',
+      latestTag: 'v0.8.0',
+      publishedAt: '2026-12-30T10:00:00Z',
+      highlights: ['新增 <script>安全要点</script>'],
+      hasChecksums: true,
+      summary: '发现新版本',
+    });
+    expect(withUpdate).toContain('v0.8.0');
+    expect(withUpdate).toContain('含 SHA256SUMS.txt');
+    expect(withUpdate).toContain('2026-12-30');
+    expect(withUpdate).not.toContain('<script>');
+    expect(withUpdate).toContain('&lt;script&gt;安全要点&lt;/script&gt;');
+  });
 });

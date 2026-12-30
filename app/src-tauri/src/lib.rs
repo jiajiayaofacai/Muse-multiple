@@ -173,6 +173,17 @@ pub fn run() {
     let context = tauri::generate_context!();
     let probe_target = browser::background::parse_mode(std::env::args());
     let background = probe_target.is_some();
+    let probe_load_wait = if background {
+        match browser::background::parse_load_wait(std::env::args()) {
+            Ok(wait) => wait,
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        std::time::Duration::from_secs(60)
+    };
     #[cfg(not(windows))]
     if background {
         eprintln!("后台探测仅支持 Windows。");
@@ -215,7 +226,7 @@ pub fn run() {
                 }
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    let exit_code = browser::background::run_cli(&handle, target);
+                    let exit_code = browser::background::run_cli(&handle, target, probe_load_wait);
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     std::process::exit(exit_code);
                 });
@@ -254,6 +265,7 @@ pub fn run() {
             workspace_action,
             workspace_layout,
             workspace_layout_begin,
+            browser::memory::memory_metrics_snapshot,
             creative::creative_generate_image,
             creative::creative_generate_video,
             creative::creative_generate_image_for_account,
@@ -278,6 +290,8 @@ pub fn run() {
             feature_store::group_history_load,
             feature_store::group_history_save,
             feature_store::group_history_clear,
+            feature_store::group_history_export_bundle,
+            feature_store::group_history_open_export,
             browser::collaboration::group_delivery_prepare,
             browser::collaboration::group_delivery_send,
             browser::collaboration::group_room_send,

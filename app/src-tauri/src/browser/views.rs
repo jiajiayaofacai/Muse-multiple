@@ -425,6 +425,7 @@ fn build_with_features(
                         r.navigated(&navigation_tab);
                         r.snapshot.tabs[i].display_url = display_url(target);
                         r.snapshot.tabs[i].load_state = LoadState::Loading;
+                        r.snapshot.tabs[i].load_started_at = Some(registry::now());
                         if let Some(group_id) = r.snapshot.tabs[i].group_id.clone()
                             && r.snapshot.tabs[i].purpose == "group"
                             && target.origin().ascii_serialization() == "https://muse.ai"
@@ -486,6 +487,10 @@ fn build_with_features(
                 r.snapshot.tabs[i].load_state = match payload.event() {
                     PageLoadEvent::Started => LoadState::Loading,
                     PageLoadEvent::Finished => LoadState::Ready,
+                };
+                r.snapshot.tabs[i].load_started_at = match payload.event() {
+                    PageLoadEvent::Started => Some(registry::now()),
+                    PageLoadEvent::Finished => None,
                 };
                 // No inference about session validity or HTTP/network success.
             });

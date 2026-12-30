@@ -8,6 +8,7 @@ import type {
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import type { NativeBridge } from '../bridge/native';
 import {
+  buildGroupHistoryBundleExport,
   buildGroupRelayPrompt,
   createGroupRoomPage,
   detectMentionQuery,
@@ -752,6 +753,52 @@ describe('createGroupRoomPage (WeChat single-stream + Option A/B + auto session 
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledTimes(1);
     clickSpy.mockRestore();
+    room.dispose();
+  });
+
+  it('图文目录导出生成安全占位符并支持打开导出位置', async () => {
+    const pngUrl = 'data:image/png;base64,iVBORw0KGgo=';
+    const bundle = buildGroupHistoryBundleExport('研发群', [
+      { id: '1', kind: 'user', createdAt: 1000, text: '看图' },
+      { id: '2', kind: 'member', createdAt: 2000, accountId: accounts[0].id, authorName: '小甲', text: '收到', mediaCount: 1, mediaKinds: ['image'], mediaPreviews: [pngUrl] },
+    ], accounts);
+    expect(bundle.images).toEqual([{ slot: '[[MUSE_EXPORT_IMG_1]]', dataUrl: pngUrl }]);
+    expect(bundle.markdown).toContain('[[MUSE_EXPORT_IMG_1]]');
+
+    const loadGroupHistory = vi.fn().mockResolvedValue([
+      { id: '1', kind: 'user', createdAt: 1000, text: '你好' },
+    ]);
+    const exportGroupHistoryBundle = vi.fn().mockResolvedValue({
+      folderName: 'muse-group-demo-20261230-120000',
+      markdownFile: 'chat.md',
+      imageCount: 0,
+      skippedImageCount: 0,
+      totalBytes: 120,
+    });
+    const openGroupHistoryExport = vi.fn().mockResolvedValue(undefined);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, { loadGroupHistory, exportGroupHistoryBundle, openGroupHistoryExport } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    room.show(group, makeSnapshot('confirmed'), true);
+    await vi.waitFor(() => expect(host.querySelector('.wechat-timeline')?.textContent).toContain('你好'));
+
+    const btn = host.querySelector<HTMLButtonElement>('[data-room-action="export-markdown-bundle"]')!;
+    expect(btn.disabled).toBe(false);
+    btn.click();
+    await vi.waitFor(() => expect(exportGroupHistoryBundle).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(host.querySelector('[data-room-action="open-export"]')).not.toBeNull());
+    host.querySelector<HTMLButtonElement>('[data-room-action="open-export"]')!.click();
+    await vi.waitFor(() => expect(openGroupHistoryExport).toHaveBeenCalledWith('muse-group-demo-20261230-120000'));
     room.dispose();
   });
 });

@@ -1,5 +1,6 @@
-import type { AccountQuotaDto, WorkspaceSnapshot } from '../../contracts/workspace';
-import type { AccountHealthAuditReport } from './account-audit';
+import type { AccountQuotaDto, MemoryMetricsSnapshotDto, WorkspaceSnapshot } from '../../contracts/workspace';
+import { HIGH_MEMORY_IDLE_MIB, type AccountHealthAuditReport } from './account-audit';
+import type { ReleaseCheckResult } from './update';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import { renderDisclosure } from '../ui/system/primitives';
 import {
@@ -19,6 +20,17 @@ import {
 } from './workspace-state';
 
 const QUOTA_RING_CIRCUMFERENCE = 2 * Math.PI * 17;
+
+export function renderUpdateDetails(updateInfo: ReleaseCheckResult | null): string {
+  if (!updateInfo) return '';
+  const meta = updateInfo.status !== 'unavailable'
+    ? `<div class="update-meta-row">${updateInfo.latestTag ? `<span class="audit-pill info">${esc(updateInfo.latestTag)}</span>` : ''}${updateInfo.publishedAt ? `<span class="update-meta-date">${esc(updateInfo.publishedAt.slice(0, 10))}</span>` : ''}${updateInfo.hasChecksums ? '<span class="audit-pill warn">含 SHA256SUMS.txt</span>' : ''}</div>`
+    : '';
+  const list = updateInfo.highlights.length
+    ? `<ul class="update-highlights">${updateInfo.highlights.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`
+    : '';
+  return `${meta}${list}`;
+}
 
 export function accountAvatar(alias: string, avatar: string | null | undefined): string {
   const image = isBoundedPngDataUrl(avatar)
@@ -113,6 +125,8 @@ export function dashboardPage(
   quotaRefresh: { mode?: 'probe' | 'quota'; completed: number; total: number; failed: number; done: boolean } | null = null,
   auditReport: AccountHealthAuditReport | null = null,
   auditRunning = false,
+  memoryMetrics: MemoryMetricsSnapshotDto | null = null,
+  memoryLoading = false,
 ): string {
   const refreshTargets = quotaRefreshTargets(snapshot);
   const probeMode = quotaRefresh?.mode === 'probe';
@@ -131,10 +145,44 @@ export function dashboardPage(
     profile: '资料提示',
     cooldown: '冷却提醒',
     page: '页面异常',
+    memory: '内存提醒',
     'proxy-conflict': '同代理提醒',
     'proxy-route': '代理线路',
     'proxy-env': '环境提示',
   };
+  const highMemoryIdle = (memoryMetrics?.available ? memoryMetrics.accounts : []).filter(item => {
+    if (item.isActive) return false;
+    const acc = snapshot?.accounts.find(a => a.id === item.accountId);
+    return Boolean(acc && !acc.hibernated && Math.max(item.privateMiB, item.workingSetMiB) >= HIGH_MEMORY_IDLE_MIB);
+  });
+  const maxMemMiB = Math.max(HIGH_MEMORY_IDLE_MIB, ...(memoryMetrics?.accounts ?? []).map(item => Math.max(item.privateMiB, item.workingSetMiB)), 1);
+  const memorySection = `<section class="audit-card-shell memory-card-shell" aria-label="WebView2 内存占用">
+      <header class="audit-card-head">
+        <h2>WebView2 内存占用</h2>
+        <div class="memory-head-actions">
+          ${memoryMetrics?.available ? `<span class="audit-pill info">专用 ${memoryMetrics.totalPrivateMiB} MiB</span><span class="audit-pill info">工作集 ${memoryMetrics.totalWorkingSetMiB} MiB</span><span class="audit-pill info">${memoryMetrics.totalProcessCount} 进程</span>` : `<span class="audit-pill info">${memoryLoading ? '采样中…' : memoryMetrics ? '不可用' : '按需采样'}</span>`}
+          ${highMemoryIdle.length ? `<button type="button" class="secondary audit-action-btn" data-action="sleep-high-memory-accounts" ${ready ? '' : 'disabled'}>一键休眠高占用空闲（${highMemoryIdle.length}）</button>` : ''}
+          <button type="button" class="secondary audit-action-btn" data-action="refresh-memory-metrics" ${ready && !memoryLoading ? '' : 'disabled'}>${memoryLoading ? '采样中…' : '刷新内存'}</button>
+        </div>
+      </header>
+      ${memoryMetrics
+        ? (memoryMetrics.available
+          ? (memoryMetrics.accounts.length
+            ? `<div class="memory-bars">${memoryMetrics.accounts.map(item => {
+              const acc = snapshot?.accounts.find(a => a.id === item.accountId);
+              const label = acc ? accountLabel(acc) : '已移除账号';
+              const isHigh = !item.isActive && Math.max(item.privateMiB, item.workingSetMiB) >= HIGH_MEMORY_IDLE_MIB;
+              const pct = Math.min(100, Math.round((Math.max(item.privateMiB, item.workingSetMiB) / maxMemMiB) * 100));
+              return `<div class="memory-bar-row${isHigh ? ' is-high' : ''}">
+                <div class="memory-bar-meta"><strong>${esc(label)}</strong><span>${item.isActive ? '当前激活' : isHigh ? '高占用空闲' : '后台'} · ${item.processCount} 进程</span></div>
+                <div class="memory-bar-track" aria-hidden="true"><i style="width:${pct}%"></i></div>
+                <div class="memory-bar-value">${item.privateMiB} / ${item.workingSetMiB} MiB</div>
+              </div>`;
+            }).join('')}</div>`
+            : '<p class="dashboard-quota-hint">当前没有归属到账号档案的运行中 WebView2 进程。</p>')
+          : `<p class="dashboard-quota-hint">${esc(memoryMetrics.safeMessage ?? '内存采样暂不可用，不影响工作台正常使用。')}</p>`)
+        : '<p class="dashboard-quota-hint">仅在你点击「刷新内存」或「一键体检」时按需采样当前应用进程树，不在后台轮询。</p>'}
+    </section>`;
   const gateBody = `<p>${snapshot ? `来自原生完整快照 · revision ${esc(snapshot.revision)} · ` : '未连接原生快照，计数未知。 · '}${snapshot ? esc(snapshot.gateStatus) : '尚未收到原生状态。'} · 不代表真实 Muse 认证与免重复登录已验证。</p><p>Muse 电话/邮箱、验证码与可选两步验证仍在原标签完成，不以弹窗能力为前置条件；第三方应用外部授权仅在实际发生时使用来源账号内的新标签，授权后标签可能自动关闭，但不代表连接成功，结果以 Muse 原页为准。普通外链也在来源账号内打开标签，不自动转到系统浏览器。</p>`;
   return `<div class="ds-page dashboard-page">
     <header class="dashboard-hero-bar">
@@ -153,6 +201,8 @@ export function dashboardPage(
 
     <div class="metric-grid">${metrics.map(([label, value, detail, tone, glyph]) => `<article class="metric-card"><div class="metric-card-body"><span>${label}</span><strong>${value ?? '—'}</strong><small>${detail}</small></div><span class="metric-icon ${tone}" aria-hidden="true">${icon(glyph)}</span></article>`).join('')}</div>
 
+    ${memorySection}
+
     <section class="audit-card-shell" aria-label="一键账号体检">
       <header class="audit-card-head">
         <h2>一键账号体检</h2>
@@ -166,7 +216,9 @@ export function dashboardPage(
               ? `<button type="button" class="secondary audit-action-btn" data-action="audit-probe-account" data-id="${esc(item.accountId)}" data-tab-id="${esc(item.tabId)}">${esc(item.action.label)}</button>`
               : item.action.kind === 'clear-cooldown' && item.accountId
                 ? `<button type="button" class="secondary audit-action-btn" data-action="clear-video-cooldown" data-id="${esc(item.accountId)}">${esc(item.action.label)}</button>`
-                : `<button type="button" class="secondary audit-action-btn" data-action="${item.action.kind}">${esc(item.action.label)}</button>`
+                : item.action.kind === 'sleep-account' && item.accountId
+                  ? `<button type="button" class="secondary audit-action-btn" data-action="audit-sleep-account" data-id="${esc(item.accountId)}">${esc(item.action.label)}</button>`
+                  : `<button type="button" class="secondary audit-action-btn" data-action="${item.action.kind}">${esc(item.action.label)}</button>`
           : '';
         return `<li class="audit-item severity-${item.severity}"><span class="audit-cat-tag severity-${item.severity}">${esc(categoryLabels[item.category] ?? '体检')}</span><div class="audit-item-copy"><strong>${esc(item.title)}</strong><p>${esc(item.detail)}</p></div>${actionBtn}</li>`;
       }).join('')}</ul>` : '<p class="audit-clean">当前已检查项未发现异常。</p>'}<small class="audit-footnote">检查于 ${esc(new Date(auditReport.checkedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))}（只读汇总，不证明最终出口或 Muse 登录）</small></div>` : '<p class="dashboard-quota-hint">点击右上角「一键体检」聚合会话、资料、冷却、同代理冲突、代理隧道延迟与系统环境变量诊断；未打开或休眠账号不会自动打开或唤醒。</p>'}
@@ -200,6 +252,7 @@ export function settingsPage(
   snapshot: WorkspaceSnapshot | null,
   updateStatus = '正在检查更新…',
   themeOverride: 'light' | 'dark' | null = null,
+  updateInfo: ReleaseCheckResult | null = null,
 ): string {
   const settings = snapshot?.settings ?? {
     closeBehavior: 'exit', theme: 'system', uiZoomPercent: 100, webZoomPercent: 100, autoSleepMinutes: 15,
@@ -279,7 +332,7 @@ export function settingsPage(
 
         <section id="settings-updates" class="settings-card">
           <h2 class="settings-group-title">更新与维护</h2>
-          <div class="setting-row"><div><strong>自动检查更新</strong><p>每次启动时检查 GitHub 正式版；不会自动下载或安装。</p><small id="update-status" class="update-status" role="status">${esc(updateStatus)}</small></div><div class="update-actions"><button type="button" class="secondary" data-action="check-updates" ${snapshot ? '' : 'disabled'}>立即检查</button><button type="button" class="text-button" data-action="open-releases" ${snapshot ? '' : 'disabled'}>查看发布页</button></div></div>
+          <div class="setting-row"><div><strong>自动检查更新</strong><p>每次启动时检查 GitHub 正式版；不会自动下载或安装。</p><small id="update-status" class="update-status" role="status">${esc(updateStatus)}</small><div id="update-details">${renderUpdateDetails(updateInfo)}</div></div><div class="update-actions"><button type="button" class="secondary" data-action="check-updates" ${snapshot ? '' : 'disabled'}>立即检查</button><button type="button" class="text-button" data-action="open-releases" ${snapshot ? '' : 'disabled'}>查看发布页</button></div></div>
         </section>
 
         <footer class="settings-save-bar">

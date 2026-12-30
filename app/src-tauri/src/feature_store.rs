@@ -1242,6 +1242,275 @@ pub async fn group_history_clear(
     delete_group_history_from(&root, &group_id)
 }
 
+const EXPORT_MAX_MARKDOWN_BYTES: usize = 4 * 1024 * 1024;
+const EXPORT_MAX_IMAGES: usize = 64;
+const EXPORT_MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const EXPORT_MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+const EXPORT_FOLDER_PREFIX: &str = "muse-group-";
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupHistoryExportImage {
+    pub slot: String,
+    pub data_url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupHistoryExportBundleResult {
+    pub folder_name: String,
+    pub markdown_file: String,
+    pub image_count: usize,
+    pub skipped_image_count: usize,
+    pub total_bytes: usize,
+}
+
+fn sanitize_group_slug(raw: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_control()
+            || matches!(
+                ch,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '.'
+            )
+            || ch.is_whitespace()
+        {
+            if !prev_dash && !slug.is_empty() {
+                slug.push('-');
+                prev_dash = true;
+            }
+            continue;
+        }
+        slug.push(ch);
+        prev_dash = ch == '-';
+        if slug.chars().count() >= 40 {
+            break;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    let upper = trimmed.to_ascii_uppercase();
+    let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit());
+    if trimmed.is_empty() || reserved {
+        "group".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn valid_export_folder_name(name: &str) -> bool {
+    name.starts_with(EXPORT_FOLDER_PREFIX)
+        && name.len() <= 120
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+}
+
+fn format_utc_stamp(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let secs_of_day = unix_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    // Howard Hinnant civil-from-days algorithm (pure integer, zero deps).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}{m:02}{d:02}-{hour:02}{minute:02}{second:02}")
+}
+
+fn decode_export_image(data_url: &str) -> Option<(&'static str, Vec<u8>)> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let (ext, b64) = if let Some(rest) = data_url.strip_prefix("data:image/png;base64,") {
+        ("png", rest)
+    } else if let Some(rest) = data_url.strip_prefix("data:image/jpeg;base64,") {
+        ("jpg", rest)
+    } else {
+        let rest = data_url.strip_prefix("data:image/webp;base64,")?;
+        ("webp", rest)
+    };
+    if b64.len() > (EXPORT_MAX_IMAGE_BYTES * 4) / 3 + 16 {
+        return None;
+    }
+    let bytes = STANDARD.decode(b64).ok()?;
+    if bytes.is_empty() || bytes.len() > EXPORT_MAX_IMAGE_BYTES {
+        return None;
+    }
+    let valid_magic = match ext {
+        "png" => bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]),
+        "jpg" => bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF,
+        "webp" => bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    };
+    valid_magic.then_some((ext, bytes))
+}
+
+fn export_group_history_bundle_to(
+    downloads_root: &std::path::Path,
+    group_name: &str,
+    markdown: &str,
+    images: &[GroupHistoryExportImage],
+    unix_secs: u64,
+) -> Result<GroupHistoryExportBundleResult, AppError> {
+    if markdown.len() > EXPORT_MAX_MARKDOWN_BYTES {
+        return Err(AppError::new(
+            "group_export_too_large",
+            "群聊记录正文过大，请先筛选时间或成员后再导出。",
+        ));
+    }
+    if images.len() > EXPORT_MAX_IMAGES {
+        return Err(AppError::new(
+            "group_export_too_many_images",
+            "单次图文导出最多包含 64 张缓存图片，请先筛选后再导出。",
+        ));
+    }
+    let slug = sanitize_group_slug(group_name);
+    let stamp = format_utc_stamp(unix_secs);
+    let base_name = format!("{EXPORT_FOLDER_PREFIX}{slug}-{stamp}");
+    let mut folder_name = base_name.clone();
+    let mut attempt = 2_u32;
+    let folder_path = loop {
+        let candidate = downloads_root.join(&folder_name);
+        if !candidate.exists() {
+            break candidate;
+        }
+        if attempt > 99 {
+            return Err(AppError::new(
+                "group_export_folder_conflict",
+                "下载目录中已有过多同名导出文件夹，请稍后重试。",
+            ));
+        }
+        folder_name = format!("{base_name}-{attempt}");
+        attempt += 1;
+    };
+    std::fs::create_dir_all(&folder_path)
+        .map_err(|_| AppError::new("group_export_failed", "无法创建导出目录。"))?;
+
+    let mut content = markdown.to_owned();
+    let mut image_count = 0_usize;
+    let mut skipped_image_count = 0_usize;
+    let mut total_bytes = 0_usize;
+    let assets_dir = folder_path.join("assets");
+
+    for img in images {
+        let Some((ext, bytes)) = decode_export_image(&img.data_url) else {
+            skipped_image_count += 1;
+            content = content.replace(&img.slot, "（缓存图片格式不支持或已损坏，未导出）");
+            continue;
+        };
+        if total_bytes.saturating_add(bytes.len()) > EXPORT_MAX_TOTAL_BYTES {
+            skipped_image_count += 1;
+            content = content.replace(&img.slot, "（超出单次导出大小上限，未导出）");
+            continue;
+        }
+        if image_count == 0 {
+            std::fs::create_dir_all(&assets_dir)
+                .map_err(|_| AppError::new("group_export_failed", "无法创建导出图片目录。"))?;
+        }
+        image_count += 1;
+        let file_name = format!("img-{image_count:02}.{ext}");
+        std::fs::write(assets_dir.join(&file_name), &bytes)
+            .map_err(|_| AppError::new("group_export_failed", "写入缓存图片失败。"))?;
+        total_bytes = total_bytes.saturating_add(bytes.len());
+        content = content.replace(
+            &img.slot,
+            &format!("![缓存图片 {image_count}](assets/{file_name})"),
+        );
+    }
+
+    let md_bytes = content.as_bytes();
+    total_bytes = total_bytes.saturating_add(md_bytes.len());
+    std::fs::write(folder_path.join("chat.md"), md_bytes)
+        .map_err(|_| AppError::new("group_export_failed", "写入 Markdown 记录失败。"))?;
+
+    Ok(GroupHistoryExportBundleResult {
+        folder_name,
+        markdown_file: "chat.md".to_owned(),
+        image_count,
+        skipped_image_count,
+        total_bytes,
+    })
+}
+
+#[tauri::command]
+pub async fn group_history_export_bundle(
+    webview: Webview,
+    app: AppHandle,
+    group_name: String,
+    markdown: String,
+    images: Vec<GroupHistoryExportImage>,
+) -> Result<GroupHistoryExportBundleResult, AppError> {
+    shell(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = browser::download_folder(&app)?;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        export_group_history_bundle_to(&root, &group_name, &markdown, &images, secs)
+    })
+    .await
+    .map_err(|_| AppError::new("group_export_worker_unavailable", "无法执行图文导出。"))?
+}
+
+#[tauri::command]
+pub async fn group_history_open_export(
+    webview: Webview,
+    app: AppHandle,
+    folder_name: String,
+) -> Result<(), AppError> {
+    shell(&webview)?;
+    if !valid_export_folder_name(&folder_name) {
+        return Err(AppError::new(
+            "group_export_invalid_folder",
+            "导出目录名无效。",
+        ));
+    }
+    let root = browser::download_folder(&app)?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| AppError::new("download_folder_unavailable", "下载目录不可用。"))?;
+    let target = root.join(&folder_name).join("chat.md");
+    let canonical_file = target
+        .canonicalize()
+        .map_err(|_| AppError::new("group_export_not_found", "导出文件已不存在或无法访问。"))?;
+    if !canonical_file.starts_with(&canonical_root) || !canonical_file.is_file() {
+        return Err(AppError::new(
+            "group_export_not_found",
+            "导出文件不在受信下载目录中。",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .args(["/select,", canonical_file.to_string_lossy().as_ref()])
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| AppError::new("group_export_open_failed", "无法打开导出目录。"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = canonical_file;
+        Err(AppError::new(
+            "group_export_open_unsupported",
+            "当前平台暂不支持打开导出目录。",
+        ))
+    }
+}
+
 #[tauri::command]
 pub async fn group_delete(
     webview: Webview,
@@ -1680,6 +1949,54 @@ mod tests {
             load_group_history_from(&root, &group_id)
                 .unwrap()
                 .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn group_history_bundle_export_validates_paths_mimes_and_relative_links() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        assert_eq!(sanitize_group_slug("../核心/群:名称*"), "核心-群-名称");
+        assert_eq!(sanitize_group_slug("CON"), "group");
+        assert_eq!(sanitize_group_slug("///"), "group");
+        assert!(valid_export_folder_name("muse-group-demo-20261230-120000"));
+        assert!(!valid_export_folder_name("../muse-group-demo"));
+        assert!(!valid_export_folder_name("muse-group-demo/../other"));
+        assert!(!valid_export_folder_name("other-dir"));
+
+        let root = std::env::temp_dir().join(format!("muse-group-exp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let png = [137_u8, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13];
+        let png_url = format!("data:image/png;base64,{}", STANDARD.encode(png));
+        let fake_png = format!("data:image/png;base64,{}", STANDARD.encode(b"not-a-png"));
+        let md = "# 群聊\n\n[[MUSE_EXPORT_IMG_1]]\n\n[[MUSE_EXPORT_IMG_2]]\n";
+        let res = export_group_history_bundle_to(
+            &root,
+            "核心研发/测试",
+            md,
+            &[
+                GroupHistoryExportImage {
+                    slot: "[[MUSE_EXPORT_IMG_1]]".into(),
+                    data_url: png_url,
+                },
+                GroupHistoryExportImage {
+                    slot: "[[MUSE_EXPORT_IMG_2]]".into(),
+                    data_url: fake_png,
+                },
+            ],
+            1_700_000_000,
+        )
+        .unwrap();
+        assert!(res.folder_name.starts_with("muse-group-"));
+        assert_eq!(res.image_count, 1);
+        assert_eq!(res.skipped_image_count, 1);
+        let written = std::fs::read_to_string(root.join(&res.folder_name).join("chat.md")).unwrap();
+        assert!(written.contains("![缓存图片 1](assets/img-01.png)"));
+        assert!(written.contains("格式不支持或已损坏"));
+        assert!(
+            root.join(&res.folder_name)
+                .join("assets/img-01.png")
+                .is_file()
         );
         let _ = std::fs::remove_dir_all(&root);
     }

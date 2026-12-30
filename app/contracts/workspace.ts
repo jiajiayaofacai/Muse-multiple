@@ -22,6 +22,7 @@ export interface TabDto {
   title: string;
   displayUrl: string;
   loadState: 'loading' | 'ready' | 'error';
+  loadStartedAt?: number | null;
   canGoBack: boolean;
   canGoForward: boolean;
 }
@@ -123,6 +124,24 @@ export interface DiagnosticDto {
   accountId: string | null;
   code: string;
   safeMessage: string;
+}
+
+export interface AccountMemoryMetricDto {
+  accountId: string;
+  processCount: number;
+  privateMiB: number;
+  workingSetMiB: number;
+  isActive: boolean;
+}
+
+export interface MemoryMetricsSnapshotDto {
+  sampledAt: number;
+  available: boolean;
+  totalProcessCount: number;
+  totalPrivateMiB: number;
+  totalWorkingSetMiB: number;
+  accounts: AccountMemoryMetricDto[];
+  safeMessage?: string | null;
 }
 
 export interface WorkspaceSnapshot {

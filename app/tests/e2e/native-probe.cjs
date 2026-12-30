@@ -120,7 +120,7 @@ if (!endpoint || !dataRoot || process.env.MUSE_M0_ALLOW_TEST_WRITES !== '1') {
   assert.equal(blankCreated.tab.displayUrl, 'about:blank');
   assert.equal(blankCreated.tab.purpose, 'normal');
   assert.equal(blankCreated.state.runtimes.find(runtime => runtime.accountId === a.id).activeTabId, blankCreated.tab.id);
-  assert(await shell.locator('dialog').isHidden(), 'adding a tab must not show a URL prompt');
+  assert(await shell.locator('dialog.workspace-dialog').isHidden(), 'adding a tab must not show a URL prompt');
   const addressBar = shell.locator('.address-form input');
   await waitFor(async () => await addressBar.inputValue() === '', 'blank tab leaves the address field ready');
   const typedUrl = 'http://127.0.0.1:4317/parent?typed-navigation=1';

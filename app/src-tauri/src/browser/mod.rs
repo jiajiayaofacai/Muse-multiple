@@ -9,6 +9,7 @@ mod download_folder;
 #[cfg(windows)]
 mod downloads;
 mod logic;
+pub(crate) mod memory;
 mod model;
 mod probe;
 pub(crate) mod product_store;
