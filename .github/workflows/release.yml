@@ -115,21 +115,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          $tag = $env:TAG
+          if (-not $tag) {
+            throw 'TAG environment variable is empty.'
+          }
           $files = Get-ChildItem -LiteralPath 'release-assets' -File | Sort-Object Name
           if ($files.Count -ne 4) {
             throw "Expected exactly 4 release assets, got $($files.Count)."
           }
-          $exists = $true
-          gh release view $TAG --repo '${{ github.repository }}' *> $null
-          if ($LASTEXITCODE -ne 0) { $exists = $false }
+          gh release view $tag --repo '${{ github.repository }}' --json tagName *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          Write-Output "RELEASE_EXISTS=$exists tag=$tag"
           if (-not $exists) {
-            gh release create $TAG --repo '${{ github.repository }}' --title $TAG --generate-notes
+            gh release create $tag --repo '${{ github.repository }}' --title $tag --generate-notes
             if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
           }
           $paths = $files | ForEach-Object { $_.FullName }
-          gh release upload $TAG --repo '${{ github.repository }}' @paths --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
-          $remote = gh release view $TAG --repo '${{ github.repository }}' --json assets | ConvertFrom-Json
+          $uploaded = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            gh release upload $tag --repo '${{ github.repository }}' @paths --clobber
+            if ($LASTEXITCODE -eq 0) {
+              $uploaded = $true
+              break
+            }
+            Write-Output "Upload attempt $attempt failed; retrying in 5s..."
+            Start-Sleep -Seconds 5
+          }
+          if (-not $uploaded) { throw 'gh release upload failed after 3 attempts.' }
+          $remote = gh release view $tag --repo '${{ github.repository }}' --json assets | ConvertFrom-Json
           foreach ($f in $files) {
             $match = $remote.assets | Where-Object { $_.name -eq $f.Name }
             if (-not $match) { throw "Missing uploaded asset: $($f.Name)" }
@@ -138,4 +151,4 @@ jobs:
               throw "Asset size mismatch for $($f.Name): remote=$($match.size) local=$($f.Length)"
             }
           }
-          Write-Output "RELEASE_ASSETS_VERIFIED count=$($files.Count) tag=$TAG"
+          Write-Output "RELEASE_ASSETS_VERIFIED count=$($files.Count) tag=$tag"
