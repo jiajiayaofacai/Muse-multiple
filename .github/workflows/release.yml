@@ -10,12 +10,21 @@ on:
         description: 'Dry run only (verify and upload workflow artifacts without publishing a GitHub Release)'
         type: boolean
         default: true
+      publish_run_id:
+        description: 'Optional Release workflow run ID to publish existing windows-release-assets without rebuilding'
+        type: string
+        default: ''
+      publish_tag:
+        description: 'Target tag (e.g. v0.8.0) when publishing from publish_run_id'
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: ${{ inputs.publish_run_id == '' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +59,7 @@ jobs:
 
   build-windows:
     needs: verify
+    if: ${{ inputs.publish_run_id == '' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,12 +110,14 @@ jobs:
 
   publish-release:
     needs: build-windows
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.dry_run == false)
+    if: ${{ always() && ((startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result == 'success' && (github.event_name == 'push' || inputs.dry_run == false)) || (github.event_name == 'workflow_dispatch' && inputs.publish_run_id != '' && inputs.publish_tag != '' && inputs.dry_run == false)) }}
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.publish_run_id == '' }}
         with:
           name: windows-release-assets
           path: release-assets
@@ -113,23 +125,69 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          REF_TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.publish_tag }}
+          PUBLISH_RUN_ID: ${{ inputs.publish_run_id }}
         run: |
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { $env:REF_TAG.Trim() }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Invalid target release tag: $tag"
+          }
+          $runId = if ($env:PUBLISH_RUN_ID) { $env:PUBLISH_RUN_ID.Trim() } else { '' }
+          if ($runId) {
+            if ($runId -notmatch '^\d+$') {
+              throw "Invalid publish_run_id: $runId"
+            }
+            $meta = gh run view $runId --repo '${{ github.repository }}' --json workflowName,headBranch | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $meta) { throw "Failed to inspect run $runId." }
+            if ($meta.workflowName -ne 'Release' -or $meta.headBranch -ne $tag) {
+              throw "Run $runId mismatch: workflow=$($meta.workflowName) branch=$($meta.headBranch) expectedTag=$tag"
+            }
+            New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
+            gh run download $runId --repo '${{ github.repository }}' -n windows-release-assets -D 'release-assets'
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download windows-release-assets from run $runId." }
+          }
           $files = Get-ChildItem -LiteralPath 'release-assets' -File | Sort-Object Name
           if ($files.Count -ne 4) {
             throw "Expected exactly 4 release assets, got $($files.Count)."
           }
-          $exists = $true
-          gh release view $TAG --repo '${{ github.repository }}' *> $null
-          if ($LASTEXITCODE -ne 0) { $exists = $false }
+          $sumPath = Join-Path 'release-assets' 'SHA256SUMS.txt'
+          if (-not (Test-Path -LiteralPath $sumPath)) {
+            throw 'Missing SHA256SUMS.txt in release-assets.'
+          }
+          foreach ($line in (Get-Content -LiteralPath $sumPath)) {
+            if ($line -match '^([0-9A-Fa-f]{64})\s+(.+)$') {
+              $expectedHash = $Matches[1].ToUpperInvariant()
+              $assetName = $Matches[2].Trim()
+              $assetPath = Join-Path 'release-assets' $assetName
+              if (-not (Test-Path -LiteralPath $assetPath)) { throw "Checksum file references missing asset: $assetName" }
+              $actualHash = (Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToUpperInvariant()
+              if ($actualHash -ne $expectedHash) {
+                throw "SHA256 mismatch for ${assetName}: expected=$expectedHash actual=$actualHash"
+              }
+            }
+          }
+          Write-Output "SHA256SUMS_VERIFIED tag=$tag"
+          gh release view $tag --repo '${{ github.repository }}' --json tagName *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          Write-Output "RELEASE_EXISTS=$exists tag=$tag"
           if (-not $exists) {
-            gh release create $TAG --repo '${{ github.repository }}' --title $TAG --generate-notes
+            gh release create $tag --repo '${{ github.repository }}' --title $tag --generate-notes
             if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
           }
           $paths = $files | ForEach-Object { $_.FullName }
-          gh release upload $TAG --repo '${{ github.repository }}' @paths --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
-          $remote = gh release view $TAG --repo '${{ github.repository }}' --json assets | ConvertFrom-Json
+          $uploaded = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            gh release upload $tag --repo '${{ github.repository }}' @paths --clobber
+            if ($LASTEXITCODE -eq 0) {
+              $uploaded = $true
+              break
+            }
+            Write-Output "Upload attempt $attempt failed; retrying in 5s..."
+            Start-Sleep -Seconds 5
+          }
+          if (-not $uploaded) { throw 'gh release upload failed after 3 attempts.' }
+          $remote = gh release view $tag --repo '${{ github.repository }}' --json assets | ConvertFrom-Json
           foreach ($f in $files) {
             $match = $remote.assets | Where-Object { $_.name -eq $f.Name }
             if (-not $match) { throw "Missing uploaded asset: $($f.Name)" }
@@ -138,4 +196,4 @@ jobs:
               throw "Asset size mismatch for $($f.Name): remote=$($match.size) local=$($f.Length)"
             }
           }
-          Write-Output "RELEASE_ASSETS_VERIFIED count=$($files.Count) tag=$TAG"
+          Write-Output "RELEASE_ASSETS_VERIFIED count=$($files.Count) tag=$tag"
