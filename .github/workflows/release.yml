@@ -66,8 +66,9 @@ jobs:
           ./scripts/verify-release-version.ps1 -Tag $tag
       - run: npm ci --prefix app --include=dev
       - name: Build Windows exe, MSI and NSIS
+        working-directory: app
         shell: pwsh
-        run: npx --prefix app tauri build --ci --bundles msi,nsis -- --locked
+        run: npm run tauri -- build --ci --bundles msi,nsis -- --locked
       - name: Optional code signing (disabled until certificate secrets are configured)
         if: false
         shell: pwsh
@@ -76,7 +77,8 @@ jobs:
         shell: pwsh
         run: |
           $ver = (Get-Content -LiteralPath 'app/package.json' -Raw | ConvertFrom-Json).version
-          $out = "dist-release/$ver"
+          $out = 'dist-release'
+          if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $exe = 'app/src-tauri/target/release/muse-multiple.exe'
           $msi = "app/src-tauri/target/release/bundle/msi/Muse-multiple_${ver}_x64_en-US.msi"
@@ -93,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release-assets
-          path: dist-release/*/*
+          path: dist-release/*
           if-no-files-found: error
 
   publish-release:

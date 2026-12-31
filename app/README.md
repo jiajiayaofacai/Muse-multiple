@@ -10,6 +10,12 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 如果账号列表为空，先检查是否误开了 scratch 测试窗口、不同版本或不同 Windows 用户；不要通过复制 Profile、清理目录或重新创建同名账号来猜测恢复。显示名相同不等于 UUID 相同。
 
+## 0.8.0 正式版本（2026-12-31）
+
+在 `v0.7.0` 基础上新增 **WebView2 内存占用按需可视化与高占用空闲一键休眠**、**冷加载慢提示与 CLI `--load-wait-secs <15..=120>`**、**全局 `Ctrl+K` 命令面板**（避让原生 WebView2 层级）、**群聊「Markdown + 缓存图片」图文目录导出**、**设置页结构化更新摘要**以及 **GitHub Actions 自动化 Verify/Release 流水线**（含版本四方一致性检查、MSI COM 只读核验、`SHA256SUMS.txt` 与上传后资产字节数复核）。
+
+正式产物通过 `.github/workflows/release.yml` 自动构建、核验并发布至 [GitHub Releases（v0.8.0）](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.8.0)：`muse-multiple.exe`、`Muse-multiple_0.8.0_x64-setup.exe`、`Muse-multiple_0.8.0_x64_en-US.msi` 与 `SHA256SUMS.txt`（未签名、未执行实机安装升级）。完整验证记录见 [v0.8.0 验证报告](../specs/verifications/v080-release-verification.md)。
+
 ## 0.7.0 正式版本（2026-12-29）
 
 在 `v0.5.0`（P0 群聊通知、图片预览/中继、OAuth 加固与保活防抖）基础上，整合 **`v0.6.0` P1**（极简侧栏额度环、一键账号体检与代理测速诊断、Rust 群聊历史持久化/搜索/导出）与 **Muse-multiple 2.0 三栏桌面工作台 UI 全面重构**（App Dock + 独立账号栏 + 悬浮画布、浅色 D / 深曜 B 双主题、`.ui-switch` 开关、可视化芯片与双栏页面布局）。`v0.6.0` 未单独发布安装包，已随 `v0.7.0` 统一交付。

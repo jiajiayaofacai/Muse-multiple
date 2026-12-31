@@ -1,10 +1,12 @@
 ---
 type: execution-plan
-status: v0.7.0-released-on-main
-context: Windows Muse workspace; current release v0.7.0 (main@472f187, PR #16); v0.5.0 P0 released via PR #15 (main@99ef5b4); v0.6.0 P1 merged into v0.7.0
+status: releasing-v0.8.0
+context: Windows Muse workspace; preparing v0.8.0 release (perf/memory metrics, slow-load hints, Ctrl+K command palette, group bundle export, structured updater, automated Release CI); previous release v0.7.0 (main@472f187, PR #16)
 ---
 
 # Muse-multiple 正式应用执行计划
+
+状态（2026-12-31）：**`v0.8.0`**（方向一与方向四，三项决策均采用方案 A）已完成本地实现、全量自动化门禁（440 Vitest / 99 站点 / 4 连接器 / 5 组 Edge E2E / 153 Rust / 3 套 WebView2 隔离探针 / 真实 Tauri IPC ACL 冒烟）与候选 Release 真实账号只读轮换探测（`#2`、`#5↔#4`、`#3` 在 `--load-wait-secs 90` 下无超时通过），正在通过 PR 合入 `main` 并打 `v0.8.0` 标签实测 GitHub Actions Release CI，详见 [v0.8.0 验证报告](verifications/v080-release-verification.md)。
 
 状态（2026-12-30）：**`v0.7.0`**（PR #16，合并提交 `main@472f187`，标签 `v0.7.0`，整合 `v0.6.0` P1 与 **Muse-multiple 2.0 三栏桌面工作台 UI 重构**）已发布到 GitHub Releases 并上传全部 4 份安装包与校验文件，详见文末第 23 节与 [v0.7.0 验证报告](verifications/v070-release-verification.md)。`v0.5.0`（P0，PR #15，`main@99ef5b4`）同步发布独立安装包；`v0.6.0`（P1）未单独发版，已并入 `v0.7.0`。下方 2026-12-27 及更早段落按历史保留。
 

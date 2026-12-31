@@ -1,34 +1,34 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-30"
-active_flow: released_v0_7_0
+updated_at: "2026-12-31"
+active_flow: releasing_v0_8_0
 active_bug_id: null
 bug_cycle:
   current_step: 5
   completed_steps: [1, 2, 3, 4]
-active_epic_id: e18
-active_story_id: e18s01
+active_epic_id: e19
+active_story_id: e19s01
 git:
-  branch: main
-  hash: 472f187
+  branch: feat/v080-perf-palette-and-release-ci
+  hash: 43d6171
   release_source_commit: 472f187
-  feature_commit: c624ec0
-  pr: "#16"
-  tag: v0.7.0
-  hash_basis: merged_release_commit
-  remote_product_head: synced-origin-main-and-v0.7.0
-  remote_verified_at: "2026-12-30"
-  remote_evidence: v0.7.0-merged-tagged-built-readonly-verified-and-github-release-assets-uploaded
-  worktree: docs-sync-branch-from-main
+  feature_commit: 43d6171
+  pr: pending
+  tag: v0.8.0
+  hash_basis: release_candidate_before_pr
+  remote_product_head: feat/v080-perf-palette-and-release-ci
+  remote_verified_at: "2026-12-31"
+  remote_evidence: v0.8.0-local-gates-native-probes-ipc-smoke-and-rotating-real-cli-passed
+  worktree: feat/v080-perf-palette-and-release-ci
   main_worktree: clean-except-ignored-local-tools
-  merge_or_publish: merged-to-main-and-tagged-v0.7.0
-  pr_ci_current_state: merged-local-gates-and-native-probes-passed
+  merge_or_publish: pending-pr-merge-and-tag-v0.8.0-release-ci
+  pr_ci_current_state: local-gates-440-vitest-153-rust-and-3-native-probes-passed
 current:
-  status: v0.7.0-released-on-main-with-github-release-assets
-  background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; no-shell-ui-tray-cdp-or-focus; redacted-report; refuses-beside-running-workspace
-  background_probe_real: 0.7.0-rotating-cli-account-3-confirmed-profile-available-98-ok; switch-4-5-cold-page-not-ready-stepA2-4-ok-99; switch-1-6-account-6-ok-100-4B-account-1-natural-401-reauthRequired-cleared-stale-quota-preserved-metadata
+  status: v0.8.0-ready-for-pr-and-automated-release-ci
+  background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; configurable-load-wait-secs-15-to-120-default-60; splits-slow_load_timeout-vs-navigation_error; no-shell-ui-tray-cdp-or-focus; redacted-report
+  background_probe_real: 0.8.0-rotating-cli-bounds-10s-exit-2; account-2-confirmed-profile-available-100-31B-ok; switch-5-4-90s-no-cold-timeout-ok-true-5-vm-disabled-98-31B-4-profile-available-99-31B-ok; account-3-confirmed-profile-available-100-31B-ok
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed
-  feature_summary: 3-pane-desktop-workbench-ui-v2-arc-light-D-obsidian-dark-B; slim-rail-64px-svg-quota-ring; dashboard-one-click-health-audit-proxy-speedtest-env-diagnostics; rust-persisted-group-history-search-markdown-export-and-optional-workdata-migration; wechat-single-stream-group-chat-with-native-drawer; group-notifications-image-relay-oauth-hardening-keepalive-quota-debounce; sidebar-add-account-and-scroll-preserve; parallel-batch-probe-and-quota-refresh; merged-probe-account-with-vm-wake; generic-avatar-placeholder-filter; probe-3path-turbopack-cooldowns-proxy-relay-musecred-scheduler-hibernated; creative-video2-image2-multiref-brief-inspirations-preprocess-cancel-failover; canvas-v2-multicanvas-dag-undo-redo-minimap-inline-edit; chrome-bookmark-sidebar-drag-and-folders; image-recovery-groupable-bubble-same-origin-blob
+  feature_summary: v080-memory-metrics-on-demand-idle-sleep-slow-load-banner-cli-load-wait-ctrl-k-command-palette-group-bundle-export-structured-updater-and-release-ci; 3-pane-desktop-workbench-ui-v2-arc-light-D-obsidian-dark-B; slim-rail-64px-svg-quota-ring; dashboard-one-click-health-audit-proxy-speedtest-env-diagnostics; rust-persisted-group-history-search-markdown-export-and-optional-workdata-migration; wechat-single-stream-group-chat-with-native-drawer
   background_queue: out-of-current-scope-by-user-choice-runtime-only-no-Windows-task-or-service
   login_migration: not-implemented-no-cookie-storage-or-profile-extraction-transfer-or-replay
   singleton_reuse: restored-live-window-only; second-launch-signals-still-running-owner; no-credential-capture-or-replay

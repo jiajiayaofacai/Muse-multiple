@@ -4,7 +4,7 @@
 - **目标版本**：`v0.8.0`
 - **基线提交**：`main@5eda547`（`v0.7.0`，PR #16 / #17，已发布 GitHub Release `v0.7.0`）
 - **拟议功能分支**：`feat/v080-perf-palette-and-release-ci`（待用户确认决策点后创建）
-- **状态**：**已确认 3 项决策全部采用方案 A，实施中**（分支 `feat/v080-perf-palette-and-release-ci`）
+- **状态**：**已按三项方案 A 完成代码实现与本地全量验证**（分支 `feat/v080-perf-palette-and-release-ci`，待 `v0.8.0` PR 合入 `main` 并通过 GitHub Actions Release CI 实测；验证记录见 `specs/verifications/v080-release-verification.md`）
 
 ---
 

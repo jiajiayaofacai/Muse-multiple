@@ -14,12 +14,13 @@
 - 当前开发环境为 Windows。其他平台的支持范围需明确后再实施，不假设已有跨平台兼容性。
 - 未经明确要求，不修改参考项目，不创建额外应用骨架，不搬运整套依赖和架构。
 
-### 当前产品状态（2026-12-29，`v0.7.0`）
+### 当前产品状态（2026-12-31，`v0.8.0`）
 
-- 本轮发布版本为 **`v0.7.0`**（基于 `v0.5.0` `main@99ef5b4` 合入 `v0.6.0` P1 与 Muse-multiple 2.0 三栏桌面工作台 UI 全面重构），完整验证与边界记录见 `specs/verifications/v070-release-verification.md`。
-- 已实现（含 `v0.5.0`–`v0.7.0`）：三栏桌面工作台 UI 2.0（`68px` App Dock + `256px`/`64px` 独立账号与群聊栏 + 全高圆角悬浮画布、浅色 D / 深曜 B 双主题、渐变按钮、`.ui-switch` 拨动开关、可视化比例/时长芯片、Bento 首页、Master-Detail 双栏页与 macOS 双栏设置页）、极简侧栏额度环、仪表盘一键体检与代理测速/环境变量诊断、Rust 按群分片群聊历史持久化/搜索/Markdown 导出及可选工作数据迁移、微信群单流群聊（含群通知、图片预览/中继、OAuth 加固）、保活防抖与历史图片只读恢复。
-- `v0.7.0` 自动化门禁：前端 `typecheck`/`lint`/`build`、**429 Vitest**（31 文件，语句 `86.8%`、分支 `80.67%`、函数 `88.08%`、行 `92.27%`）、**99 站点**、**4 连接器**、**12 Edge E2E**、Rust `fmt`/`clippy --locked`/**148 测试**、Windows WebView2 隔离探针 `native-probe` **23/23**、`native-group-room-probe` **8/8**、`native-workdata-probe` **5/5** 全部通过。
-- `v0.7.0` 真实账号只读轮换 CLI 探测（零 UI/CDP/PII）：`#3` 通过（`session=confirmed`、`profile=available`、`98%`、`31B`）；`#4↔#5` 冷加载 `stepA1`/`stepB` 返回 `page_not_ready`、`stepA2 (#4)` 通过（`99%`、`31B`）；`#1↔#6` 中 `#6` 通过（`100%`、`4B`），`#1` 自然过期（`401 reauthRequired`）正确清除旧额度并保留原资料。待人工/外部验收：`#1` 原页手动重登、历史视频惰性占位恢复策略、真实代理出口/`407`、物理双设备迁移及 MSI/NSIS 实机安装升级与代码签名。
+- 本轮发布版本为 **`v0.8.0`**（基于 `v0.7.0` `main@5eda547`，合入方向一与方向四全部方案 A 能力），完整验证与边界记录见 `specs/verifications/v080-release-verification.md`。
+- 本版新增（`v0.8.0`）：WebView2 按需只读内存采样（`memory.rs`，`#![forbid(unsafe_code)]`、零新增依赖）与仪表盘高占用空闲一键休眠建议、`Tab.loadStartedAt` 冷加载慢提示（`15s`/`45s`）与 CLI `--load-wait-secs <15..=120>`、全局 `Ctrl+K` 命令面板（打开前 `layout.setVisible(false)` 避让原生 WebView2）、群聊「Markdown + 缓存图片」图文目录导出（`group_history_export_bundle` / `group_history_open_export`）、结构化更新摘要（`renderUpdateDetails()` 局部更新不清空表单），以及 `.github/workflows/verify.yml` 补全与 `.github/workflows/release.yml` 自动发版核验流水线。
+- `v0.8.0` 自动化门禁：前端 `typecheck`/`lint`/`build`、**440 Vitest**（32 文件，语句 `86.01%`、分支 `80.03%`、函数 `87.6%`、行 `91.3%`）、**99 站点**、**4 连接器**、**5 组 Edge E2E**（`studio-composer`、`settings-menu`、`ui-theme`、`ui-routes`、`command-palette`，零控制台错误）、Rust `fmt`/`clippy --locked`/**153 测试**、Windows WebView2 隔离探针 `native-probe` **23/23**、`native-group-room-probe` **8/8**、`native-workdata-probe` **5/5** 以及真实 Tauri IPC ACL 冒烟（3 个新命令全部放行）均已通过。
+- `v0.8.0` 候选 Release 真实账号只读轮换 CLI 探测（零 UI/CDP/PII）：`--load-wait-secs 10` 越界拒绝（退出码 `2`）；`#2` 通过（`36s`、`100%`、`31B`）；`#5↔#4` 三步无冷加载超时（`ok=true`，较 `v0.7.0` 固定 `45s` 超时显著改善，`#5` `vm=DISABLED`/`profile=missing`/`98%`/`31B`，`#4` `profile=available`/`99%`/`31B`）；`#3` 通过（`29s`、`100%`、`31B`）。
+- 待人工/外部验收：真实多账号内存条与休眠保留登录态、真实 Muse 页面下 `Ctrl+K` 不遮挡、真实带图群聊图文目录导出、`#1` 原页手动重登、历史视频惰性占位恢复策略、真实代理出口/`407`、物理双设备迁移及 MSI/NSIS 实机安装升级与代码签名。
 - 队列最多 20 项、未来 30 天；授权绑定账号 UUID、完整内容、规格与时间，领取及审计同事务。定时器比本次预期触发晚超过 60 秒时标 missed 并清除批准；准时的已知 busy 重试保留授权。未知结果绝不重发。
 - 代理只在新视图创建时绑定，失效 fail-closed；隧道成功不证明最终出口。协作 dispatched 不等于服务端成功；原任务恢复只读、不重发（历史视频因惰性占位在零点击红线下维持 fail-closed）。
 - 工作数据迁移只含所选组织信息、收藏和协作组，不含 Profile、Cookie/token 或登录存储。`.musecred` 导出强制 `PBKDF2 + AES-256-GCM`。配对撤销只阻止本机后续导入，不能撤回已解密数据或注销服务端会话。
