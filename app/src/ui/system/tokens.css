@@ -89,7 +89,7 @@
 }
 
 .workspace-shell[data-theme="dark"],
-:root:has(.workspace-shell[data-theme="dark"]) :is(.workspace-dialog, .device-transfer-confirm) {
+:root:has(.workspace-shell[data-theme="dark"]) :is(.workspace-dialog, .device-transfer-confirm, .command-palette) {
   color-scheme: dark;
 
   /* Dark Theme (Scheme B — Obsidian) */

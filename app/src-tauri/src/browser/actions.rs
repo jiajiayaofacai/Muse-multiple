@@ -586,6 +586,7 @@ fn create_tab(app: &AppHandle, account: &str, input: &str) -> Result<(), AppErro
             let index = r.tab(account, &id)?;
             r.snapshot.tabs[index].purpose = "normal";
             r.snapshot.tabs[index].load_state = LoadState::Loading;
+            r.snapshot.tabs[index].load_started_at = Some(registry::now());
             r.opened.insert(account.into());
             r.select(account, Some(id.clone()));
         }
@@ -777,6 +778,7 @@ fn open_tab(
             title: String::new(),
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,
+            load_started_at: Some(registry::now()),
             can_go_back: false,
             can_go_forward: false,
         });
@@ -798,6 +800,11 @@ fn open_tab(
 fn loading(app: &AppHandle, account: &str, tab: &str, state: LoadState) -> Result<(), AppError> {
     let mut r = registry::lock(app)?;
     let index = r.tab(account, tab)?;
+    r.snapshot.tabs[index].load_started_at = if matches!(state, LoadState::Loading) {
+        Some(registry::now())
+    } else {
+        None
+    };
     r.snapshot.tabs[index].load_state = state;
     Ok(())
 }

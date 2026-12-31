@@ -89,12 +89,12 @@ test('settings update and proxy form, and account-scoped dropdown', async t => {
   await expect.poll(() => rowA.locator('img').evaluate(img => img.naturalWidth)).toBe(1);
   await expect(rowB).not.toContainText(/37%|本地名称|测试昵称/);
   await expect(page.locator('.overview-table')).toContainText('37%');
-  await expect(page.locator('dialog')).not.toHaveAttribute('open', '');
+  await expect(page.locator('dialog.workspace-dialog')).not.toHaveAttribute('open', '');
   const gear = page.getByRole('button', { name: 'B 的账号操作' });
   await gear.click();
   const menu = page.getByRole('menu', { name: 'B 的账号操作' });
   await expect(menu).toBeVisible();
-  await expect(page.locator('dialog')).not.toHaveAttribute('open', '');
+  await expect(page.locator('dialog.workspace-dialog')).not.toHaveAttribute('open', '');
   assert.equal(await gear.locator('svg').evaluate(node => getComputedStyle(node).width), '14px');
   await page.keyboard.press('Escape');
   await expect(gear).toBeFocused();

@@ -61,6 +61,17 @@ export interface GroupRoomAttachmentInput {
 export type GroupRoomSendStatus = 'dispatched' | 'busy_or_modal' | 'draft_exists' | 'attachment_rejected' | 'not_ready' | 'reauth_required' | 'unknown';
 export interface GroupRoomSendResult { accountId: string; tabId: string; status: GroupRoomSendStatus; message: string }
 export type GroupRoomInteractiveCard = 'approval' | 'security' | 'connector';
+export interface GroupHistoryExportImageDto {
+  slot: string;
+  dataUrl: string;
+}
+export interface GroupHistoryExportBundleResultDto {
+  folderName: string;
+  markdownFile: string;
+  imageCount: number;
+  skippedImageCount: number;
+  totalBytes: number;
+}
 export interface GroupRoomObserveTarget { accountId: string; tabId: string }
 export interface GroupRoomObserveResult {
   accountId: string;

@@ -73,6 +73,8 @@ pub struct Tab {
     pub title: String,
     pub display_url: String,
     pub load_state: LoadState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_started_at: Option<u64>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
 }

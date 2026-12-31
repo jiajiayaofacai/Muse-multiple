@@ -1,5 +1,6 @@
 import type {
   CollaborationGroup,
+  GroupHistoryExportImageDto,
   GroupHistoryMessageDto,
   GroupRoomAttachmentInput,
   GroupRoomInteractiveCard,
@@ -297,6 +298,47 @@ export function formatGroupHistoryMarkdown(
   return lines.join('\n');
 }
 
+export function buildGroupHistoryBundleExport(
+  groupName: string,
+  list: readonly WeChatMessage[],
+  accounts: readonly AccountDto[] = [],
+): { markdown: string; images: GroupHistoryExportImageDto[] } {
+  const images: GroupHistoryExportImageDto[] = [];
+  const lines: string[] = [
+    `# 群聊记录：${groupName}`,
+    '',
+    `> 导出时间：${new Date().toISOString()} · 消息数：${list.length}（不含 Cookie、令牌、密码或本机路径）`,
+    '',
+  ];
+  for (const msg of list) {
+    const ts = msg.createdAt ? new Date(msg.createdAt).toLocaleString('zh-CN', { hour12: false }) : '';
+    if (msg.kind === 'notice') {
+      lines.push(`*${ts ? `[${ts}] ` : ''}${msg.text}*`, '');
+      continue;
+    }
+    const acc = msg.accountId ? accounts.find(a => a.id === msg.accountId) : undefined;
+    const speaker = msg.kind === 'user'
+      ? '我'
+      : msg.authorName || (acc ? memberDisplayParts(acc).primary : '已移除成员');
+    const extras: string[] = [];
+    if (msg.mediaCount) extras.push(`附件 ×${msg.mediaCount}`);
+    if (msg.interactiveCard) extras.push(`原生卡片:${msg.interactiveCard}`);
+    const header = `### ${speaker}${ts ? ` (${ts})` : ''}${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
+    lines.push(header, '', msg.text || '（无正文）', '');
+    for (const preview of msg.mediaPreviews ?? []) {
+      if (images.length >= 64) {
+        lines.push('（超出单次导出 64 张图片上限，其余图片未写入）', '');
+        break;
+      }
+      if (!preview.startsWith('data:image/')) continue;
+      const slot = `[[MUSE_EXPORT_IMG_${images.length + 1}]]`;
+      images.push({ slot, dataUrl: preview });
+      lines.push(slot, '');
+    }
+  }
+  return { markdown: lines.join('\n'), images };
+}
+
 function toHistoryDto(msg: WeChatMessage): GroupHistoryMessageDto {
   return {
     id: msg.id,
@@ -373,6 +415,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
   let lightbox: { src: string; accountId?: string } | null = null;
   let sending = false;
   let dispatchNotice = '';
+  let lastExportFolder: string | null = null;
   let mentionQuery: MentionQuery | null = null;
   let mentionActiveIdx = 0;
   let messages: WeChatMessage[] = [];
@@ -582,6 +625,9 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     }
     if (dispatchNotice) {
       parts.push(`<span class="group-dispatch-note">${esc(dispatchNotice)}</span>`);
+    }
+    if (lastExportFolder && typeof bridge.openGroupHistoryExport === 'function') {
+      parts.push(`<button type="button" class="text-button group-open-export-btn" data-room-action="open-export">打开位置</button>`);
     }
     bar.innerHTML = parts.join('');
     bar.hidden = parts.length === 0;
@@ -894,6 +940,26 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     if (count) count.textContent = activeFilter ? `匹配 ${filtered.length}/${messages.length}` : `${messages.length} 条记录`;
     const exportBtn = bar.querySelector<HTMLButtonElement>('[data-room-action="export-markdown"]');
     if (exportBtn) exportBtn.disabled = messages.length === 0;
+    const bundleBtn = bar.querySelector<HTMLButtonElement>('[data-room-action="export-markdown-bundle"]');
+    if (bundleBtn) bundleBtn.disabled = messages.length === 0 || typeof bridge.exportGroupHistoryBundle !== 'function';
+  }
+
+  async function exportHistoryBundle(): Promise<void> {
+    if (!group || !messages.length || typeof bridge.exportGroupHistoryBundle !== 'function') return;
+    const list = searchQuery.trim() || memberFilter
+      ? filterGroupMessages(messages, searchQuery, memberFilter)
+      : messages;
+    const { markdown, images } = buildGroupHistoryBundleExport(group.name, list, snapshot?.accounts ?? []);
+    try {
+      const result = await bridge.exportGroupHistoryBundle(group.name, markdown, images);
+      lastExportFolder = result.folderName;
+      dispatchNotice = `已导出图文目录「${result.folderName}」：${result.imageCount} 张图片${result.skippedImageCount ? `（跳过 ${result.skippedImageCount} 张）` : ''}。`;
+    } catch (error) {
+      lastExportFolder = null;
+      const safe = error && typeof error === 'object' && 'safeMessage' in error ? String((error as { safeMessage: unknown }).safeMessage) : '导出图文目录失败。';
+      dispatchNotice = safe;
+    }
+    renderDispatchBar();
   }
 
   function exportHistoryMarkdown(): void {
@@ -1098,6 +1164,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
               <select data-group-member-filter aria-label="按成员筛选"><option value="">全部成员</option></select>
               <span class="group-history-count">0 条记录</span>
               <button type="button" class="secondary group-compact-btn" data-room-action="export-markdown">导出 Markdown</button>
+              <button type="button" class="secondary group-compact-btn" data-room-action="export-markdown-bundle">导出图文目录</button>
             </div>
             <div class="wechat-timeline" role="log" aria-live="polite"></div>
             <footer class="group-composer"></footer>
@@ -1382,6 +1449,14 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     if (action === 'save-lightbox') { saveLightboxImage(); return; }
     if (action === 'close-lightbox') { lightbox = null; renderLightbox(); return; }
     if (action === 'export-markdown') { exportHistoryMarkdown(); return; }
+    if (action === 'export-markdown-bundle') { void exportHistoryBundle(); return; }
+    if (action === 'open-export' && lastExportFolder && typeof bridge.openGroupHistoryExport === 'function') {
+      void bridge.openGroupHistoryExport(lastExportFolder).catch(() => {
+        dispatchNotice = '无法打开导出目录，请在系统下载文件夹中查看。';
+        renderDispatchBar();
+      });
+      return;
+    }
     if (action === 'clear-history') {
       messages = [];
       pendingDispatches.clear();

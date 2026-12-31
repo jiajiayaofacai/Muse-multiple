@@ -1,11 +1,11 @@
 import type { CollaborationGroup } from '../../contracts/feature-expansion';
-import type { SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
+import type { MemoryMetricsSnapshotDto, SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, quotaRingSpec, videoCooldownActive } from '../features/workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, quotaRingSpec, slowLoadBannerState, videoCooldownActive } from '../features/workspace-state';
 import { createProbeScheduler } from '../features/probe-scheduler';
-import { buildAccountHealthAudit, type AccountHealthAuditReport } from '../features/account-audit';
-import { accountAvatarWithRing, dashboardPage, homePage, settingsPage } from '../features/pages';
+import { buildAccountHealthAudit, HIGH_MEMORY_IDLE_MIB, type AccountHealthAuditReport } from '../features/account-audit';
+import { accountAvatarWithRing, dashboardPage, homePage, renderUpdateDetails, settingsPage } from '../features/pages';
 import { parseProxyEndpoint } from '../features/proxy-settings';
 import { createCreativeWorkbench } from '../features/creative-controller';
 import { createVideoCanvas } from '../features/video-canvas';
@@ -13,7 +13,8 @@ import { createGroupCollaborationPage } from '../features/group-collaboration';
 import { createGroupRoomPage, type GroupRoomNoticeEvent } from '../features/group-room';
 import { createProxyPoolPage } from '../features/proxy-pool-page';
 import { accountRequestNotice, accountTabStrip, browserEmptyState } from '../features/browser-content';
-import { checkLatestRelease } from '../features/update';
+import { checkLatestReleaseInfo, type ReleaseCheckResult } from '../features/update';
+import { buildCommandPaletteItems, createCommandPalette } from './command-palette';
 import { createAccountOrganizer } from '../features/account-organizer';
 import { createTaskHistoryPage } from '../features/task-history';
 import { createCreativeLibrary } from '../features/creative-library';
@@ -93,7 +94,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let editNameDirty = false;
   let probeFeedbackId: string | null = null;
   let updateStatus = '等待检查';
+  let updateInfo: ReleaseCheckResult | null = null;
   let checkingUpdates = false;
+  let slowLoadTimer: number | null = null;
+  let lastSlowBannerVisible = false;
   let lastCreativeRoute: CreativeRoute = 'creative-image';
   let lastToolsRoute: ToolsRoute = 'account-organizer';
   let hibernatedExpanded = false;
@@ -108,6 +112,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let dashboardQuotaRefresh: { mode: 'probe' | 'quota'; completed: number; total: number; failed: number; done: boolean } | null = null;
   let dashboardAuditReport: AccountHealthAuditReport | null = null;
   let dashboardAuditRunning = false;
+  let dashboardMemoryMetrics: MemoryMetricsSnapshotDto | null = null;
+  let dashboardMemoryLoading = false;
   let quickThemeOverride: 'light' | 'dark' | null = null;
 
   root.innerHTML = `<div class="workspace-shell${sidebarCompact ? ' compact' : ''}">
@@ -142,6 +148,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         <div class="tabbar"><div class="tabs" aria-label="网页标签"></div><button class="icon-button new-tab" data-action="new-tab" aria-label="新建标签" title="新建标签">${icon('plus')}</button><button class="text-button close-all-tabs" data-action="close-all-tabs" title="关闭当前账号全部标签">关闭全部</button></div>
         <div class="browser-toolbar"><button class="icon-button" data-action="back" aria-label="返回" title="返回">${icon('back')}</button><button class="icon-button" data-action="forward" aria-label="前进" title="前进">${icon('forward')}</button><button class="icon-button" data-action="reload" aria-label="刷新" title="刷新">${icon('reload')}</button><button class="icon-button" data-action="stop" aria-label="停止加载" title="停止加载">${icon('stop')}</button>
           <form class="address-form"><span>${icon('globe')}</span><input name="address" aria-label="网页地址" placeholder="输入 http:// 或 https:// 地址" autocomplete="off" spellcheck="false"><button type="submit" aria-label="前往地址">${icon('forward')}</button></form><span class="load-status" aria-live="polite"></span></div>
+        <div class="slow-load-banner" hidden role="status" aria-live="polite"></div>
         <div class="account-notice connection-banner" role="status" aria-live="polite" hidden></div>
         <div class="native-slot" data-testid="native-slot"><div class="slot-placeholder"></div></div>
       </section>
@@ -238,6 +245,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   const browser = find('.browser-view');
   const slot = find('.native-slot');
   const placeholder = find('.slot-placeholder');
+  const slowLoadBanner = find('.slow-load-banner');
   const accountNotice = find('.account-notice');
   const tabs = find('.tabs');
   const address = find<HTMLInputElement>('.address-form input');
@@ -341,8 +349,141 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     } catch { /* Sidebar group list stays empty if unavailable. */ }
   }
 
+  function currentResolvedTheme(): 'light' | 'dark' {
+    const preferences = snapshot?.settings;
+    const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+    return quickThemeOverride ?? (preferences?.theme === 'system' || !preferences ? (prefersDark ? 'dark' : 'light') : preferences.theme);
+  }
+
+  function highMemoryIdleAccountIds(): string[] {
+    if (!dashboardMemoryMetrics?.available) return [];
+    return dashboardMemoryMetrics.accounts
+      .filter(metric => {
+        if (metric.isActive) return false;
+        const account = snapshot?.accounts.find(a => a.id === metric.accountId);
+        return Boolean(account && !account.hibernated && Math.max(metric.privateMiB, metric.workingSetMiB) >= HIGH_MEMORY_IDLE_MIB);
+      })
+      .map(metric => metric.accountId);
+  }
+
+  async function refreshMemoryMetrics(): Promise<void> {
+    if (!ready || dashboardMemoryLoading || typeof bridge.memoryMetrics !== 'function') return;
+    dashboardMemoryLoading = true;
+    if (route === 'dashboard') render();
+    try {
+      dashboardMemoryMetrics = await bridge.memoryMetrics();
+    } catch {
+      dashboardMemoryMetrics = {
+        sampledAt: Date.now(),
+        available: false,
+        totalProcessCount: 0,
+        totalPrivateMiB: 0,
+        totalWorkingSetMiB: 0,
+        accounts: [],
+        safeMessage: '内存采样暂不可用，不影响工作台正常使用。',
+      };
+    } finally {
+      dashboardMemoryLoading = false;
+      if (!disposed && route === 'dashboard') render();
+    }
+  }
+
+  async function sleepHighMemoryIdleAccounts(): Promise<void> {
+    const ids = highMemoryIdleAccountIds();
+    if (!ids.length) return;
+    if (!window.confirm(`休眠 ${ids.length} 个高占用空闲账号？仅释放网页进程资源，保留登录资料。`)) return;
+    for (const accountId of ids) {
+      await perform({ type: 'sleepAccount', accountId, automatic: false });
+    }
+    if (!disposed && route === 'dashboard') {
+      await refreshMemoryMetrics();
+    }
+  }
+
+  const commandPalette = createCommandPalette({
+    parent: root,
+    canOpen: () => !disposed && !busy && !dialog.open && !openingDialog,
+    beforeOpen: async () => {
+      await layout.setMultiSlots(null);
+      await layout.setVisible(false);
+    },
+    afterClose: () => { syncLayout(); },
+    getItems: () => buildCommandPaletteItems({
+      snapshot,
+      groups: groupsCache,
+      ready,
+      sidebarCompact,
+      consoleOpen,
+      hasHighMemoryIdle: highMemoryIdleAccountIds().length > 0,
+      resolvedTheme: currentResolvedTheme(),
+    }),
+    async onExecute(id) {
+      if (id.startsWith('account:')) {
+        await selectAccount(id.slice('account:'.length));
+        return;
+      }
+      if (id.startsWith('group:')) {
+        const gid = id.slice('group:'.length);
+        selectedGroupId = gid;
+        groupUnread.delete(gid);
+        requestNotificationPermissionOnce();
+        route = 'group-room';
+        await layout.setMultiSlots(null);
+        await layout.setVisible(false);
+        render();
+        return;
+      }
+      if (id.startsWith('page:')) {
+        const target = id.slice('page:'.length) as Route;
+        if (CREATIVE_ROUTES.has(target)) lastCreativeRoute = target as CreativeRoute;
+        if (TOOLS_ROUTES.has(target)) lastToolsRoute = target as ToolsRoute;
+        await navigatePage(target);
+        return;
+      }
+      if (id === 'action:toggle-theme') {
+        const nextTheme = currentResolvedTheme() === 'light' ? 'dark' : 'light';
+        quickThemeOverride = nextTheme;
+        render();
+        if (ready && snapshot) {
+          const { customDownloadFolder: _ignored, ...restSettings } = snapshot.settings;
+          const ok = await perform({ type: 'updateSettings', settings: { ...restSettings, theme: nextTheme } });
+          if (ok) quickThemeOverride = null;
+        }
+      } else if (id === 'action:toggle-sidebar') {
+        sidebarCompact = !shell.classList.contains('compact');
+        shell.classList.toggle('compact', sidebarCompact);
+        saveSidebarCompact(sidebarCompact);
+        renderSidebar();
+        syncLayout();
+        layout.schedule();
+      } else if (id === 'action:toggle-console') {
+        find<HTMLButtonElement>('.app-dock [data-action="console"]').click();
+      } else if (id === 'action:run-account-audit') {
+        if (route !== 'dashboard') await navigatePage('dashboard');
+        page.querySelector<HTMLButtonElement>('[data-action="run-account-audit"]')?.click();
+      } else if (id === 'action:batch-probe-accounts') {
+        if (route !== 'dashboard') await navigatePage('dashboard');
+        page.querySelector<HTMLButtonElement>('[data-action="batch-probe-accounts"]')?.click();
+      } else if (id === 'action:refresh-all-quotas') {
+        if (route !== 'dashboard') await navigatePage('dashboard');
+        page.querySelector<HTMLButtonElement>('[data-action="refresh-all-quotas"]')?.click();
+      } else if (id === 'action:refresh-memory-metrics') {
+        if (route !== 'dashboard') await navigatePage('dashboard');
+        await refreshMemoryMetrics();
+      } else if (id === 'action:sleep-high-memory-accounts') {
+        await sleepHighMemoryIdleAccounts();
+      } else if (id === 'action:add-account') {
+        await openDialog('account');
+      } else if (id === 'action:create-group') {
+        await openDialog('create-group');
+      } else if (id === 'action:create-group-room') {
+        await openDialog('group-room-edit');
+      }
+    },
+  });
+
   function syncLayout(): void {
-    const blockedByDialog = dialog.open || openingDialog;
+    const blockedByDialog = dialog.open || openingDialog || commandPalette.isOpen();
     if (ready && route === 'group-room' && selectedGroupId) {
       void layout.setActiveGroupId(selectedGroupId).catch(showLayoutError);
       if (!blockedByDialog && groupRoom.getSlots().length > 0) {
@@ -714,6 +855,39 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     refreshFolderMenu();
   }
 
+  function renderSlowLoadBanner(): void {
+    const state = route === 'account' ? slowLoadBannerState(currentTab()) : null;
+    const visible = Boolean(state);
+    if (!state) {
+      slowLoadBanner.hidden = true;
+      slowLoadBanner.replaceChildren();
+    } else {
+      const actions = state.showActions
+        ? `<div class="slow-load-actions"><button type="button" class="secondary" data-action="reload">重新加载</button><button type="button" class="secondary" data-action="proxy-pools">检查代理</button></div>`
+        : '';
+      slowLoadBanner.className = `slow-load-banner stage-${state.stage}`;
+      slowLoadBanner.innerHTML = `<span>${esc(state.message)}</span>${actions}`;
+      slowLoadBanner.hidden = false;
+    }
+    if (visible !== lastSlowBannerVisible) {
+      lastSlowBannerVisible = visible;
+      syncLayout();
+    }
+  }
+
+  function syncSlowLoadTimer(): void {
+    const shouldTick = !disposed && route === 'account' && currentTab()?.loadState === 'loading';
+    if (shouldTick && slowLoadTimer === null) {
+      slowLoadTimer = window.setInterval(() => {
+        if (disposed) return;
+        renderSlowLoadBanner();
+      }, 1000);
+    } else if (!shouldTick && slowLoadTimer !== null) {
+      window.clearInterval(slowLoadTimer);
+      slowLoadTimer = null;
+    }
+  }
+
   function renderBrowser(): void {
     const accountTabs = snapshot?.tabs.filter(tab => tab.accountId === selectedAccountId) ?? [];
     const active = currentTab();
@@ -734,6 +908,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     find<HTMLButtonElement>('[data-action="stop"]').disabled = !ready || active?.loadState !== 'loading';
     find<HTMLButtonElement>('[data-action="new-tab"]').disabled = !ready || !selectedAccountId;
     find('.load-status').textContent = active ? ({ loading: '加载中', ready: '页面就绪', error: '加载失败' })[active.loadState] : '无网页';
+    renderSlowLoadBanner();
+    syncSlowLoadTimer();
     placeholder.hidden = !!active && snapshot?.activeAccountId === selectedAccountId;
     if (!placeholder.hidden) placeholder.innerHTML = browserEmptyState(accountTabs.length > 0, ready);
   }
@@ -757,8 +933,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (route !== 'local-queue') localQueuePage.hide();
     renderSidebar();
     const preferences = snapshot?.settings;
-    const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-    const resolvedTheme = quickThemeOverride ?? (preferences?.theme === 'system' || !preferences ? (prefersDark ? 'dark' : 'light') : preferences.theme);
+    const resolvedTheme = currentResolvedTheme();
     shell.dataset.theme = resolvedTheme;
     shell.style.colorScheme = resolvedTheme;
     const lightBtn = find<HTMLButtonElement>('[data-action="switch-theme-light"]');
@@ -808,9 +983,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       } else if (route === 'local-queue') {
         if (page.firstElementChild !== localQueuePage.element) void localQueuePage.show().catch(showError);
       } else if (route === 'home') page.innerHTML = homePage(snapshot, ready);
-      else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready, dashboardQuotaRefresh, dashboardAuditReport, dashboardAuditRunning);
+      else if (route === 'dashboard') page.innerHTML = dashboardPage(snapshot, ready, dashboardQuotaRefresh, dashboardAuditReport, dashboardAuditRunning, dashboardMemoryMetrics, dashboardMemoryLoading);
       else if (route === 'settings') {
-        page.innerHTML = settingsPage(snapshot, updateStatus, quickThemeOverride);
+        page.innerHTML = settingsPage(snapshot, updateStatus, quickThemeOverride, updateInfo);
         page.querySelector('.update-status')?.setAttribute('id', 'update-status');
         const check = page.querySelector<HTMLButtonElement>('[data-action="check-updates"]');
         if (check) check.disabled = !snapshot || checkingUpdates;
@@ -855,14 +1030,18 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (statusNode) statusNode.textContent = updateStatus;
     updateButton()?.setAttribute('disabled', '');
     try {
-      updateStatus = await checkLatestRelease();
+      updateInfo = await checkLatestReleaseInfo();
+      updateStatus = updateInfo.summary;
     } catch {
+      updateInfo = null;
       updateStatus = '检查更新失败，请稍后重试。';
     } finally {
       checkingUpdates = false;
       if (!disposed) {
         const statusNode = updateStatusNode();
         if (statusNode) statusNode.textContent = updateStatus;
+        const detailsNode = page.querySelector<HTMLElement>('#update-details');
+        if (detailsNode) detailsNode.innerHTML = renderUpdateDetails(updateInfo);
         updateButton()?.removeAttribute('disabled');
       }
     }
@@ -1162,10 +1341,26 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (action === 'audit-open-account' && button.dataset.id) {
       return selectAccount(button.dataset.id);
     }
+    if (action === 'audit-sleep-account' && button.dataset.id) {
+      const account = snapshot?.accounts.find(item => item.id === button.dataset.id);
+      if (!account || !window.confirm(`休眠账号「${accountLabel(account)}」以释放内存？仅关闭网页视图，保留登录资料。`)) return;
+      await perform({ type: 'sleepAccount', accountId: account.id, automatic: false });
+      dashboardAuditReport = buildAccountHealthAudit(snapshot, null, null, [], Date.now(), dashboardMemoryMetrics);
+      render();
+      return;
+    }
+    if (action === 'refresh-memory-metrics') {
+      await refreshMemoryMetrics();
+      return;
+    }
+    if (action === 'sleep-high-memory-accounts') {
+      await sleepHighMemoryIdleAccounts();
+      return;
+    }
     if (action === 'audit-probe-account' && button.dataset.id && button.dataset.tabId) {
       await runFullAccountProbe(button.dataset.id, button.dataset.tabId);
       if (dashboardAuditReport) {
-        dashboardAuditReport = buildAccountHealthAudit(snapshot, null, null, []);
+        dashboardAuditReport = buildAccountHealthAudit(snapshot, null, null, [], Date.now(), dashboardMemoryMetrics);
         render();
       }
       return;
@@ -1175,8 +1370,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       dashboardAuditRunning = true;
       render();
       try {
-        const proxySnap = typeof bridge.proxyPools === 'function' ? await bridge.proxyPools().catch(() => null) : null;
-        const envDiag = typeof bridge.proxyEnvDiagnostics === 'function' ? await bridge.proxyEnvDiagnostics().catch(() => null) : null;
+        const [proxySnap, envDiag, memorySnap] = await Promise.all([
+          typeof bridge.proxyPools === 'function' ? bridge.proxyPools().catch(() => null) : Promise.resolve(null),
+          typeof bridge.proxyEnvDiagnostics === 'function' ? bridge.proxyEnvDiagnostics().catch(() => null) : Promise.resolve(null),
+          typeof bridge.memoryMetrics === 'function' ? bridge.memoryMetrics().catch(() => null) : Promise.resolve(null),
+        ]);
+        if (memorySnap) dashboardMemoryMetrics = memorySnap;
         const boundNodeIds = new Set(
           (proxySnap?.routes ?? [])
             .map(route => route.selectedNodeId)
@@ -1189,7 +1388,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         const speedResults = nodesToTest.length && typeof bridge.testProxyNodes === 'function'
           ? await bridge.testProxyNodes(nodesToTest).catch(() => [])
           : [];
-        dashboardAuditReport = buildAccountHealthAudit(snapshot, proxySnap, envDiag, speedResults);
+        dashboardAuditReport = buildAccountHealthAudit(snapshot, proxySnap, envDiag, speedResults, Date.now(), dashboardMemoryMetrics);
       } finally {
         dashboardAuditRunning = false;
         if (!disposed) render();
@@ -1755,18 +1954,8 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   };
   const globalKeyHandler = (event: KeyboardEvent) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-      if (!snapshot?.accounts.length) return;
       event.preventDefault();
-      if (sidebarCompact) {
-        sidebarCompact = false;
-        shell.classList.remove('compact');
-        saveSidebarCompact(false);
-        renderSidebar();
-        syncLayout();
-      }
-      const searchEl = sidebar.querySelector<HTMLInputElement>('.account-search');
-      searchEl?.focus();
-      searchEl?.select();
+      void commandPalette.toggle();
     }
   };
   sidebar.addEventListener('contextmenu', folderContextHandler);
@@ -1806,6 +1995,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       window.clearInterval(bgGroupTimer);
       bgGroupTimer = null;
     }
+    if (slowLoadTimer !== null) {
+      window.clearInterval(slowLoadTimer);
+      slowLoadTimer = null;
+    }
+    commandPalette.dispose();
     root.removeEventListener('error', avatarErrorHandler, true);
     root.removeEventListener('click', clickHandler);
     root.removeEventListener('submit', submitHandler);

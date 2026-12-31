@@ -32,6 +32,7 @@ fn fixture() -> (Registry, Pending) {
         title: String::new(),
         display_url: "https://muse.ai".into(),
         load_state: LoadState::Ready,
+        load_started_at: None,
         can_go_back: false,
         can_go_forward: false,
     });

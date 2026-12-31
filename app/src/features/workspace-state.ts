@@ -278,6 +278,42 @@ export function isMuseTab(tab: TabDto | null | undefined): boolean {
 export function isReadyMuseTab(tab: TabDto | null | undefined): boolean {
   return tab?.loadState === 'ready' && isMuseTab(tab);
 }
+
+export const SLOW_LOAD_WARN_MS = 15_000;
+export const SLOW_LOAD_STALLED_MS = 45_000;
+
+export interface SlowLoadBannerState {
+  stage: 'slow' | 'stalled';
+  elapsedSec: number;
+  message: string;
+  showActions: boolean;
+}
+
+export function slowLoadBannerState(
+  tab: TabDto | null | undefined,
+  nowMs = Date.now(),
+): SlowLoadBannerState | null {
+  if (!tab || tab.loadState !== 'loading' || typeof tab.loadStartedAt !== 'number' || !Number.isFinite(tab.loadStartedAt)) {
+    return null;
+  }
+  const elapsedMs = Math.max(0, nowMs - tab.loadStartedAt);
+  if (elapsedMs < SLOW_LOAD_WARN_MS) return null;
+  const elapsedSec = Math.floor(elapsedMs / 1000);
+  if (elapsedMs >= SLOW_LOAD_STALLED_MS) {
+    return {
+      stage: 'stalled',
+      elapsedSec,
+      message: `页面冷加载耗时较长（已等待 ${elapsedSec}s），可能受网络或代理影响，不代表账号掉线。`,
+      showActions: true,
+    };
+  }
+  return {
+    stage: 'slow',
+    elapsedSec,
+    message: `页面仍在冷加载（已等待 ${elapsedSec}s），可能受网络或代理影响，不代表账号掉线。`,
+    showActions: false,
+  };
+}
 export type QuotaRefreshTarget = { accountId: string; tabId: string };
 
 export function quotaRefreshTargets(snapshot: WorkspaceSnapshot | null): QuotaRefreshTarget[] {

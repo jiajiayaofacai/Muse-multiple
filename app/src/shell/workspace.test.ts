@@ -115,7 +115,18 @@ vi.mock('../bridge/layout', () => ({
     dispose = vi.fn();
   },
 }));
-vi.mock('../features/update', () => ({ checkLatestRelease: runtime.checkLatestRelease }));
+vi.mock('../features/update', () => ({
+  checkLatestRelease: runtime.checkLatestRelease,
+  checkLatestReleaseInfo: async () => ({
+    status: 'up-to-date',
+    currentVersion: '0.7.0',
+    latestTag: 'v0.7.0',
+    publishedAt: '2026-12-29T00:00:00Z',
+    highlights: [],
+    hasChecksums: true,
+    summary: await runtime.checkLatestRelease(),
+  }),
+}));
 
 import { mountWorkspace } from './workspace';
 
@@ -384,10 +395,12 @@ describe('工作台操作与输入校验', () => {
 
   it('dispose 后忽略快照事件并释放挂载节点', async () => {
     const dispose = await mount(true);
-    const content = root.innerHTML;
+    expect(root.querySelector('.command-palette')).not.toBeNull();
     dispose();
+    expect(root.querySelector('.command-palette')).toBeNull();
+    const afterDispose = root.innerHTML;
     runtime.receive?.({ ...runtime.snapshot!, revision: 99 });
-    expect(root.innerHTML).toBe(content);
+    expect(root.innerHTML).toBe(afterDispose);
   });
 });
 describe('工作台活动标签与账号菜单', () => {
@@ -1218,12 +1231,14 @@ describe('累计本机功能导航', () => {
     expect(root.querySelector('.hub-tabs-bar [data-action="creative-library"]')?.classList.contains('active')).toBe(true);
   });
 
-  it('有账号时 Ctrl+K 自动展开侧栏并聚焦搜索框', async () => {
+  it('Ctrl+K 打开全局命令面板并聚焦搜索框', async () => {
     await mount(true);
     click(root, '.sidebar [data-action="collapse-sidebar"]');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
-    expect(root.querySelector('.workspace-shell')?.classList.contains('compact')).toBe(false);
-    expect(document.activeElement).toBe(root.querySelector('.account-search'));
+    await settle();
+    const palette = root.querySelector('.command-palette');
+    expect(palette?.hasAttribute('open')).toBe(true);
+    expect(document.activeElement).toBe(palette?.querySelector('.command-palette-input'));
   });
 
   it('侧栏支持 Chrome 书签式新建、折叠、重命名、排序、移组、解散分组与失败回滚', async () => {
@@ -1634,5 +1649,50 @@ describe('累计本机功能导航', () => {
     await settle();
     expect(shellEl.dataset.theme).toBe('light');
     expect(runtime.actions.some(a => a.type === 'updateSettings' && a.settings.theme === 'light')).toBe(true);
+  });
+
+  it('冷加载超过 45 秒显示慢加载横幅与快捷按钮，命令面板可执行页面跳转与主题切换', async () => {
+    await mount(true);
+    runtime.snapshot = {
+      ...baseSnapshot(),
+      revision: runtime.snapshot!.revision + 1,
+      activeAccountId: 'a',
+      tabs: [{
+        id: 'tab-a',
+        accountId: 'a',
+        openerTabId: null,
+        purpose: 'normal',
+        title: 'Muse',
+        displayUrl: 'https://muse.ai/',
+        loadState: 'loading',
+        loadStartedAt: Date.now() - 50_000,
+        canGoBack: false,
+        canGoForward: false,
+      }],
+      runtimes: [{ accountId: 'a', lifecycle: 'active', sessionStatus: 'unknown', activeTabId: 'tab-a', protectionReasons: [] }],
+    };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '.account-row[data-id="a"]');
+    await settle();
+    const banner = root.querySelector<HTMLElement>('.slow-load-banner')!;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain('不代表账号掉线');
+    expect(banner.querySelector('[data-action="reload"]')).not.toBeNull();
+    expect(banner.querySelector('[data-action="proxy-pools"]')).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    await settle();
+    const paletteInput = root.querySelector<HTMLInputElement>('.command-palette-input')!;
+    paletteInput.value = '深曜';
+    paletteInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('[data-palette-id="action:toggle-theme"]')!.click();
+    await settle();
+    expect(root.querySelector<HTMLElement>('.workspace-shell')?.dataset.theme).toBe('dark');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    await settle();
+    root.querySelector<HTMLButtonElement>('[data-palette-id="page:dashboard"]')!.click();
+    await settle();
+    expect(root.querySelector('.dashboard-page')).not.toBeNull();
   });
 });

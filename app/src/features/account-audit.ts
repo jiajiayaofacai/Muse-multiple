@@ -1,14 +1,16 @@
 import type { ProxyEnvDiagnosticsDto, ProxyNodeResult, ProxyPoolSnapshot } from '../../contracts/feature-expansion';
-import type { WorkspaceSnapshot } from '../../contracts/workspace';
+import type { MemoryMetricsSnapshotDto, WorkspaceSnapshot } from '../../contracts/workspace';
 import { accountLabel, videoCooldownActive, videoCooldownLabel } from './workspace-state';
 
+export const HIGH_MEMORY_IDLE_MIB = 450;
+
 export type AccountAuditSeverity = 'error' | 'warn' | 'info';
-export type AccountAuditAction = 'open-account' | 'probe-account' | 'clear-cooldown' | 'proxy-pools' | 'settings';
+export type AccountAuditAction = 'open-account' | 'probe-account' | 'clear-cooldown' | 'sleep-account' | 'proxy-pools' | 'settings';
 
 export interface AccountAuditItem {
   id: string;
   severity: AccountAuditSeverity;
-  category: 'session' | 'profile' | 'cooldown' | 'page' | 'proxy-conflict' | 'proxy-route' | 'proxy-env';
+  category: 'session' | 'profile' | 'cooldown' | 'page' | 'memory' | 'proxy-conflict' | 'proxy-route' | 'proxy-env';
   title: string;
   detail: string;
   accountId?: string;
@@ -31,6 +33,7 @@ export function buildAccountHealthAudit(
   envDiag: ProxyEnvDiagnosticsDto | null = null,
   speedResults: readonly ProxyNodeResult[] = [],
   now = Date.now(),
+  memoryMetrics: MemoryMetricsSnapshotDto | null = null,
 ): AccountHealthAuditReport {
   const items: AccountAuditItem[] = [];
   const accounts = snapshot?.accounts ?? [];
@@ -200,6 +203,25 @@ export function buildAccountHealthAudit(
         title: `存在 ${envDiag.httpPort80Nodes} 个 HTTP :80 代理配置`,
         detail: 'Windows WebView2 参数已显式保留 :80 端口；若出现异常仍请核对服务端是否支持 HTTP CONNECT。',
         action: { kind: 'proxy-pools', label: '查看代理' },
+      });
+    }
+  }
+
+  if (memoryMetrics?.available) {
+    for (const metric of memoryMetrics.accounts) {
+      if (metric.isActive) continue;
+      const peakMiB = Math.max(metric.privateMiB, metric.workingSetMiB);
+      if (peakMiB < HIGH_MEMORY_IDLE_MIB) continue;
+      const account = accounts.find(a => a.id === metric.accountId);
+      if (!account || account.hibernated) continue;
+      items.push({
+        id: `memory-high-${account.id}`,
+        severity: 'warn',
+        category: 'memory',
+        title: `${accountLabel(account)}：空闲视图占用较高（${metric.privateMiB} MiB）`,
+        detail: `工作集 ${metric.workingSetMiB} MiB（${metric.processCount} 个进程）。休眠仅释放网页进程资源，保留登录资料。`,
+        accountId: account.id,
+        action: { kind: 'sleep-account', label: '休眠释放' },
       });
     }
   }
