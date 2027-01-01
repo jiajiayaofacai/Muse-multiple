@@ -1,30 +1,30 @@
 # current 与 git/handoff 为当前状态；historical_* 和具名旧轮次只保留历史证据。
 # git.hash 绑定最近产品提交；其后可有测试或文档提交，核对时应检查源码差异而非猜测二进制版本。
-updated_at: "2026-12-31"
-active_flow: releasing_v0_8_0
+updated_at: "2027-01-01"
+active_flow: releasing_v0_9_0
 active_bug_id: null
 bug_cycle:
   current_step: 5
   completed_steps: [1, 2, 3, 4]
-active_epic_id: e19
-active_story_id: e19s01
+active_epic_id: e20
+active_story_id: e20s01
 git:
-  branch: feat/v080-perf-palette-and-release-ci
-  hash: 43d6171
-  release_source_commit: 472f187
-  feature_commit: 43d6171
-  pr: pending
-  tag: v0.8.0
+  branch: feat/v090-diagnostics-group3-and-inapp-updater
+  hash: 14afdd2
+  release_source_commit: 6ba1f20
+  feature_commit: 14afdd2
+  pr: 20
+  tag: v0.9.0
   hash_basis: release_candidate_before_pr
-  remote_product_head: feat/v080-perf-palette-and-release-ci
-  remote_verified_at: "2026-12-31"
-  remote_evidence: v0.8.0-local-gates-native-probes-ipc-smoke-and-rotating-real-cli-passed
-  worktree: feat/v080-perf-palette-and-release-ci
+  remote_product_head: feat/v090-diagnostics-group3-and-inapp-updater
+  remote_verified_at: "2027-01-01"
+  remote_evidence: v0.9.0-local-gates-456-vitest-159-rust-3-native-probes-ipc-smoke-and-pr20-ci-passed
+  worktree: feat/v090-diagnostics-group3-and-inapp-updater
   main_worktree: clean-except-ignored-local-tools
-  merge_or_publish: pending-pr-merge-and-tag-v0.8.0-release-ci
-  pr_ci_current_state: local-gates-440-vitest-153-rust-and-3-native-probes-passed
+  merge_or_publish: pending-pr20-merge-and-tag-v0.9.0-release-ci
+  pr_ci_current_state: pr20-verify-ci-frontend-and-rust-passed
 current:
-  status: v0.8.0-ready-for-pr-and-automated-release-ci
+  status: v0.9.0-ready-for-pr-merge-and-automated-release-ci
   background_probe: hidden-serial-probe-all-and-single-probe-account-plus-cli-live-verify; configurable-load-wait-secs-15-to-120-default-60; splits-slow_load_timeout-vs-navigation_error; no-shell-ui-tray-cdp-or-focus; redacted-report
   background_probe_real: 0.8.0-rotating-cli-bounds-10s-exit-2; account-2-confirmed-profile-available-100-31B-ok; switch-5-4-90s-no-cold-timeout-ok-true-5-vm-disabled-98-31B-4-profile-available-99-31B-ok; account-3-confirmed-profile-available-100-31B-ok
   user_confirmed: old-Muse-multiple-switched-and-restarted-with-session; Muse-web-login-page-now-shown; tray-show-exit-user-reported-no-effect-process-killed

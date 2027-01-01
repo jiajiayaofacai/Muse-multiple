@@ -10,6 +10,12 @@ Release 使用默认资料位置，不依赖 `127.0.0.1:1420` 或 Vite。不要�
 
 如果账号列表为空，先检查是否误开了 scratch 测试窗口、不同版本或不同 Windows 用户；不要通过复制 Profile、清理目录或重新创建同名账号来猜测恢复。显示名相同不等于 UUID 相同。
 
+## 0.9.0 正式版本（2027-01-01）
+
+在 `v0.8.0` 基础上新增 **诊断与稳定性增强**（认证/挑战页路径守卫、3 阶段慢加载条、不删资料重新连接/清空代理直连、额度单调时间戳保护、下载完成 Toast 与 `explorer_select_path` 剥离 `\\?\`、双显卡兼容模式）、**任务收件箱抽屉**（`150` 条有界存储、未读角标与 `Ctrl+K` 联动）、**群聊 3.0**（顺序接力遇原生卡片自动暂停与 4 按钮控制、主持人汇总栏、`thread_mismatch` 防串发守卫、`90s`/`180s` 停滞自愈）以及 **应用内已校验更新**（`curl.exe` + GitHub 域名白名单 + `ring` SHA-256 校验）。
+
+正式产物通过 `.github/workflows/release.yml` 自动构建、核验并发布至 [GitHub Releases（v0.9.0）](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.9.0)。完整验证记录见 [v0.9.0 验证报告](../specs/verifications/v090-release-verification.md)。
+
 ## 0.8.0 正式版本（2026-12-31）
 
 在 `v0.7.0` 基础上新增 **WebView2 内存占用按需可视化与高占用空闲一键休眠**、**冷加载慢提示与 CLI `--load-wait-secs <15..=120>`**、**全局 `Ctrl+K` 命令面板**（避让原生 WebView2 层级）、**群聊「Markdown + 缓存图片」图文目录导出**、**设置页结构化更新摘要**以及 **GitHub Actions 自动化 Verify/Release 流水线**（含版本四方一致性检查、MSI COM 只读核验、`SHA256SUMS.txt` 与上传后资产字节数复核）。

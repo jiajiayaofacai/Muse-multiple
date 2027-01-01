@@ -9,6 +9,7 @@
 
 ## 核心特性
 
+- **可靠性诊断、任务收件箱、群聊 3.0 与应用内已校验更新（`v0.9.0`）**：新增认证/挑战页路径守卫、3 阶段慢加载诊断条与「重新连接 / 清空代理直连」（不删登录资料）、三点菜单「重新连接」、额度单调时间戳保护、下载完成 Toast 与 `explorer_select_path` 修复、双显卡/防黑屏兼容模式；新增 **任务收件箱抽屉**（`150` 条有界存储、未读角标与 `Ctrl+K` 联动）；**群聊 3.0** 支持顺序接力与遇原生卡片自动暂停（展开原页处理 / 继续 / 跳过 / 中止）、主持人汇总栏、`thread_mismatch` 防串发守卫与 `90s`/`180s` 停滞自愈；新增 **应用内已校验更新**（`curl.exe` + GitHub 域名逐跳白名单 + `ring` SHA-256 校验，安装前优雅关页并释放托盘与中继）；新增 [PRIVACY.md](PRIVACY.md)。
 - **性能治理、快捷交互与自动化发版（`v0.8.0`）**：仪表盘按需采集当前应用进程树 WebView2 内存占用（严守 `#![forbid(unsafe_code)]`、零新增依赖），支持高占用空闲账号一键休眠建议；冷加载慢提示区分弱网/代理慢加载与登录失效，后台 CLI 支持 `--load-wait-secs <15..=120>`；全局 **`Ctrl+K` 命令面板**支持账号 / 群聊 / 页面 / 快捷动作检索并自动避让原生 WebView2 层级；群聊新增 **「导出图文目录」**（`chat.md` + `assets/` 缓存图片）；设置页支持结构化更新摘要（发布日期、要点与 `SHA256SUMS.txt` 标记）；GitHub Actions 自动完成验证、打包、MSI COM 只读核验与资产上传复核。
 - **三栏桌面工作台 UI 2.0（`v0.7.0`）**：全新 **68px 左侧 App Dock** + **`256px` / `64px` 独立账号与群聊栏** + **全高圆角悬浮主画布**；内置 **浅色 D（Arc 柔雾悬浮 + 钴蓝渐变）** 与 **深曜 B（Obsidian 分层暗色 + 靛青/青蓝发光）** 双主题与底部一键日夜切换；渐变主按钮、macOS `.ui-switch` 拨动开关、可视化比例/时长芯片、Bento 首页、驾驶舱仪表盘、Master-Detail 双栏代理池 / 定时队列 / 协作组与 macOS 双栏设置页。
 - **极简侧栏（Slim Rail）、一键体检与群聊持久化（`v0.6.0`–`v0.7.0`）**：支持一键收起为 `64px` 头像轨（圆形 SVG 额度环 + 五态健康点）；仪表盘「一键体检」聚合会话失效、资料缺失、冷却、页面异常、同代理冲突、代理延迟测速（区分超时/`407`）与环境变量诊断；群聊历史迁入 Rust 按群分片原子持久化（最多 2,000 条），支持搜索/成员筛选/高亮、导出 Markdown 及工作数据迁移中默认关闭的可选导出。
@@ -35,16 +36,16 @@
 
 **系统要求**：Windows 10 / 11（x64），已安装 Microsoft Edge WebView2 Runtime。
 
-前往 **[GitHub Releases（v0.8.0）](https://github.com/jiajiayaofacai/Muse-multiple/releases/latest)** 下载：
+前往 **[GitHub Releases（v0.9.0）](https://github.com/jiajiayaofacai/Muse-multiple/releases/latest)** 下载：
 
 | 文件 | 说明 | 适用场景 |
 | --- | --- | --- |
 | `muse-multiple.exe` | 独立便携版可执行文件 | 免安装，下载即用 |
-| `Muse-multiple_0.8.0_x64-setup.exe` | NSIS 安装版 | 向导式安装与卸载 |
-| `Muse-multiple_0.8.0_x64_en-US.msi` | Windows Installer 安装包 | 标准 MSI 安装部署 |
+| `Muse-multiple_0.9.0_x64-setup.exe` | NSIS 安装版 | 向导式安装与卸载 |
+| `Muse-multiple_0.9.0_x64_en-US.msi` | Windows Installer 安装包 | 标准 MSI 安装部署 |
 | `SHA256SUMS.txt` | 完整性校验清单 | 核对下载文件 SHA-256 |
 
-- **版本说明**：`v0.8.0` 通过 GitHub Actions 自动化流水线完成验证、打包、MSI COM 核验并发布 4 份产物。历史版本见 [v0.7.0 Release](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.7.0) 与 [v0.5.0 Release](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.5.0)（`v0.6.0` 已并入 `v0.7.0`）。
+- **版本说明**：`v0.9.0` 通过 GitHub Actions 自动化流水线完成验证、打包、MSI COM 核验并发布 4 份产物。历史版本见 [v0.8.0 Release](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.8.0)、[v0.7.0 Release](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.7.0) 与 [v0.5.0 Release](https://github.com/jiajiayaofacai/Muse-multiple/releases/tag/v0.5.0)（`v0.6.0` 已并入 `v0.7.0`）。
 
 > **安全提示**：当前发布包**未进行代码签名**，首次运行时 Windows SmartScreen 可能弹出警告。请在下载后核对 `SHA256SUMS.txt` 再决定是否运行。
 
@@ -79,6 +80,8 @@ Pop-Location
 ## 相关文档
 
 - [应用开发与打包指南](app/README.md)
+- [`v0.9.0` 全量验证与发布报告](specs/verifications/v090-release-verification.md)
+- [`v0.9.0` 开发计划：诊断与稳定性、任务收件箱、群聊 3.0 与应用内已校验更新](specs/plans/PLAN-2026-12-31-v090-diagnostics-group3-and-inapp-updater.md)
 - [`v0.8.0` 全量验证与发布报告](specs/verifications/v080-release-verification.md)
 - [`v0.8.0` 开发计划：性能与内存治理、`Ctrl+K` 命令面板与自动化发版](specs/plans/PLAN-2026-12-30-v080-perf-command-palette-and-release-ci.md)
 - [`v0.7.0` 全量验证与发布报告](specs/verifications/v070-release-verification.md)
