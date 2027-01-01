@@ -20,6 +20,7 @@ describe('账号菜单操作模型', () => {
     expect(model?.account.id).toBe('a');
     expect(model?.tab?.id).toBe('tab-a');
     expect(model?.items.find(item => item.action === 'refresh-account')?.enabled).toBe(true);
+    expect(model?.items.find(item => item.action === 'reconnect-account')?.enabled).toBe(true);
     expect(model?.items.find(item => item.action === 'sleep-account')?.enabled).toBe(false);
     expect(model?.items.find(item => item.action === 'check-account-session')?.enabled).toBe(true);
     expect(model?.items.find(item => item.action === 'sync-muse-profile')).toBeUndefined();
@@ -30,6 +31,7 @@ describe('账号菜单操作模型', () => {
     expect(model?.items[0].label).toBe('唤醒并打开账号');
     expect(model?.tab).toBeUndefined();
     expect(model?.items.find(item => item.action === 'refresh-account')?.enabled).toBe(false);
+    expect(model?.items.find(item => item.action === 'reconnect-account')?.enabled).toBe(false);
     expect(model?.items.find(item => item.action === 'check-account-session')?.enabled).toBe(false);
   });
   it('非 Muse 主站活动标签不能触发会话探测', () => {

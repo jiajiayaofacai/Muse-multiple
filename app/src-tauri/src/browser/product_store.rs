@@ -402,6 +402,17 @@ pub(crate) async fn task_history_snapshot(
     })
 }
 
+pub(crate) fn explorer_select_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.into_owned()
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn open_download_location(
     webview: Webview,
@@ -444,8 +455,9 @@ pub(crate) async fn open_download_location(
     }
     #[cfg(windows)]
     {
+        let clean = explorer_select_path(&canonical_file);
         Command::new("explorer.exe")
-            .args(["/select,", canonical_file.to_string_lossy().as_ref()])
+            .args(["/select,", clean.as_str()])
             .spawn()
             .map(|_| ())
             .map_err(|_| error("open_download_location_failed", "无法打开下载文件所在位置"))
@@ -1035,5 +1047,21 @@ mod tests {
             original
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn explorer_select_path_strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            explorer_select_path(std::path::Path::new(r"\\?\C:\Users\demo\file, 1.png")),
+            r"C:\Users\demo\file, 1.png"
+        );
+        assert_eq!(
+            explorer_select_path(std::path::Path::new(r"\\?\UNC\server\share\dir\a.mp4")),
+            r"\\server\share\dir\a.mp4"
+        );
+        assert_eq!(
+            explorer_select_path(std::path::Path::new(r"X:\plain\path.md")),
+            r"X:\plain\path.md"
+        );
     }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-updater-download-verified"
+description = "Enables the updater_download_verified command without any pre-configured scope."
+commands.allow = ["updater_download_verified"]
+
+[[permission]]
+identifier = "deny-updater-download-verified"
+description = "Denies the updater_download_verified command without any pre-configured scope."
+commands.deny = ["updater_download_verified"]

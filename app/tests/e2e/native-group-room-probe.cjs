@@ -288,12 +288,16 @@ async function findDevToolsPort(directory) {
     async function attachGroupPage(acc, tab, replyLabel) {
       const port = await findDevToolsPort(path.join(dataRoot, 'profiles', acc.id));
       await waitFor(
-        async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t => t.type === 'page' && t.url.startsWith(MUSE_ORIGIN)),
+        async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t => acc.id === b.id ? t.type === 'page' : t.type === 'page' && t.url.startsWith(MUSE_ORIGIN)),
         `group CDP target for ${acc.name}`
       );
       const conn = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
       childConnections.push(conn);
-      const page = await waitFor(() => conn.contexts().flatMap(ctx => ctx.pages()).find(p => p.url().startsWith(MUSE_ORIGIN) && !p.__groupUsed), `group target for ${acc.name}`);
+      const page = await waitFor(() => {
+        const pages = conn.contexts().flatMap(ctx => ctx.pages()).filter(p => !p.__groupUsed);
+        return pages.find(p => p.url().startsWith(MUSE_ORIGIN))
+          || (acc.id === b.id ? pages[0] : null);
+      }, `group target for ${acc.name}`);
       page.__groupUsed = true;
       await page.route('**/*', routeHandler);
       const ok = await page.evaluate(() => Boolean(document.querySelector('[data-synthetic-group-room="1"]'))).catch(() => false);

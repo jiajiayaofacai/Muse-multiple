@@ -287,6 +287,8 @@ export interface SlowLoadBannerState {
   elapsedSec: number;
   message: string;
   showActions: boolean;
+  diagnosticStage: 'proxy' | 'page' | 'session' | 'ready' | 'error';
+  errorCode?: string | null;
 }
 
 export function slowLoadBannerState(
@@ -299,12 +301,15 @@ export function slowLoadBannerState(
   const elapsedMs = Math.max(0, nowMs - tab.loadStartedAt);
   if (elapsedMs < SLOW_LOAD_WARN_MS) return null;
   const elapsedSec = Math.floor(elapsedMs / 1000);
+  const diagnosticStage = tab.loadStage ?? 'page';
   if (elapsedMs >= SLOW_LOAD_STALLED_MS) {
     return {
       stage: 'stalled',
       elapsedSec,
       message: `页面冷加载耗时较长（已等待 ${elapsedSec}s），可能受网络或代理影响，不代表账号掉线。`,
       showActions: true,
+      diagnosticStage,
+      errorCode: tab.loadErrorCode ?? null,
     };
   }
   return {
@@ -312,7 +317,51 @@ export function slowLoadBannerState(
     elapsedSec,
     message: `页面仍在冷加载（已等待 ${elapsedSec}s），可能受网络或代理影响，不代表账号掉线。`,
     showActions: false,
+    diagnosticStage,
+    errorCode: tab.loadErrorCode ?? null,
   };
+}
+
+export function pickBestAvailableAccount(
+  snapshot: WorkspaceSnapshot | null,
+  currentAccountId: string | null | undefined,
+  options: { preferVideo?: boolean; nowMs?: number } = {},
+): AccountDto | null {
+  if (!snapshot) return null;
+  const nowMs = options.nowMs ?? Date.now();
+  const current = currentAccountId
+    ? snapshot.accounts.find(acc => acc.id === currentAccountId) ?? null
+    : null;
+  const currentGroup = current?.groupName?.trim() || '';
+
+  const candidates = snapshot.accounts
+    .filter(acc => {
+      if (acc.id === currentAccountId || acc.hibernated) return false;
+      const rt = snapshot.runtimes.find(item => item.accountId === acc.id);
+      if (rt?.sessionStatus === 'reauthRequired') return false;
+      if (options.preferVideo && videoCooldownActive(rt, nowMs)) return false;
+      if (rt?.quota?.quotaTier === 'depleted') return false;
+      return true;
+    })
+    .map(acc => {
+      const rt = snapshot.runtimes.find(item => item.accountId === acc.id);
+      const q = rt?.quota;
+      const sameGroup = Boolean(currentGroup && (acc.groupName?.trim() || '') === currentGroup);
+      const score = q?.state === 'unlimited'
+        ? 1000
+        : q?.remainingPercent != null
+          ? q.remainingPercent + (q.extraState === 'available' || (q.extraBalance ?? 0) > 0 ? 50 : 0)
+          : q?.extraState === 'available' || (q?.extraBalance ?? 0) > 0
+            ? 25
+            : 10;
+      return { acc, sameGroup, score };
+    })
+    .sort((a, b) => {
+      if (a.sameGroup !== b.sameGroup) return a.sameGroup ? -1 : 1;
+      return b.score - a.score;
+    });
+
+  return candidates[0]?.acc ?? null;
 }
 export type QuotaRefreshTarget = { accountId: string; tabId: string };
 

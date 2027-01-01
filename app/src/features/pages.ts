@@ -21,7 +21,10 @@ import {
 
 const QUOTA_RING_CIRCUMFERENCE = 2 * Math.PI * 17;
 
-export function renderUpdateDetails(updateInfo: ReleaseCheckResult | null): string {
+export function renderUpdateDetails(
+  updateInfo: ReleaseCheckResult | null,
+  verifiedUpdate: { downloadId: string; tag: string; assetName: string; sha256: string } | null = null,
+): string {
   if (!updateInfo) return '';
   const meta = updateInfo.status !== 'unavailable'
     ? `<div class="update-meta-row">${updateInfo.latestTag ? `<span class="audit-pill info">${esc(updateInfo.latestTag)}</span>` : ''}${updateInfo.publishedAt ? `<span class="update-meta-date">${esc(updateInfo.publishedAt.slice(0, 10))}</span>` : ''}${updateInfo.hasChecksums ? '<span class="audit-pill warn">含 SHA256SUMS.txt</span>' : ''}</div>`
@@ -29,7 +32,13 @@ export function renderUpdateDetails(updateInfo: ReleaseCheckResult | null): stri
   const list = updateInfo.highlights.length
     ? `<ul class="update-highlights">${updateInfo.highlights.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`
     : '';
-  return `${meta}${list}`;
+  const canDownload = updateInfo.status === 'update-available' && updateInfo.hasChecksums && Boolean(updateInfo.latestTag);
+  const actionRow = verifiedUpdate
+    ? `<div class="update-verify-row"><span class="audit-pill ok">SHA-256 已校验 · ${esc(verifiedUpdate.sha256.slice(0, 16))}…</span><button type="button" class="primary" data-action="install-verified-update" data-download-id="${esc(verifiedUpdate.downloadId)}">关闭工作台并启动安装器</button></div>`
+    : canDownload
+      ? `<div class="update-verify-row"><button type="button" class="secondary" data-action="download-verified-update" data-release-tag="${esc(updateInfo.latestTag ?? '')}">下载并校验安装包（NSIS）</button></div>`
+      : '';
+  return `${meta}${list}${actionRow}`;
 }
 
 export function accountAvatar(alias: string, avatar: string | null | undefined): string {
@@ -268,6 +277,7 @@ export function settingsPage(
   const oneTapRenewalEnabled = Boolean(settings.oneTapRenewalEnabled);
   const videoQuotaAutoFailover = settings.videoQuotaAutoFailover !== false;
   const groupNotificationsEnabled = settings.groupNotificationsEnabled !== false;
+  const disableHardwareAcceleration = Boolean(settings.disableHardwareAcceleration);
   const downloadDirectory = snapshot?.settings.downloadDirectory ?? 'downloads';
   const customFolder = snapshot?.settings.customDownloadFolder;
   const cleanupPending = snapshot?.diagnostics.some(item => item.code === 'profile_cleanup_pending' && !snapshot.diagnostics.some(done => done.code === 'profile_cleanup_completed' && done.id > item.id)) ?? false;
@@ -328,6 +338,7 @@ export function settingsPage(
           <div class="setting-row"><div><strong>One-Tap 静默续期</strong><p>默认关闭；仅显式启用后在账号菜单提供手动续期入口。</p></div><label class="ui-switch"><input type="checkbox" name="oneTapRenewalEnabled" ${oneTapRenewalEnabled ? 'checked' : ''}><span>启用续期</span></label></div>
           <div class="setting-row"><div><strong>视频通道超限自动换号</strong><p>视频任务遇到 7 天/24h/地区限额时记录冷却并尝试换号（最多 3 次）。</p></div><label class="ui-switch"><input type="checkbox" name="videoQuotaAutoFailover" ${videoQuotaAutoFailover ? 'checked' : ''}><span>启用自动换号</span></label></div>
           <div class="setting-row"><div><strong>群聊桌面通知</strong><p>后台群有新回复或待处理卡片时弹出脱敏桌面提醒。</p></div><label class="ui-switch"><input type="checkbox" name="groupNotificationsEnabled" ${groupNotificationsEnabled ? 'checked' : ''}><span>启用通知</span></label></div>
+          <div class="setting-row"><div><strong>双显卡 / 防黑屏兼容模式</strong><p>禁用 WebView2 硬件加速（重启应用后对所有视图生效）。</p></div><label class="ui-switch"><input type="checkbox" name="disableHardwareAcceleration" ${disableHardwareAcceleration ? 'checked' : ''}><span>禁用加速</span></label></div>
         </section>
 
         <section id="settings-updates" class="settings-card">

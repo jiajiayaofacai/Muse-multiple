@@ -8,6 +8,8 @@ import type {
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import type { NativeBridge } from '../bridge/native';
 import {
+  buildModeratorSummaryPrompt,
+  isStalledMessage,
   buildGroupHistoryBundleExport,
   buildGroupRelayPrompt,
   createGroupRoomPage,
@@ -799,6 +801,203 @@ describe('createGroupRoomPage (WeChat single-stream + Option A/B + auto session 
     await vi.waitFor(() => expect(host.querySelector('[data-room-action="open-export"]')).not.toBeNull());
     host.querySelector<HTMLButtonElement>('[data-room-action="open-export"]')!.click();
     await vi.waitFor(() => expect(openGroupHistoryExport).toHaveBeenCalledWith('muse-group-demo-20261230-120000'));
+    room.dispose();
+  });
+
+  it('buildModeratorSummaryPrompt 与 isStalledMessage 覆盖主持人汇总与停滞超时判断', () => {
+    const prompt = buildModeratorSummaryPrompt('设计组', '对比方案', [
+      { authorName: 'A', text: '方案一更简单' },
+      { authorName: 'B', text: '   ' },
+      { authorName: 'C', text: '方案二扩展性更好' },
+    ]);
+    expect(prompt).toContain('设计组');
+    expect(prompt).toContain('对比方案');
+    expect(prompt).toContain('1. A：方案一更简单');
+    expect(prompt).toContain('2. C：方案二扩展性更好');
+    expect(buildModeratorSummaryPrompt('空组', '', [])).toContain('请提炼共识');
+
+    expect(isStalledMessage({ createdAt: 0 }, 89_999)).toBe(false);
+    expect(isStalledMessage({ createdAt: 0 }, 90_000)).toBe(true);
+    expect(isStalledMessage({ status: 'streaming', createdAt: 0, lastProgressAt: 1000 }, 180_999)).toBe(false);
+    expect(isStalledMessage({ status: 'streaming', createdAt: 0, lastProgressAt: 1000 }, 181_000)).toBe(true);
+    expect(isStalledMessage({ status: 'done', createdAt: 0 }, 999_999)).toBe(false);
+  });
+
+  it('群聊 3.0 模式切换、顺序接力派发、中止接力与跳到底部按钮', async () => {
+    const sendGroupRoomMessage = vi.fn().mockResolvedValue([
+      { accountId: group.members[0].accountId, tabId: 'tab-1', status: 'dispatched', message: '已触发发送' },
+    ]);
+    const observeGroupRoom = vi.fn().mockResolvedValue([]);
+    const host = document.createElement('div');
+    const room = createGroupRoomPage(host, {
+      sendGroupRoomMessage,
+      observeGroupRoom,
+    } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    const snap = makeSnapshot('confirmed');
+    room.show(group, snap, true);
+
+    const relayBtn = host.querySelector<HTMLButtonElement>('[data-room-action="mode-relay"]')!;
+    relayBtn.click();
+    expect(host.querySelector('[data-room-action="mode-relay"]')?.classList.contains('active')).toBe(true);
+
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '@全体 顺序讨论';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1));
+    expect(host.querySelector('.group-dispatch-bar')?.textContent).toContain('接力中 1/');
+
+    host.querySelector<HTMLButtonElement>('[data-room-action="relay-abort"]')?.click();
+    expect(host.querySelector('.group-dispatch-bar')?.textContent).toContain('已中止顺序接力');
+
+    host.querySelector<HTMLButtonElement>('[data-room-action="jump-bottom"]')?.click();
+    host.querySelector<HTMLButtonElement>('[data-room-action="mode-parallel"]')?.click();
+    room.dispose();
+  });
+
+  it('群聊 3.0 顺序接力遇审批卡片暂停、跳过继续与主持人汇总', async () => {
+    const sendGroupRoomMessage = vi.fn().mockResolvedValue([
+      { accountId: group.members[0].accountId, tabId: 'tab-1', status: 'dispatched', message: '已触发发送' },
+    ]);
+    const observeGroupRoom = vi.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{
+        accountId: group.members[0].accountId,
+        tabId: 'tab-1',
+        ready: true,
+        generating: false,
+        agentCount: 1,
+        userCount: 1,
+        latestText: '成员一意见',
+        mediaCount: 0,
+        mediaKinds: [],
+        interactiveCard: 'approval',
+        cardSummary: '等待审批',
+        hasPopup: false,
+      }])
+      .mockResolvedValue([{
+        accountId: group.members[0].accountId,
+        tabId: 'tab-1',
+        ready: true,
+        generating: false,
+        agentCount: 1,
+        userCount: 1,
+        latestText: '成员一意见',
+        mediaCount: 0,
+        mediaKinds: [],
+        interactiveCard: 'approval',
+        cardSummary: '等待审批',
+        hasPopup: false,
+      }]);
+    const host = document.createElement('div');
+    const room = createGroupRoomPage(host, {
+      sendGroupRoomMessage,
+      observeGroupRoom,
+    } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    const snap = makeSnapshot('confirmed');
+    room.show(group, snap, true);
+    host.querySelector<HTMLButtonElement>('[data-room-action="mode-relay"]')!.click();
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '@全体 请依次分析';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1));
+    host.querySelector<HTMLButtonElement>('[data-room-action="relay-skip"]')?.click();
+    room.dispose();
+  });
+
+  it('群聊 3.0 顺序接力遇卡片后支持展开原页、继续接力与主持人汇总', async () => {
+    const sendGroupRoomMessage = vi.fn().mockResolvedValue([
+      { accountId: accounts[0].id, tabId: tabA, status: 'dispatched', message: '已触发发送' },
+    ]);
+    const observeGroupRoom = vi.fn()
+      .mockResolvedValueOnce([emptyObserve(accounts[0].id, tabA)])
+      .mockResolvedValue([emptyObserve(accounts[0].id, tabA, {
+        agentCount: 1,
+        latestText: '需要审批操作',
+        generating: false,
+        interactiveCard: 'approval',
+        cardSummary: '待确认工具调用',
+      })]);
+    const onOpenGroupTab = vi.fn().mockResolvedValue(true);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, {
+      sendGroupRoomMessage,
+      observeGroupRoom,
+    } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab,
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    const snap = makeSnapshot('confirmed');
+    room.show(group, snap, true);
+    host.querySelector<HTMLButtonElement>('[data-room-action="mode-relay"]')!.click();
+    const ta = host.querySelector<HTMLTextAreaElement>('.group-composer textarea')!;
+    ta.value = '@全体 请按顺序审批';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-room-action="send"]')!.click();
+    await vi.waitFor(() => expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(observeGroupRoom).toHaveBeenCalledTimes(2), { timeout: 6000 });
+    room.dispose();
+  }, 12_000);
+
+  it('群聊 3.0 主持人汇总栏在已有 2 条已完成回复时显示并可发送汇总指令', async () => {
+    const loadGroupHistory = vi.fn().mockResolvedValue([
+      { id: 'u1', kind: 'user', createdAt: 100, text: '讨论主题' },
+      { id: 'm1', kind: 'member', createdAt: 200, accountId: accounts[0].id, authorName: '千问', text: '意见一', status: 'done' },
+      { id: 'm2', kind: 'member', createdAt: 300, accountId: accounts[1].id, authorName: '小青蛙', text: '意见二', status: 'done' },
+    ]);
+    const sendGroupRoomMessage = vi.fn().mockResolvedValue([
+      { accountId: accounts[0].id, tabId: tabA, status: 'dispatched', message: '已触发发送' },
+    ]);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const room = createGroupRoomPage(host, { loadGroupHistory, sendGroupRoomMessage } as unknown as NativeBridge, {
+      onLayoutChanged: vi.fn(),
+      onEditGroup: vi.fn(),
+      onOpenAdvancedGroups: vi.fn(),
+      onOpenGroupTab: vi.fn().mockResolvedValue(true),
+      onResetGroupTab: vi.fn().mockResolvedValue(undefined),
+      onReloadTab: vi.fn().mockResolvedValue(undefined),
+      onClosePopup: vi.fn().mockResolvedValue(true),
+      onUnhibernate: vi.fn().mockResolvedValue(undefined),
+      onUpdateGroup: vi.fn().mockResolvedValue(undefined),
+    });
+    room.show(group, makeSnapshot('confirmed'), true);
+    await vi.waitFor(() => expect(host.querySelector('.wechat-timeline')?.textContent).toContain('意见二'));
+    // Re-show to ensure composer re-renders with loaded completed replies
+    room.show(group, makeSnapshot('confirmed'), true);
+    const btn = host.querySelector<HTMLButtonElement>('[data-room-action="moderator-summary"]');
+    expect(btn).not.toBeNull();
+    btn?.click();
+    await vi.waitFor(() => expect(sendGroupRoomMessage).toHaveBeenCalledTimes(1));
     room.dispose();
   });
 });

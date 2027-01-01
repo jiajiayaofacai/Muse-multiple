@@ -53,7 +53,7 @@ export interface WeChatMessage {
   accountId?: string;
   tabId?: string;
   authorName?: string;
-  status?: 'streaming' | 'done' | 'skipped' | 'error';
+  status?: 'streaming' | 'done' | 'skipped' | 'error' | 'timeout';
   baselineAgentCount?: number;
   baselineText?: string;
   mediaCount?: number;
@@ -64,6 +64,7 @@ export interface WeChatMessage {
   hasPopup?: boolean;
   stableTicks?: number;
   lastObservedText?: string;
+  lastProgressAt?: number;
 }
 
 interface PendingDispatch {
@@ -199,6 +200,40 @@ export function buildGroupRelayPrompt(
   const parts = [`[群聊「${groupName}」最近上下文]`, ...ctxLines, ...historyLines];
   parts.push(`---\n当前群聊消息：\n${trimmedPrompt}`);
   return parts.join('\n');
+}
+
+export const PENDING_DISPATCH_TIMEOUT_MS = 90_000;
+export const STREAMING_STALL_TIMEOUT_MS = 180_000;
+
+export function buildModeratorSummaryPrompt(
+  groupName: string,
+  userQuestion: string,
+  replies: ReadonlyArray<{ authorName: string; text: string }>,
+): string {
+  const lines = replies
+    .filter(r => r.text.trim())
+    .map((r, idx) => `${idx + 1}. ${r.authorName}：${r.text.trim().slice(0, 800)}`);
+  return [
+    `请作为群聊「${groupName}」的主持人，汇总本轮成员讨论并给出清晰结论。`,
+    userQuestion.trim() ? `原问题：${userQuestion.trim().slice(0, 800)}` : '',
+    lines.length ? `成员观点：\n${lines.join('\n')}` : '',
+    '请提炼共识、分歧点与推荐行动项。',
+  ].filter(Boolean).join('\n\n');
+}
+
+export function isStalledMessage(
+  msg: { status?: string; createdAt: number; lastProgressAt?: number },
+  nowMs: number,
+  pendingTimeoutMs = PENDING_DISPATCH_TIMEOUT_MS,
+  streamTimeoutMs = STREAMING_STALL_TIMEOUT_MS,
+): boolean {
+  const anchor = typeof msg.lastProgressAt === 'number' && Number.isFinite(msg.lastProgressAt)
+    ? msg.lastProgressAt
+    : msg.createdAt;
+  const elapsed = Math.max(0, nowMs - anchor);
+  if (msg.status === 'streaming') return elapsed >= streamTimeoutMs;
+  if (!msg.status) return elapsed >= pendingTimeoutMs;
+  return false;
 }
 
 function storageKey(groupId: string): string {
@@ -433,6 +468,140 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
   let active = false;
   const activeCardKeys = new Map<string, string>();
   const dismissedCardKeys = new Set<string>();
+  let sendMode: 'parallel' | 'relay' = 'parallel';
+  let relayState: {
+    queue: string[];
+    index: number;
+    rawPrompt: string;
+    attachments: GroupRoomAttachmentInput[];
+    pausedOnCard: { accountId: string; cardSummary: string } | null;
+  } | null = null;
+  let isNearBottom = true;
+  let hasUnseenBelow = false;
+
+  function updateJumpPill(): void {
+    const pill = element.querySelector<HTMLButtonElement>('.wechat-jump-bottom');
+    if (pill) pill.hidden = !hasUnseenBelow || isNearBottom;
+  }
+
+  function latestRoundCompletedReplies(): Array<{ accountId: string; authorName: string; text: string }> {
+    let lastUserIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].kind === 'user') { lastUserIdx = i; break; }
+    }
+    const slice = lastUserIdx >= 0 ? messages.slice(lastUserIdx + 1) : messages;
+    return slice
+      .filter(m => m.kind === 'member' && m.status === 'done' && m.accountId && m.text.trim())
+      .map(m => ({ accountId: m.accountId!, authorName: m.authorName || '成员', text: m.text }));
+  }
+
+  function latestUserQuestion(): string {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].kind === 'user' && messages[i].text.trim()) return messages[i].text;
+    }
+    return '';
+  }
+
+  async function dispatchSingleTarget(
+    account: AccountDto,
+    tabId: string,
+    promptText: string,
+    attachments: GroupRoomAttachmentInput[],
+  ): Promise<boolean> {
+    if (!group || !snapshot) return false;
+    let base: GroupRoomObserveResult | undefined;
+    if (typeof bridge.observeGroupRoom === 'function') {
+      try {
+        const obs = await bridge.observeGroupRoom(group.id, [{ accountId: account.id, tabId }]);
+        base = obs[0];
+      } catch { /* Proceed with empty baseline. */ }
+    }
+    const res = await bridge.sendGroupRoomMessage(
+      group.id,
+      [{ accountId: account.id, tabId }],
+      promptText,
+      attachments.length ? attachments : undefined,
+    );
+    const outcome = res[0];
+    const authorName = memberDisplayParts(account, snapshot.runtimes.find(rt => rt.accountId === account.id)).primary;
+    if (outcome?.status === 'dispatched') {
+      pendingDispatches.set(account.id, {
+        accountId: account.id,
+        tabId,
+        authorName,
+        baselineAgentCount: base?.agentCount ?? 0,
+        baselineText: base?.latestText ?? '',
+        startedAt: Date.now(),
+      });
+      renderDispatchBar();
+      schedulePoll(900);
+      return true;
+    }
+    messages.push({
+      id: makeId(),
+      kind: 'member',
+      createdAt: Date.now(),
+      accountId: account.id,
+      tabId,
+      authorName,
+      status: outcome?.status === 'busy_or_modal' || outcome?.status === 'draft_exists' ? 'skipped' : 'error',
+      text: outcome?.message || '未确认发送结果，未自动重试。',
+    });
+    persistHistory(group.id, messages);
+    renderTimeline();
+    return false;
+  }
+
+  async function advanceRelay(): Promise<void> {
+    if (!relayState || relayState.pausedOnCard || !group || !snapshot) return;
+    relayState.index += 1;
+    while (relayState && relayState.index < relayState.queue.length) {
+      const nextAccId = relayState.queue[relayState.index];
+      const member = groupMembers().find(m => m.id === nextAccId);
+      const tab = member && !member.hibernated ? findGroupTab(group.id, nextAccId) : null;
+      if (!member || member.hibernated || !tab) {
+        relayState.index += 1;
+        continue;
+      }
+      const prompt = relayState.rawPrompt
+        ? buildGroupRelayPrompt(relayState.rawPrompt, group.name, messages, groupMembers(), group.sharedContext)
+        : '';
+      renderDispatchBar();
+      const ok = await dispatchSingleTarget(member, tab.id, prompt, relayState.attachments);
+      if (ok) return;
+      relayState.index += 1;
+    }
+    relayState = null;
+    dispatchNotice = '顺序接力已完成。';
+    renderDispatchBar();
+  }
+
+  function checkStalledTimeouts(now = Date.now()): boolean {
+    let changed = false;
+    for (const [accId, pending] of [...pendingDispatches.entries()]) {
+      if (isStalledMessage({ createdAt: pending.startedAt, lastProgressAt: pending.startedAt }, now)) {
+        pendingDispatches.delete(accId);
+        messages.push({
+          id: makeId(),
+          kind: 'member',
+          createdAt: now,
+          accountId: accId,
+          tabId: pending.tabId,
+          authorName: pending.authorName,
+          status: 'timeout',
+          text: '等待回复超时，已自动解除等待态；可展开原页查看或手动重试（未自动重发）。',
+        });
+        changed = true;
+      }
+    }
+    for (const msg of messages) {
+      if (msg.status === 'streaming' && isStalledMessage(msg, now)) {
+        msg.status = 'timeout';
+        changed = true;
+      }
+    }
+    return changed;
+  }
 
   function groupMembers(): AccountDto[] {
     if (!group || !snapshot) return [];
@@ -620,6 +789,17 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     if (!bar) return;
     const pendingNames = [...pendingDispatches.values()].map(item => item.authorName);
     const parts: string[] = [];
+    if (relayState?.pausedOnCard) {
+      const cardAccId = relayState.pausedOnCard.accountId;
+      parts.push(`<span class="group-dispatch-chip">接力已暂停：${esc(relayState.pausedOnCard.cardSummary)}</span>`);
+      parts.push(`<button type="button" class="secondary group-compact-btn" data-room-action="relay-open-drawer" data-id="${esc(cardAccId)}">展开原页处理</button>`);
+      parts.push(`<button type="button" class="secondary group-compact-btn" data-room-action="relay-resume">继续接力</button>`);
+      parts.push(`<button type="button" class="secondary group-compact-btn" data-room-action="relay-skip">跳过当前继续</button>`);
+      parts.push(`<button type="button" class="text-button" data-room-action="relay-abort">中止接力</button>`);
+    } else if (relayState) {
+      parts.push(`<span class="group-dispatch-chip">接力中 ${Math.min(relayState.index + 1, relayState.queue.length)}/${relayState.queue.length}</span>`);
+      parts.push(`<button type="button" class="text-button" data-room-action="relay-abort">中止接力</button>`);
+    }
     if (pendingNames.length) {
       parts.push(`<span class="group-dispatch-chip">${esc(pendingNames.join('、'))} 正在思考…</span>`);
     }
@@ -707,11 +887,13 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         if (streamingMsg) {
           if (streamingMsg.text !== obs.latestText) {
             streamingMsg.text = obs.latestText;
+            streamingMsg.lastProgressAt = Date.now();
             changed = true;
           }
           if (streamingMsg.mediaCount !== obs.mediaCount || JSON.stringify(streamingMsg.mediaKinds ?? []) !== JSON.stringify(obs.mediaKinds)) {
             streamingMsg.mediaCount = obs.mediaCount;
             streamingMsg.mediaKinds = obs.mediaKinds;
+            streamingMsg.lastProgressAt = Date.now();
             changed = true;
           }
           if (obs.mediaPreviews?.length) {
@@ -732,6 +914,14 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
             if ((streamingMsg.stableTicks ?? 0) >= 2 || hasCard) {
               streamingMsg.status = 'done';
               changed = true;
+              if (relayState && relayState.queue[relayState.index] === obs.accountId) {
+                if (hasCard) {
+                  relayState.pausedOnCard = { accountId: obs.accountId, cardSummary: obs.cardSummary || '存在待处理原生卡片' };
+                  dispatchBarChanged = true;
+                } else if (!relayState.pausedOnCard) {
+                  void advanceRelay();
+                }
+              }
               if (obs.latestText || obs.mediaCount > 0) {
                 callbacks.onNotice?.({
                   groupId: group.id,
@@ -790,6 +980,10 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         drawerAccountId = obs.accountId;
         drawerChanged = true;
       }
+    }
+    if (checkStalledTimeouts()) {
+      changed = true;
+      dispatchBarChanged = true;
     }
     if (changed) {
       persistHistory(group.id, messages);
@@ -1048,7 +1242,13 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         </div>
       </div>`;
     }).join('');
-    if (wasNearBottom && !searchQuery.trim() && !memberFilter) timelineEl.scrollTop = timelineEl.scrollHeight;
+    if (wasNearBottom && isNearBottom && !searchQuery.trim() && !memberFilter) {
+      timelineEl.scrollTop = timelineEl.scrollHeight;
+      hasUnseenBelow = false;
+    } else if (!isNearBottom && visibleMessages.length) {
+      hasUnseenBelow = true;
+    }
+    updateJumpPill();
   }
 
   function renderDrawer(): void {
@@ -1130,7 +1330,17 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
         `<span class="group-attachment-chip"><img src="${esc(att.dataUrl)}" alt="${esc(att.name)}"><small>${esc(att.name)}</small><button type="button" class="icon-button" data-room-action="remove-attachment" data-index="${idx}" aria-label="移除图片 ${esc(att.name)}">${icon('close')}</button></span>`
       ).join('')}</div>`
       : '';
+    const completedReplies = latestRoundCompletedReplies();
+    const activeMembers = groupMembers().filter(m => !m.hibernated);
+    const summaryBar = completedReplies.length >= 2 && activeMembers.length
+      ? `<div class="wechat-summary-bar"><select data-moderator-select aria-label="选择汇总成员">${activeMembers.map(m => `<option value="${esc(m.id)}">${esc(memberDisplayParts(m, snapshot?.runtimes.find(rt => rt.accountId === m.id)).primary)}</option>`).join('')}</select><button type="button" class="secondary group-compact-btn" data-room-action="moderator-summary">指定成员汇总本轮</button></div>`
+      : '';
     composer.innerHTML = `<div class="group-dispatch-bar" role="status" aria-live="polite" hidden></div>
+      <div class="wechat-mode-bar">
+        <button type="button" class="secondary group-compact-btn ${sendMode === 'parallel' ? 'active' : ''}" data-room-action="mode-parallel">并发 @</button>
+        <button type="button" class="secondary group-compact-btn ${sendMode === 'relay' ? 'active' : ''}" data-room-action="mode-relay">顺序接力</button>
+        ${summaryBar}
+      </div>
       ${attachBar}
       <div class="group-composer-row">
         <div class="group-mention-popover" role="listbox" hidden></div>
@@ -1167,6 +1377,7 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
               <button type="button" class="secondary group-compact-btn" data-room-action="export-markdown-bundle">导出图文目录</button>
             </div>
             <div class="wechat-timeline" role="log" aria-live="polite"></div>
+            <button type="button" class="wechat-jump-bottom" data-room-action="jump-bottom" hidden>↓ 有新消息</button>
             <footer class="group-composer"></footer>
           </div>
           <aside class="group-native-drawer" hidden aria-label="成员原生页面抽屉"></aside>
@@ -1347,6 +1558,19 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
           currentGroup.sharedContext,
         )
         : '';
+      if (sendMode === 'relay' && targetEntries.length > 1) {
+        relayState = {
+          queue: targetEntries.map(t => t.account.id),
+          index: 0,
+          rawPrompt: raw,
+          attachments: pendingAttachments,
+          pausedOnCard: null,
+        };
+        const first = targetEntries[0];
+        const ok = await dispatchSingleTarget(first.account, first.tabId, sharedPrompt, pendingAttachments);
+        if (!ok && relayState) await advanceRelay();
+        return;
+      }
       // Single concurrent call for @全体 / multi-@ targets (Option A: no placeholder spam bubbles).
       const sendOutcomes: GroupRoomSendResult[] = targetEntries.length
         ? await bridge.sendGroupRoomMessage(
@@ -1493,6 +1717,46 @@ export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, cal
     }
     if (action === 'close-popup' && id && button.dataset.tabId) {
       void callbacks.onClosePopup(id, button.dataset.tabId);
+      return;
+    }
+    if (action === 'mode-parallel') { sendMode = 'parallel'; renderComposer(); return; }
+    if (action === 'mode-relay') { sendMode = 'relay'; renderComposer(); return; }
+    if (action === 'jump-bottom') {
+      const tl = element.querySelector<HTMLElement>('.wechat-timeline');
+      if (tl) tl.scrollTop = tl.scrollHeight;
+      isNearBottom = true;
+      hasUnseenBelow = false;
+      updateJumpPill();
+      return;
+    }
+    if (action === 'relay-abort') {
+      relayState = null;
+      dispatchNotice = '已中止顺序接力。';
+      renderDispatchBar();
+      return;
+    }
+    if (action === 'relay-open-drawer' && id) { openDrawer(id); return; }
+    if (action === 'relay-resume' && relayState?.pausedOnCard) {
+      relayState.pausedOnCard = null;
+      renderDispatchBar();
+      void advanceRelay();
+      return;
+    }
+    if (action === 'relay-skip' && relayState) {
+      relayState.pausedOnCard = null;
+      void advanceRelay();
+      return;
+    }
+    if (action === 'moderator-summary') {
+      const sel = element.querySelector<HTMLSelectElement>('[data-moderator-select]');
+      const modId = sel?.value;
+      const member = modId ? groupMembers().find(m => m.id === modId) : undefined;
+      const tab = member && !member.hibernated ? findGroupTab(group.id, member.id) : null;
+      const replies = latestRoundCompletedReplies();
+      if (member && tab && replies.length >= 2) {
+        const prompt = buildModeratorSummaryPrompt(group.name, latestUserQuestion(), replies);
+        void dispatchSingleTarget(member, tab.id, prompt, []);
+      }
       return;
     }
     if (action === 'send') { void sendMessage(); }

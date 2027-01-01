@@ -1,5 +1,5 @@
 // Group chat room single-shot safe sender. Never overwrites drafts, interrupts modals, or double-clicks.
-(function send({ nonce, prompt, expiresAt, attachments = [] }) {
+(function send({ nonce, prompt, expiresAt, attachments = [], expectedThreadPath = '' }) {
   try {
     const timely = () => Number.isSafeInteger(expiresAt) && Date.now() < expiresAt;
     const validRoute = () => {
@@ -15,6 +15,9 @@
       return 'not_ready';
     }
     if (!validRoute()) return 'not_ready';
+    if (typeof expectedThreadPath === 'string' && expectedThreadPath.length > 0 && location.pathname !== expectedThreadPath) {
+      return 'thread_mismatch';
+    }
 
     const visible = el => {
       if (!el || !el.isConnected) return false;

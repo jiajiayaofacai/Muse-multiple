@@ -7,6 +7,7 @@ mod creative;
 mod feature_store;
 #[cfg(windows)]
 mod single_instance;
+mod updater;
 
 fn trusted_shell(label: &str, url: &tauri::Url) -> bool {
     if label != "shell" {
@@ -213,6 +214,7 @@ pub fn run() {
         .manage(creative::StudioState::default())
         .manage(browser::workdata_transfer::WorkdataState::default())
         .manage(browser::collaboration::DeliveryState::default())
+        .manage(updater::UpdaterState::default())
         .register_uri_scheme_protocol("studio-media", creative::preview)
         .setup(move |app| {
             if let Some(target) = probe_target {
@@ -310,6 +312,8 @@ pub fn run() {
             browser::credential_vault::credential_export_encrypted,
             browser::credential_vault::credential_import_encrypted,
             browser::proxy_configure_auth,
+            updater::updater_download_verified,
+            updater::updater_install_and_exit,
         ])
         .run(context);
     if let Err(error) = result {

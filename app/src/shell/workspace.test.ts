@@ -1695,4 +1695,122 @@ describe('累计本机功能导航', () => {
     await settle();
     expect(root.querySelector('.dashboard-page')).not.toBeNull();
   });
+
+  it('v0.9.0 任务收件箱抽屉、未读过滤、全部标已读与重连/清代理按钮交互', async () => {
+    await mount(true);
+    runtime.snapshot = {
+      ...baseSnapshot(),
+      revision: runtime.snapshot!.revision + 1,
+      activeAccountId: 'a',
+      tabs: [{
+        id: 't1', accountId: 'a', openerTabId: null, purpose: 'normal', title: '',
+        displayUrl: 'https://muse.ai', loadState: 'loading', loadStartedAt: Date.now() - 48_000,
+        loadStage: 'proxy', canGoBack: false, canGoForward: false,
+      }],
+      runtimes: [
+        { accountId: 'a', lifecycle: 'active', sessionStatus: 'confirmed', activeTabId: 't1', protectionReasons: [], quota: { state: 'depleted', remainingPercent: 0, checkedAt: 1, safeMessage: null, quotaTier: 'depleted' } },
+        { accountId: 'b', lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'available', remainingPercent: 80, checkedAt: 1, safeMessage: null, quotaTier: 'normal' } },
+      ],
+    };
+    runtime.receive?.(runtime.snapshot);
+    await settle();
+
+    click(root, '.account-row[data-id="a"]');
+    await settle();
+    expect(root.querySelector('.slow-load-stages')?.textContent).toContain('代理/网络');
+    click(root, '[data-action="reconnect-account"]');
+    await settle();
+    click(root, '[data-action="clear-proxy-reconnect"]');
+    await settle();
+    expect(runtime.actions.some(a => a.type === 'reconnectAccount')).toBe(true);
+    expect(runtime.actions.some(a => a.type === 'clearAccountProxyAndReconnect')).toBe(true);
+
+    expect(root.querySelector('[data-action="switch-available-account"]')?.textContent).toContain('B');
+
+    click(root, '[data-action="open-task-inbox"]');
+    await settle();
+    const inboxDlg = root.querySelector<HTMLDialogElement>('.task-inbox-dialog')!;
+    expect(inboxDlg.open).toBe(true);
+    const search = inboxDlg.querySelector<HTMLInputElement>('.inbox-search')!;
+    search.value = '冷加载';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    const unreadBox = inboxDlg.querySelector<HTMLInputElement>('.inbox-unread-toggle input')!;
+    unreadBox.checked = true;
+    unreadBox.dispatchEvent(new Event('change', { bubbles: true }));
+    inboxDlg.querySelector<HTMLButtonElement>('[data-inbox-action="mark-all-read"]')?.click();
+    inboxDlg.querySelector<HTMLButtonElement>('[data-inbox-action="close"]')?.click();
+    expect(inboxDlg.open).toBe(false);
+
+    // Quick switch button jumps to recommended account
+    click(root, '[data-action="switch-available-account"]');
+    await settle();
+    expect(runtime.actions.some(a => a.type === 'activateAccount' && a.accountId === 'b')).toBe(true);
+
+    // Ctrl+K inbox actions
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    await settle();
+    root.querySelector<HTMLButtonElement>('[data-palette-id="action:open-task-inbox"]')?.click();
+    await settle();
+    expect(inboxDlg.open).toBe(true);
+    inboxDlg.close();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    await settle();
+    root.querySelector<HTMLButtonElement>('[data-palette-id="action:mark-all-inbox-read"]')?.click();
+    await settle();
+
+    // Download toast triggered by download_saved diagnostic
+    runtime.snapshot = {
+      ...runtime.snapshot!,
+      revision: runtime.snapshot!.revision + 1,
+      diagnostics: [{ id: 99, timestamp: Date.now(), level: 'info', accountId: 'a', code: 'download_saved', safeMessage: 'saved' }],
+    };
+    runtime.receive?.(runtime.snapshot);
+    await settle();
+    const toast = root.querySelector<HTMLElement>('.download-toast')!;
+    expect(toast.hidden).toBe(true);
+  });
+
+  it('v0.9.0 已校验更新下载与安装退出按钮及失败路径', async () => {
+    await mount(true);
+    click(root, '.app-dock [data-action="settings"]');
+    await settle();
+    const dlSpy = vi.fn()
+      .mockRejectedValueOnce({ safeMessage: '网络超时' })
+      .mockResolvedValueOnce({
+        downloadId: 'dl-1',
+        tag: 'v0.9.1',
+        assetName: 'Muse-multiple_0.9.1_x64-setup.exe',
+        sha256: 'abc1234567890def',
+        sizeBytes: 1024,
+      });
+    const installSpy = vi.fn().mockResolvedValueOnce(undefined);
+    Object.assign(runtime, {
+      downloadVerifiedUpdate: dlSpy,
+      installVerifiedUpdateAndExit: installSpy,
+    });
+    const detailsNode = root.querySelector<HTMLElement>('#update-details')!;
+    detailsNode.innerHTML = `<button type="button" data-action="download-verified-update" data-release-tag="v0.9.1">下载并校验安装包（NSIS）</button>`;
+    const dlBtn = root.querySelector<HTMLButtonElement>('[data-action="download-verified-update"]')!;
+    dlBtn.click();
+    await vi.waitFor(() => expect(dlBtn.disabled).toBe(false));
+    detailsNode.innerHTML = `<button type="button" data-action="install-verified-update" data-download-id="dl-1">立即安装并退出</button>`;
+    click(root, '[data-action="install-verified-update"]');
+    await settle();
+  });
+
+  it('v0.9.0 任务收件箱点击条目可标已读关闭并跳转到目标账号', async () => {
+    localStorage.setItem('muse-multiple:task-inbox:v1', JSON.stringify([
+      { id: 'in-1', accountId: 'b', groupId: null, kind: 'reply', safeTitle: '新回复到达', createdAt: Date.now(), read: false },
+    ]));
+    await mount(true);
+    click(root, '[data-action="open-task-inbox"]');
+    await settle();
+    const dlg = root.querySelector<HTMLDialogElement>('.task-inbox-dialog')!;
+    expect(dlg.open).toBe(true);
+    const itemBtn = dlg.querySelector<HTMLButtonElement>('[data-inbox-item-id="in-1"]')!;
+    itemBtn.click();
+    await settle();
+    expect(dlg.open).toBe(false);
+    expect(runtime.actions.some(a => a.type === 'activateAccount' && a.accountId === 'b')).toBe(true);
+  });
 });

@@ -4,7 +4,7 @@ const native = vi.hoisted(() => ({ invoke: vi.fn(), isTauri: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => native);
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 
-import { NativeBridge } from './native';
+import { NativeBridge, safeError } from './native';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -94,4 +94,51 @@ it('协作投递先绑定预览，再单独传递一次确认 ID，不把 URL �
   expect(native.invoke).toHaveBeenLastCalledWith('group_delivery_prepare', { groupId: 'group', accountId: 'target-account', message: 'message', expectedPrompt: 'complete-prompt' });
   await bridge.sendGroupDelivery('one-attempt', true);
   expect(native.invoke).toHaveBeenLastCalledWith('group_delivery_send', { deliveryId: 'one-attempt', confirmed: true });
+});
+
+it('应用内已校验更新桥接透传 tag、installerKind 与 downloadId', async () => {
+  const bridge = new NativeBridge();
+  const dto = { downloadId: 'dl-1', tag: 'v0.9.1', assetName: 'Muse-multiple_0.9.1_x64-setup.exe', sha256: 'abc', sizeBytes: 1024 };
+  native.invoke.mockResolvedValueOnce(dto).mockResolvedValueOnce(undefined);
+  expect(await bridge.downloadVerifiedUpdate('v0.9.1', 'nsis')).toEqual(dto);
+  expect(native.invoke).toHaveBeenNthCalledWith(1, 'updater_download_verified', { tag: 'v0.9.1', installerKind: 'nsis' });
+  await bridge.installVerifiedUpdateAndExit('dl-1');
+  expect(native.invoke).toHaveBeenNthCalledWith(2, 'updater_install_and_exit', { downloadId: 'dl-1' });
+});
+
+it('覆盖 safeError 与 NativeBridge 其余命令透传', async () => {
+  expect(safeError({ safeMessage: '可读错误' })).toBe('可读错误');
+  expect(safeError({ safeMessage: '   ' })).toContain('原生操作未完成');
+  expect(safeError(null)).toContain('原生操作未完成');
+
+  const bridge = new NativeBridge();
+  native.invoke.mockResolvedValue({});
+  await bridge.downloadVerifiedUpdate('v0.9.1');
+  expect(native.invoke).toHaveBeenLastCalledWith('updater_download_verified', { tag: 'v0.9.1', installerKind: 'nsis' });
+  await bridge.sendGroupRoomMessage('g1', [], 'hi');
+  expect(native.invoke).toHaveBeenLastCalledWith('group_room_send', { groupId: 'g1', targets: [], prompt: 'hi', attachments: null });
+  await bridge.sendGroupRoomMessage('g1', [], 'hi', [{ name: 'a.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,AA==' }]);
+  await bridge.exportGroupHistoryBundle('g1', '# md', []);
+  await bridge.openGroupHistoryExport('dir-1');
+  await bridge.openDownloadLocation('dl-1');
+  await bridge.configureProxyAuth('u', 'p');
+  await bridge.importCookies('a', 'c=1', true);
+  await bridge.exportEncryptedCredentials('a', 'pw');
+  await bridge.importEncryptedCredentials('a', 'payload', 'pw', true);
+  await bridge.workdataDeviceSummary('pw');
+  await bridge.pairWorkdataDevice('lc', 'pc', 'fp', 'pw');
+  await bridge.revokeWorkdataDevice('peer', 'pw');
+  await bridge.exportWorkdata('t', { version: 1, organization: [], groups: [], library: [] } as never, 'p1', 'p2');
+  await bridge.previewWorkdata('env', 'p1');
+  await bridge.confirmWorkdataImport('pid', [], true);
+  await bridge.commitWorkdataImport('pid');
+  await bridge.groups();
+  await bridge.saveGroup({ id: 'g1', name: 'G', sharedContext: '', members: [], createdAt: 0, updatedAt: 0 });
+  await bridge.deleteGroup('g1');
+  await bridge.accountOrganization();
+  await bridge.updateAccountOrganization([]);
+  await bridge.taskHistory();
+  await bridge.saveVideoBlob('data:video/mp4;base64,AA==');
+  await bridge.observeGroupRoom('g1', []);
+  expect(native.invoke.mock.calls.length).toBeGreaterThanOrEqual(20);
 });

@@ -30,7 +30,7 @@ export interface GroupHistoryMessageDto {
   accountId?: string | null;
   tabId?: string | null;
   authorName?: string | null;
-  status?: 'streaming' | 'done' | 'skipped' | 'error' | null;
+  status?: 'streaming' | 'done' | 'skipped' | 'error' | 'timeout' | null;
   mediaCount?: number | null;
   mediaKinds?: Array<'image' | 'video'>;
   interactiveCard?: GroupRoomInteractiveCard | null;
@@ -58,7 +58,15 @@ export interface GroupRoomAttachmentInput {
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
   dataUrl: string;
 }
-export type GroupRoomSendStatus = 'dispatched' | 'busy_or_modal' | 'draft_exists' | 'attachment_rejected' | 'not_ready' | 'reauth_required' | 'unknown';
+export type GroupRoomSendStatus =
+  | 'dispatched'
+  | 'busy_or_modal'
+  | 'draft_exists'
+  | 'attachment_rejected'
+  | 'not_ready'
+  | 'reauth_required'
+  | 'thread_mismatch'
+  | 'unknown';
 export interface GroupRoomSendResult { accountId: string; tabId: string; status: GroupRoomSendStatus; message: string }
 export type GroupRoomInteractiveCard = 'approval' | 'security' | 'connector';
 export interface GroupHistoryExportImageDto {

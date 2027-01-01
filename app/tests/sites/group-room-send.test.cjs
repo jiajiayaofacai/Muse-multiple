@@ -149,3 +149,31 @@ test('group-room-send injects image attachments via DataTransfer and detects ATT
     attachments: [{ name: 'big.png', mimeType: 'image/png', base64: 'iVBORw0KGgo=' }],
   }), 'attachment_rejected');
 });
+
+test('group-room-send enforces expectedThreadPath and fails closed with thread_mismatch', t => {
+  const mismatchCtx = setupPage(t, { pathname: '/', mountSendAfterInput: true });
+  assert.equal(
+    mismatchCtx.run({
+      nonce: 'tm-1',
+      prompt: '不要串发到主对话',
+      expiresAt: Date.now() + 5000,
+      expectedThreadPath: '/thread/group-room-1',
+    }),
+    'thread_mismatch',
+  );
+  assert.equal(mismatchCtx.field.value, '');
+  assert.equal(mismatchCtx.getClicks(), 0);
+
+  const matchCtx = setupPage(t, { pathname: '/thread/group-room-1', mountSendAfterInput: true });
+  assert.equal(
+    matchCtx.run({
+      nonce: 'tm-2',
+      prompt: '发到正确群线程',
+      expiresAt: Date.now() + 5000,
+      expectedThreadPath: '/thread/group-room-1',
+    }),
+    'prepared',
+  );
+  assert.equal(matchCtx.win.__museGroupRoomPoll('tm-2'), 'dispatched');
+  assert.equal(matchCtx.getClicks(), 1);
+});

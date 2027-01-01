@@ -132,6 +132,10 @@ pub(super) fn run(app: &AppHandle, action: Action) -> Result<(), AppError> {
             }
             probe::probe(app, &account_id, &tab_id, probe::Probe::OneTap)
         }
+        Action::ReconnectAccount { account_id } => reconnect_account(app, &account_id),
+        Action::ClearAccountProxyAndReconnect { account_id } => {
+            clear_account_proxy_and_reconnect(app, &account_id)
+        }
         Action::RefreshQuota { account_id, tab_id } => {
             probe::probe(app, &account_id, &tab_id, probe::Probe::Quota)
         }
@@ -279,6 +283,59 @@ fn clear_video_cooldown(app: &AppHandle, account: &str) -> Result<(), AppError> 
         store.view(account, now)
     };
     registry::lock(app)?.set_video_cooldown_view(account, view);
+    Ok(())
+}
+
+fn reconnect_account(app: &AppHandle, account: &str) -> Result<(), AppError> {
+    let normal_tabs = {
+        let r = registry::lock(app)?;
+        r.account(account)?;
+        r.snapshot
+            .tabs
+            .iter()
+            .filter(|tab| tab.account_id == account && tab.purpose == "normal")
+            .map(|tab| tab.id.clone())
+            .collect::<Vec<_>>()
+    };
+    for tab in normal_tabs {
+        views::close(app, account, &tab)?;
+    }
+    create_tab(app, account, "https://muse.ai")?;
+    registry::lock(app)?.diagnostic(
+        Some(account),
+        "account_reconnected",
+        "已重建该账号视图并重新连接；未清除登录资料",
+    );
+    Ok(())
+}
+
+fn clear_account_proxy_and_reconnect(app: &AppHandle, account: &str) -> Result<(), AppError> {
+    registry::lock(app)?.account(account)?;
+    let unbound = crate::feature_store::clear_account_proxy_route(app, account)?;
+    if !unbound {
+        let mut settings = registry::lock(app)?.snapshot.settings.clone();
+        if settings.proxy.enabled {
+            settings.proxy.enabled = false;
+            settings.proxy.host.clear();
+            settings.proxy.port = 0;
+            settings.proxy.username = None;
+            settings.proxy.has_password = false;
+            let state = app.state::<BrowserState>();
+            if let Ok(mut slot) = state.proxy_relay.lock()
+                && let Some(handle) = slot.take()
+            {
+                handle.stop();
+            }
+            let _ = storage::save_settings(&state.root, &settings);
+            registry::lock(app)?.snapshot.settings = settings;
+        }
+    }
+    reconnect_account(app, account)?;
+    registry::lock(app)?.diagnostic(
+        Some(account),
+        "proxy_cleared_reconnected",
+        "已清空代理设置并重新连接；未清除登录资料",
+    );
     Ok(())
 }
 
@@ -779,6 +836,8 @@ fn open_tab(
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,
             load_started_at: Some(registry::now()),
+            load_stage: Some("page"),
+            load_error_code: None,
             can_go_back: false,
             can_go_forward: false,
         });

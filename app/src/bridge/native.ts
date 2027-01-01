@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { CreativeGenerateOptions, CreativeMode, CreativeTask } from '../../contracts/creative';
 import type { CommandError, ContentBounds, MemoryMetricsSnapshotDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import type { AccountOrganizationSnapshot } from '../../contracts/account-organization';
@@ -195,6 +195,12 @@ export class NativeBridge {
   }
   configureProxyAuth(username: string, password: string): Promise<ProxyRelayStatus> {
     return this.auditedInvoke('feature:proxy-auth-configure', 'proxy_configure_auth', { username, password });
+  }
+  downloadVerifiedUpdate(tag: string, installerKind: 'nsis' | 'msi' = 'nsis'): Promise<import('../../contracts/workspace').UpdaterDownloadResultDto> {
+    return this.auditedInvoke('feature:updater-download', 'updater_download_verified', { tag, installerKind });
+  }
+  installVerifiedUpdateAndExit(downloadId: string): Promise<void> {
+    return this.auditedInvoke('feature:updater-install', 'updater_install_and_exit', { downloadId });
   }
 
   dispose(): void {

@@ -247,7 +247,7 @@ export function createWorkdataTransferPanel(bridge: WorkdataTransferBridge, conf
                   text: msg.text,
                   accountId: msg.accountId ?? null,
                   authorName: msg.authorName ?? null,
-                  status: msg.status ?? null,
+                  status: msg.status === 'timeout' ? 'error' : (msg.status ?? null),
                   mediaCount: msg.mediaCount ?? null,
                   mediaKinds: msg.mediaKinds ?? [],
                   interactiveCard: msg.interactiveCard ?? null,

@@ -28,6 +28,7 @@ export function accountMenuModel(snapshot: WorkspaceSnapshot | null, id: string)
     { action: 'export-musecred', label: '导出加密凭据 (.musecred)', short: '导出', enabled: !!tab },
     { action: 'import-musecred', label: '导入加密凭据 (.musecred)', short: '恢复', enabled: !!tab },
     { action: 'refresh-account', label: '刷新此账号当前标签', short: '刷新', enabled: !!tab },
+    { action: 'reconnect-account', label: '重新连接（不删资料）', short: '重连', enabled: !!tab },
     { action: 'keep-account-awake', label: keptAwake ? '解除保持活动' : '保持活动', short: keptAwake ? '解除' : '保护', enabled: true },
     { action: 'toggle-hibernate', label: hibernated ? '移出休眠组' : '移入休眠组', short: hibernated ? '移出' : '冻组', enabled: snapshot.activeAccountId !== id || hibernated },
     { action: 'prewarm-account', label: prewarmed ? '浏览器已预热' : '预热浏览器（不加载网页）', short: '预热', enabled: tabs.length === 0 && snapshot.activeAccountId !== id && !hibernated },

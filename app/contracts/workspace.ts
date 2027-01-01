@@ -13,6 +13,14 @@ export interface AccountDto {
   lastQuotaSummary?: AccountQuotaDto | null;
 }
 
+export type TabLoadStageDto = 'proxy' | 'page' | 'session' | 'ready' | 'error';
+export type TabLoadErrorCodeDto =
+  | 'proxy_auth_407'
+  | 'proxy_unreachable'
+  | 'page_timeout'
+  | 'session_reauth'
+  | 'navigation_error';
+
 export interface TabDto {
   id: string;
   accountId: string;
@@ -23,6 +31,8 @@ export interface TabDto {
   displayUrl: string;
   loadState: 'loading' | 'ready' | 'error';
   loadStartedAt?: number | null;
+  loadStage?: TabLoadStageDto | null;
+  loadErrorCode?: TabLoadErrorCodeDto | null;
   canGoBack: boolean;
   canGoForward: boolean;
 }
@@ -115,6 +125,7 @@ export interface SettingsDto {
   autoApproveLevel?: AutoApproveLevelDto;
   videoQuotaAutoFailover?: boolean;
   groupNotificationsEnabled?: boolean;
+  disableHardwareAcceleration?: boolean;
 }
 
 export interface DiagnosticDto {
@@ -206,9 +217,32 @@ export type WorkspaceAction =
   | { type: 'refreshQuota'; accountId: string; tabId: string }
   | { type: 'wakeAccountVm'; accountId: string; tabId: string }
   | { type: 'triggerOneTapRenewal'; accountId: string; tabId: string }
+  | { type: 'reconnectAccount'; accountId: string }
+  | { type: 'clearAccountProxyAndReconnect'; accountId: string }
   | { type: 'switchHighestQuotaAccount' }
   | { type: 'openProjectLink'; kind: 'github' | 'docs' | 'releases' }
   | { type: 'updateAccountOrganization'; entries: { accountId: string; tags: string[]; groupName: string | null; pinned: boolean; sortOrder: number }[] };
+
+export interface UpdaterDownloadResultDto {
+  downloadId: string;
+  tag: string;
+  assetName: string;
+  sha256: string;
+  sizeBytes: number;
+  installerKind: 'nsis' | 'msi';
+}
+
+export type TaskInboxItemKindDto = 'reply' | 'card' | 'download' | 'creative' | 'slow_load';
+
+export interface TaskInboxItemDto {
+  id: string;
+  accountId: string;
+  groupId?: string | null;
+  kind: TaskInboxItemKindDto;
+  safeTitle: string;
+  createdAt: number;
+  read: boolean;
+}
 
 // Commands: workspace_layout_begin() returns the last layoutSeq after hiding old views;
 // workspace_snapshot(), workspace_action({action}), workspace_layout({bounds}).

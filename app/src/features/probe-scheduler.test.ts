@@ -85,4 +85,30 @@ describe('probe-scheduler', () => {
     expect(order).toEqual(['start:a', 'start:b', 'end:b', 'end:a']);
     scheduler.dispose();
   });
+
+  it('覆盖定时器清理、关闭同代理隔离、空目标与 dispose 后不再执行', async () => {
+    vi.useFakeTimers();
+    const runQuota = vi.fn().mockResolvedValue(undefined);
+    const runSession = vi.fn().mockResolvedValue(undefined);
+    let current: WorkspaceSnapshot | null = makeSnapshot(15, 6);
+    const scheduler = createProbeScheduler({ getSnapshot: () => current, runQuota, runSession });
+    scheduler.update(current);
+    // 6h keepAlive timer triggers session check
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60_000 + 2000);
+    expect(runSession).toHaveBeenCalled();
+
+    // Turning timers off clears both intervals
+    current = { ...makeSnapshot(0, 0), settings: { ...makeSnapshot(0, 0).settings, isolateSameProxyKeepAlive: false } };
+    scheduler.update(current);
+    expect(await scheduler.runBatchNow(false)).toBe(2);
+
+    // Null snapshot yields 0 targets
+    current = null;
+    expect(await scheduler.runBatchNow(true)).toBe(0);
+
+    // Disposed scheduler ignores update & runBatchNow
+    scheduler.dispose();
+    scheduler.update(makeSnapshot(15, 6));
+    expect(await scheduler.runBatchNow(true)).toBe(0);
+  });
 });

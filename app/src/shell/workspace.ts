@@ -1,8 +1,19 @@
 import type { CollaborationGroup } from '../../contracts/feature-expansion';
-import type { MemoryMetricsSnapshotDto, SettingsDto, TabDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
+import type { MemoryMetricsSnapshotDto, SettingsDto, TabDto, UpdaterDownloadResultDto, WorkspaceAction, WorkspaceSnapshot } from '../../contracts/workspace';
 import { NativeBridge, safeError, type AuditOutcome, type AuditRecord } from '../bridge/native';
 import { NativeLayout } from '../bridge/layout';
-import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, quotaBalance, quotaCardSummary, quotaRefreshTargets, quotaRingSpec, slowLoadBannerState, videoCooldownActive } from '../features/workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountLabel, accountMetadata, acceptSnapshot, accountPresence, accountProbeMessage, displayAccountIdentifier, isReadyMuseTab, navigationUrl, pickBestAvailableAccount, quotaBalance, quotaCardSummary, quotaRefreshTargets, quotaRingSpec, slowLoadBannerState, videoCooldownActive } from '../features/workspace-state';
+import {
+  appendTaskInboxItem,
+  loadTaskInbox,
+  markAccountInboxRead,
+  markAllInboxRead,
+  markInboxItemRead,
+  renderTaskInboxMarkup,
+  saveTaskInbox,
+  totalUnreadCount,
+  unreadCountByAccount,
+} from '../features/task-inbox';
 import { createProbeScheduler } from '../features/probe-scheduler';
 import { buildAccountHealthAudit, HIGH_MEMORY_IDLE_MIB, type AccountHealthAuditReport } from '../features/account-audit';
 import { accountAvatarWithRing, dashboardPage, homePage, renderUpdateDetails, settingsPage } from '../features/pages';
@@ -95,7 +106,13 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   let probeFeedbackId: string | null = null;
   let updateStatus = '等待检查';
   let updateInfo: ReleaseCheckResult | null = null;
+  let verifiedUpdate: UpdaterDownloadResultDto | null = null;
   let checkingUpdates = false;
+  let inboxItems = loadTaskInbox();
+  let inboxQuery = '';
+  let inboxUnreadOnly = false;
+  let lastSavedDownloadDiagId = 0;
+  let downloadToastTimer: number | null = null;
   let slowLoadTimer: number | null = null;
   let lastSlowBannerVisible = false;
   let lastCreativeRoute: CreativeRoute = 'creative-image';
@@ -125,6 +142,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         <button type="button" class="dock-btn" data-action="open-creative-hub" title="创意工坊：图片 / 视频 / 画布 / 素材库">${icon('sparkle')}<span>创意</span></button>
         <button type="button" class="dock-btn" data-action="proxy-pools" title="代理池">${icon('proxy')}<span>代理</span></button>
         <button type="button" class="dock-btn" data-action="open-tools-hub" title="工具箱：整理 / 历史 / 队列 / 协作组 / 迁移">${icon('wrench')}<span>工具</span></button>
+        <button type="button" class="dock-btn" data-action="open-task-inbox" title="任务收件箱">${icon('inbox')}<span>收件箱</span><span class="dock-badge" data-inbox-count hidden></span></button>
       </div>
       <div class="dock-bottom">
         <div class="dock-theme-toggle" role="group" aria-label="界面主题切换">
@@ -153,7 +171,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         <div class="native-slot" data-testid="native-slot"><div class="slot-placeholder"></div></div>
       </section>
       <section id="workspace-console" class="console" aria-label="工作台控制台" hidden><header class="console-head"><strong>${icon('terminal')}控制台</strong><span>仅显示原生安全诊断与脱敏操作审计</span><div class="console-tools"><label>级别 <select aria-label="筛选诊断级别"><option value="all">全部</option><option value="error">错误</option><option value="warn">警告</option><option value="info">信息</option></select></label><button class="text-button" data-action="clear-console">隐藏当前显示</button><button class="text-button" data-action="delete-audit-log">删除持久日志</button><button class="icon-button" data-action="console" aria-label="收起控制台">${icon('close')}</button></div></header><div class="logs" role="log" aria-live="off"></div><footer>持久日志：应用数据目录/m0-verification/action-audit.json · 隐藏只影响当前视图；删除会保留删除动作记录</footer></section>
-    </main></div><dialog class="workspace-dialog" aria-labelledby="dialog-title"></dialog>`;
+    </main></div><dialog class="workspace-dialog" aria-labelledby="dialog-title"></dialog><dialog class="task-inbox-dialog" aria-labelledby="inbox-dialog-title"></dialog><div class="download-toast" hidden role="status" aria-live="polite"></div>`;
 
   const find = <T extends HTMLElement = HTMLElement>(selector: string): T => {
     const element = root.querySelector<T>(selector);
@@ -440,6 +458,17 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         await navigatePage(target);
         return;
       }
+      if (id === 'action:open-task-inbox') {
+        await openTaskInbox();
+        return;
+      }
+      if (id === 'action:mark-all-inbox-read') {
+        inboxItems = markAllInboxRead(inboxItems);
+        saveTaskInbox(inboxItems);
+        syncInboxBadge();
+        renderSidebar();
+        return;
+      }
       if (id === 'action:toggle-theme') {
         const nextTheme = currentResolvedTheme() === 'light' ? 'dark' : 'light';
         quickThemeOverride = nextTheme;
@@ -483,7 +512,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   });
 
   function syncLayout(): void {
-    const blockedByDialog = dialog.open || openingDialog || commandPalette.isOpen();
+    const blockedByDialog = dialog.open || openingDialog || commandPalette.isOpen() || taskInboxDialog.open;
     if (ready && route === 'group-room' && selectedGroupId) {
       void layout.setActiveGroupId(selectedGroupId).catch(showLayoutError);
       if (!blockedByDialog && groupRoom.getSlots().length > 0) {
@@ -556,8 +585,11 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const detailTitle = [name, summary, extraLabel].filter(Boolean).join(' ');
     const compactTitle = [name || rowIdentifier, summary, extraLabel, presence.label].filter(Boolean).join(' · ');
     const rowTitle = sidebarCompact ? compactTitle : [rowIdentifier, detailTitle].filter(Boolean).join(' · ');
+    const unreadDot = unreadCountByAccount(inboxItems, account.id) > 0
+      ? '<span class="account-unread-dot" aria-label="有未读提醒"></span>'
+      : '';
     return `<div class="account-item" data-id="${esc(account.id)}"><button class="account-row ${isSelected ? 'active' : ''}" data-action="select-account" data-id="${esc(account.id)}" aria-label="打开账号 ${label}" title="${esc(rowTitle)}" ${ready ? '' : 'disabled'} ${isSelected ? 'aria-current="page"' : ''}>
-        <span class="avatar-wrap">${accountAvatarWithRing(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl), quota)}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}</span><span class="account-detail">${detailParts.join(' ')}</span></span></button>
+        <span class="avatar-wrap">${accountAvatarWithRing(name || rowIdentifier, accountAvatarDataUrl(account, museProfile?.avatarDataUrl), quota)}<i class="presence-pip ${presence.kind}${cooling ? ' warning' : ''}" aria-hidden="true"></i></span><span class="account-copy"><span class="account-identifier" data-line="single">${esc(rowIdentifier)}${unreadDot}</span><span class="account-detail">${detailParts.join(' ')}</span></span></button>
         <button class="icon-button account-menu-trigger" data-action="account-menu" data-id="${esc(account.id)}" aria-label="${label} 的账号操作" aria-haspopup="menu" aria-expanded="false" title="${label} 的账号操作" ${ready ? '' : 'disabled'}>${icon('more')}</button></div>`;
   }
 
@@ -855,6 +887,100 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     refreshFolderMenu();
   }
 
+  const taskInboxDialog = find<HTMLDialogElement>('.task-inbox-dialog');
+  const downloadToast = find<HTMLElement>('.download-toast');
+
+  function syncInboxBadge(): void {
+    const badge = root.querySelector<HTMLElement>('[data-inbox-count]');
+    if (!badge) return;
+    const count = totalUnreadCount(inboxItems);
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.hidden = count === 0;
+  }
+
+  function pushInboxItem(input: Parameters<typeof appendTaskInboxItem>[1]): void {
+    const next = appendTaskInboxItem(inboxItems, input);
+    if (next.length !== inboxItems.length || next[next.length - 1]?.id !== inboxItems[inboxItems.length - 1]?.id) {
+      inboxItems = next;
+      saveTaskInbox(inboxItems);
+      syncInboxBadge();
+    }
+  }
+
+  function renderInboxDialog(): void {
+    const names = new Map((snapshot?.accounts ?? []).map(a => [a.id, accountLabel(a)]));
+    taskInboxDialog.innerHTML = renderTaskInboxMarkup(inboxItems, inboxQuery, inboxUnreadOnly, names);
+  }
+
+  async function openTaskInbox(): Promise<void> {
+    if (disposed || taskInboxDialog.open) return;
+    await layout.setMultiSlots(null);
+    await layout.setVisible(false);
+    renderInboxDialog();
+    taskInboxDialog.showModal();
+  }
+
+  function showDownloadToast(): void {
+    downloadToast.innerHTML = `<span>网页下载已保存到设置的文件夹</span><button type="button" class="secondary" data-action="open-latest-download">打开所在文件夹</button><button type="button" class="icon-button" data-action="dismiss-download-toast" aria-label="关闭提示">${icon('close')}</button>`;
+    downloadToast.hidden = false;
+    if (downloadToastTimer !== null) window.clearTimeout(downloadToastTimer);
+    downloadToastTimer = window.setTimeout(() => {
+      downloadToast.hidden = true;
+      downloadToastTimer = null;
+    }, 8_000);
+  }
+
+  taskInboxDialog.addEventListener('close', () => { syncLayout(); });
+  taskInboxDialog.addEventListener('input', event => {
+    const target = event.target as HTMLElement;
+    if (target.matches('.inbox-search')) {
+      inboxQuery = (target as HTMLInputElement).value;
+      renderInboxDialog();
+      const input = taskInboxDialog.querySelector<HTMLInputElement>('.inbox-search');
+      if (input) { input.focus(); input.setSelectionRange(inboxQuery.length, inboxQuery.length); }
+    }
+  });
+  taskInboxDialog.addEventListener('change', event => {
+    const target = event.target as HTMLElement;
+    if (target.matches('.inbox-unread-toggle input[type="checkbox"]')) {
+      inboxUnreadOnly = (target as HTMLInputElement).checked;
+      renderInboxDialog();
+    }
+  });
+  taskInboxDialog.addEventListener('click', event => {
+    const btn = (event.target as Element).closest<HTMLButtonElement>('button');
+    if (!btn) return;
+    const inboxAction = btn.dataset.inboxAction;
+    if (inboxAction === 'close') { taskInboxDialog.close(); return; }
+    if (inboxAction === 'mark-all-read') {
+      inboxItems = markAllInboxRead(inboxItems);
+      saveTaskInbox(inboxItems);
+      syncInboxBadge();
+      renderInboxDialog();
+      renderSidebar();
+      return;
+    }
+    const itemId = btn.dataset.inboxItemId;
+    const accountId = btn.dataset.inboxAccountId;
+    const groupId = btn.dataset.inboxGroupId;
+    if (itemId) {
+      inboxItems = markInboxItemRead(inboxItems, itemId);
+      saveTaskInbox(inboxItems);
+      syncInboxBadge();
+      taskInboxDialog.close();
+      if (groupId) {
+        selectedGroupId = groupId;
+        groupUnread.delete(groupId);
+        route = 'group-room';
+        void layout.setMultiSlots(null);
+        void layout.setVisible(false);
+        render();
+      } else if (accountId) {
+        void selectAccount(accountId);
+      }
+    }
+  });
+
   function renderSlowLoadBanner(): void {
     const state = route === 'account' ? slowLoadBannerState(currentTab()) : null;
     const visible = Boolean(state);
@@ -862,12 +988,26 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       slowLoadBanner.hidden = true;
       slowLoadBanner.replaceChildren();
     } else {
+      const stages: Array<{ key: string; label: string }> = [
+        { key: 'proxy', label: '代理/网络' },
+        { key: 'page', label: '页面加载' },
+        { key: 'session', label: '会话就绪' },
+      ];
+      const pills = `<span class="slow-load-stages">${stages.map(s => `<span class="stage-pill${state.diagnosticStage === s.key ? ' is-active' : ''}">${s.label}</span>`).join('')}</span>`;
       const actions = state.showActions
-        ? `<div class="slow-load-actions"><button type="button" class="secondary" data-action="reload">重新加载</button><button type="button" class="secondary" data-action="proxy-pools">检查代理</button></div>`
+        ? `<div class="slow-load-actions"><button type="button" class="secondary" data-action="reload">重新加载</button><button type="button" class="secondary" data-action="reconnect-account">重新连接</button><button type="button" class="secondary" data-action="clear-proxy-reconnect">清空代理直连</button><button type="button" class="secondary" data-action="proxy-pools">检查代理</button></div>`
         : '';
       slowLoadBanner.className = `slow-load-banner stage-${state.stage}`;
-      slowLoadBanner.innerHTML = `<span>${esc(state.message)}</span>${actions}`;
+      slowLoadBanner.innerHTML = `${pills}<span>${esc(state.message)}</span>${actions}`;
       slowLoadBanner.hidden = false;
+      if (state.showActions && selectedAccountId && currentTab()) {
+        pushInboxItem({
+          accountId: selectedAccountId,
+          kind: 'slow_load',
+          safeTitle: `页面冷加载超过 ${state.elapsedSec}s，可检查网络或代理`,
+          dedupeKey: `slow:${currentTab()!.id}`,
+        });
+      }
     }
     if (visible !== lastSlowBannerVisible) {
       lastSlowBannerVisible = visible;
@@ -892,9 +1032,37 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     const accountTabs = snapshot?.tabs.filter(tab => tab.accountId === selectedAccountId) ?? [];
     const active = currentTab();
     tabs.innerHTML = accountTabStrip(snapshot, selectedAccountId);
-    const notice = accountRequestNotice(snapshot, selectedAccountId);
+    const activeRuntime = snapshot?.runtimes.find(rt => rt.accountId === selectedAccountId);
+    const needQuickSwitch = Boolean(
+      activeRuntime && (
+        activeRuntime.quota?.quotaTier === 'depleted'
+        || activeRuntime.quota?.quotaTier === 'low'
+        || videoCooldownActive(activeRuntime)
+      ),
+    );
+    const bestAlt = needQuickSwitch
+      ? pickBestAvailableAccount(snapshot, selectedAccountId, { preferVideo: videoCooldownActive(activeRuntime) })
+      : null;
+    const quickSwitchHtml = bestAlt
+      ? `<button type="button" class="secondary quick-switch-btn" data-action="switch-available-account" data-account-id="${esc(bestAlt.id)}">切可用号 · ${esc(accountLabel(bestAlt))}</button>`
+      : '';
+    const noticeBase = accountRequestNotice(snapshot, selectedAccountId);
+    const notice = [noticeBase, quickSwitchHtml].filter(Boolean).join(' ');
     if (accountNotice.innerHTML !== notice) accountNotice.innerHTML = notice;
     accountNotice.hidden = !notice;
+    const latestDl = [...(snapshot?.diagnostics ?? [])].reverse().find(d => d.code === 'download_saved');
+    if (latestDl && latestDl.id > lastSavedDownloadDiagId) {
+      if (lastSavedDownloadDiagId > 0) {
+        showDownloadToast();
+        pushInboxItem({
+          accountId: latestDl.accountId ?? selectedAccountId ?? 'system',
+          kind: 'download',
+          safeTitle: '网页下载已保存到设置的文件夹',
+          dedupeKey: `dl:${latestDl.id}`,
+        });
+      }
+      lastSavedDownloadDiagId = latestDl.id;
+    }
     if (lastAddressTab !== (active?.id ?? null) || document.activeElement !== address) {
       address.value = active?.displayUrl === 'about:blank' ? '' : active?.displayUrl ?? '';
     }
@@ -1025,6 +1193,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
   async function checkForUpdates(): Promise<void> {
     if (checkingUpdates) return;
     checkingUpdates = true;
+    verifiedUpdate = null;
     updateStatus = '正在检查 GitHub Releases…';
     const statusNode = updateStatusNode();
     if (statusNode) statusNode.textContent = updateStatus;
@@ -1041,7 +1210,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         const statusNode = updateStatusNode();
         if (statusNode) statusNode.textContent = updateStatus;
         const detailsNode = page.querySelector<HTMLElement>('#update-details');
-        if (detailsNode) detailsNode.innerHTML = renderUpdateDetails(updateInfo);
+        if (detailsNode) detailsNode.innerHTML = renderUpdateDetails(updateInfo, verifiedUpdate);
         updateButton()?.removeAttribute('disabled');
       }
     }
@@ -1073,6 +1242,12 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       if (await perform({ type: 'activateAccount', accountId })) {
         selectedAccountId = accountId;
         route = 'account';
+        const nextInbox = markAccountInboxRead(inboxItems, accountId);
+        if (nextInbox.some((it, i) => it.read !== inboxItems[i]?.read)) {
+          inboxItems = nextInbox;
+          saveTaskInbox(inboxItems);
+          syncInboxBadge();
+        }
       }
       render();
     } catch (error) { showLayoutError(error); }
@@ -1653,6 +1828,62 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (action === 'docs' || action === 'github') { await perform({ type: 'openProjectLink', kind: action }); return; }
     if (action === 'open-muse') return openUrl('https://muse.ai/');
     if (action === 'check-updates') { await checkForUpdates(); return; }
+    if (action === 'open-task-inbox') { await openTaskInbox(); return; }
+    if (action === 'dismiss-download-toast') { downloadToast.hidden = true; return; }
+    if (action === 'open-latest-download') {
+      downloadToast.hidden = true;
+      try {
+        const hist = await bridge.taskHistory();
+        const latestSaved = hist.downloads.find(d => d.state === 'saved');
+        if (latestSaved) {
+          await bridge.openDownloadLocation(latestSaved.id);
+          return;
+        }
+      } catch { /* fall through to task-history page */ }
+      await navigatePage('task-history');
+      return;
+    }
+    if (action === 'switch-available-account') {
+      const targetId = button.dataset.accountId;
+      if (targetId) await selectAccount(targetId);
+      return;
+    }
+    if (action === 'reconnect-account') {
+      const targetId = button.dataset.id || selectedAccountId;
+      if (targetId) await perform({ type: 'reconnectAccount', accountId: targetId });
+      return;
+    }
+    if (action === 'clear-proxy-reconnect') {
+      const targetId = button.dataset.id || selectedAccountId;
+      if (targetId) await perform({ type: 'clearAccountProxyAndReconnect', accountId: targetId });
+      return;
+    }
+    if (action === 'download-verified-update') {
+      const tag = button.dataset.releaseTag;
+      if (!tag) return;
+      button.disabled = true;
+      button.textContent = '正在下载并校验 SHA-256…';
+      try {
+        verifiedUpdate = await bridge.downloadVerifiedUpdate(tag, 'nsis');
+        const detailsNode = page.querySelector<HTMLElement>('#update-details');
+        if (detailsNode) detailsNode.innerHTML = renderUpdateDetails(updateInfo, verifiedUpdate);
+      } catch (error) {
+        showError(error);
+        button.disabled = false;
+        button.textContent = '下载并校验安装包（NSIS）';
+      }
+      return;
+    }
+    if (action === 'install-verified-update') {
+      const dlId = button.dataset.downloadId;
+      if (!dlId) return;
+      try {
+        await bridge.installVerifiedUpdateAndExit(dlId);
+      } catch (error) {
+        showError(error);
+      }
+      return;
+    }
     if (action === 'open-releases') { await perform({ type: 'openProjectLink', kind: 'releases' }); return; }
     if (action === 'test-parent') return openUrl('http://127.0.0.1:4317');
     if (action === 'test-auth') return openUrl('http://127.0.0.1:4318');
@@ -1717,6 +1948,7 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         oneTapRenewalEnabled: (form.elements.namedItem('oneTapRenewalEnabled') as HTMLInputElement).checked,
         videoQuotaAutoFailover: (form.elements.namedItem('videoQuotaAutoFailover') as HTMLInputElement).checked,
         groupNotificationsEnabled: (form.elements.namedItem('groupNotificationsEnabled') as HTMLInputElement).checked,
+        disableHardwareAcceleration: (form.elements.namedItem('disableHardwareAcceleration') as HTMLInputElement | null)?.checked ?? false,
       };
       if (await perform({ type: 'updateSettings', settings, chooseFolder })) {
         find('.settings-save-status').textContent = chooseFolder ? '下载位置已更新。' : '设置已保存到本机。';
@@ -1998,6 +2230,10 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
     if (slowLoadTimer !== null) {
       window.clearInterval(slowLoadTimer);
       slowLoadTimer = null;
+    }
+    if (downloadToastTimer !== null) {
+      window.clearTimeout(downloadToastTimer);
+      downloadToastTimer = null;
     }
     commandPalette.dispose();
     root.removeEventListener('error', avatarErrorHandler, true);

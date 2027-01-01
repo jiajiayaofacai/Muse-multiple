@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, formatQuotaDisplay, navigationUrl, acceptSnapshot, poolQuotaSummary, quotaBalance, quotaCardSummary, quotaRingSpec, slowLoadBannerState, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
+import { accountAvatarDataUrl, accountIdentifierInput, accountMetadata, accountName, accountPresence, accountProbeMessage, displayAccountIdentifier, formatQuotaDisplay, navigationUrl, acceptSnapshot, pickBestAvailableAccount, poolQuotaSummary, quotaBalance, quotaCardSummary, quotaRingSpec, slowLoadBannerState, videoCooldownActive, videoCooldownLabel, videoReadyAccounts, workspaceCounts, accountNewWindowDiagnostic, quotaRefreshTargets } from './workspace-state';
 
 const snapshot = (revision: number): WorkspaceSnapshot => ({
   revision, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -373,5 +373,30 @@ describe('slowLoadBannerState 冷加载慢提示', () => {
     expect(stalled?.elapsedSec).toBe(45);
     expect(stalled?.showActions).toBe(true);
     expect(stalled?.message).toContain('不代表账号掉线');
+    expect(stalled?.diagnosticStage).toBe('page');
+  });
+
+  it('pickBestAvailableAccount 优先同分组并跳过休眠、重登、冷却与耗尽账号', () => {
+    const now = Date.now();
+    const s = snapshot(10);
+    s.accounts = [
+      { id: 'cur', name: '当前', note: '', lastUsedAt: 1, groupName: 'G1' },
+      { id: 'hib', name: '休眠', note: '', lastUsedAt: 1, groupName: 'G1', hibernated: true },
+      { id: 'reauth', name: '重登', note: '', lastUsedAt: 1, groupName: 'G1' },
+      { id: 'cool', name: '冷却', note: '', lastUsedAt: 1, groupName: 'G1' },
+      { id: 'g1-ok', name: '同组可用', note: '', lastUsedAt: 1, groupName: 'G1' },
+      { id: 'g2-unlim', name: '跨组无限', note: '', lastUsedAt: 1, groupName: 'G2' },
+    ];
+    s.runtimes = [
+      { accountId: 'cur', lifecycle: 'active', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'depleted', remainingPercent: 0, checkedAt: now, safeMessage: null, quotaTier: 'depleted' } },
+      { accountId: 'reauth', lifecycle: 'background', sessionStatus: 'reauthRequired', activeTabId: null, protectionReasons: [] },
+      { accountId: 'cool', lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], videoCooldown: { active: true, until: now + 60_000, reason: 'limit', kind: 'rolling24h', count24h: 3 } },
+      { accountId: 'g1-ok', lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'available', remainingPercent: 40, checkedAt: now, safeMessage: null, extraState: 'available', quotaTier: 'normal' } },
+      { accountId: 'g2-unlim', lifecycle: 'background', sessionStatus: 'confirmed', activeTabId: null, protectionReasons: [], quota: { state: 'unlimited', remainingPercent: null, checkedAt: now, safeMessage: null, quotaTier: 'normal' } },
+    ];
+    expect(pickBestAvailableAccount(null, 'cur')).toBeNull();
+    expect(pickBestAvailableAccount(s, 'cur', { preferVideo: true, nowMs: now })?.id).toBe('g1-ok');
+    s.accounts = s.accounts.filter(a => a.id !== 'g1-ok');
+    expect(pickBestAvailableAccount(s, 'cur', { preferVideo: true, nowMs: now })?.id).toBe('g2-unlim');
   });
 });

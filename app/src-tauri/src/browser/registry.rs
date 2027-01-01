@@ -244,6 +244,19 @@ impl Registry {
             if result.session_status == "reauthRequired" {
                 runtime.quota = Some(super::quota::unknown("reauth"));
             }
+            if let Ok(tab_index) = self.tab(account, tab) {
+                match result.session_status {
+                    "confirmed" => {
+                        self.snapshot.tabs[tab_index].load_stage = Some("ready");
+                        self.snapshot.tabs[tab_index].load_error_code = None;
+                    }
+                    "reauthRequired" => {
+                        self.snapshot.tabs[tab_index].load_stage = Some("error");
+                        self.snapshot.tabs[tab_index].load_error_code = Some("session_reauth");
+                    }
+                    _ => {}
+                }
+            }
             self.changed();
             true
         } else {
@@ -528,6 +541,7 @@ impl Registry {
     }
 
     // A failed refresh never overwrites a known reading; a partial weekly refresh keeps prior extra tokens marked stale.
+    // Older checked_at timestamps or degraded empty available readings never overwrite newer valid readings.
     fn settle_quota(previous: Option<AccountQuota>, mut next: AccountQuota) -> AccountQuota {
         match previous {
             Some(known)
@@ -537,6 +551,29 @@ impl Registry {
                     safe_message: next.safe_message,
                     ..known
                 }
+            }
+            Some(known)
+                if matches!(known.state, "available" | "unlimited" | "depleted")
+                    && matches!(next.state, "available" | "unlimited" | "depleted")
+                    && known
+                        .checked_at
+                        .zip(next.checked_at)
+                        .is_some_and(|(prev_ts, next_ts)| next_ts < prev_ts) =>
+            {
+                AccountQuota {
+                    stale: true,
+                    ..known
+                }
+            }
+            Some(known)
+                if known.remaining_percent.is_some()
+                    && next.state == "available"
+                    && next.remaining_percent.is_none() =>
+            {
+                next.remaining_percent = known.remaining_percent;
+                next.used_percent = known.used_percent;
+                next.stale = true;
+                next
             }
             Some(known)
                 if matches!(next.state, "available" | "depleted")
@@ -859,6 +896,8 @@ impl Registry {
             display_url,
             load_state: LoadState::Loading,
             load_started_at: Some(now()),
+            load_stage: Some("page"),
+            load_error_code: None,
             can_go_back: false,
             can_go_forward: false,
         });
@@ -919,6 +958,8 @@ impl Registry {
             display_url,
             load_state: LoadState::Loading,
             load_started_at: Some(now()),
+            load_stage: Some("page"),
+            load_error_code: None,
             can_go_back: false,
             can_go_forward: false,
         });
@@ -1140,6 +1181,8 @@ mod tests {
                 display_url: "about:blank".into(),
                 load_state: LoadState::Loading,
                 load_started_at: Some(now()),
+                load_stage: Some("page"),
+                load_error_code: None,
                 can_go_back: false,
                 can_go_forward: false,
             });
@@ -2075,6 +2118,8 @@ mod tests {
             display_url: "about:blank".into(),
             load_state: LoadState::Loading,
             load_started_at: Some(now()),
+            load_stage: Some("page"),
+            load_error_code: None,
             can_go_back: false,
             can_go_forward: false,
         });
