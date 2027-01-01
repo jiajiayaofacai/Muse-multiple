@@ -1108,9 +1108,12 @@ fn normalize_group_history(
             account_id: msg.account_id.filter(|id| id.chars().count() <= 64),
             tab_id: msg.tab_id.filter(|id| id.chars().count() <= 64),
             author_name: msg.author_name.map(|n| sanitize_group_text(&n, 120)),
-            status: msg
-                .status
-                .filter(|s| matches!(s.as_str(), "streaming" | "done" | "skipped" | "error")),
+            status: msg.status.filter(|s| {
+                matches!(
+                    s.as_str(),
+                    "streaming" | "done" | "skipped" | "error" | "timeout"
+                )
+            }),
             media_count: msg.media_count.map(|c| c.min(16)),
             media_kinds,
             interactive_card: msg
@@ -1495,8 +1498,9 @@ pub async fn group_history_open_export(
     }
     #[cfg(windows)]
     {
+        let clean = crate::browser::product_store::explorer_select_path(&canonical_file);
         std::process::Command::new("explorer.exe")
-            .args(["/select,", canonical_file.to_string_lossy().as_ref()])
+            .args(["/select,", clean.as_str()])
             .spawn()
             .map(|_| ())
             .map_err(|_| AppError::new("group_export_open_failed", "无法打开导出目录。"))
@@ -1652,6 +1656,43 @@ pub(crate) fn checked_group_message(
         ));
     }
     Ok(preview)
+}
+
+pub(crate) fn clear_account_proxy_route(
+    app: &AppHandle,
+    account_id: &str,
+) -> Result<bool, AppError> {
+    if !browser::valid_uuid(account_id) {
+        return Err(error("account_not_found", "账号 ID 无效。", false));
+    }
+    let _operation = browser::feature_operation(app)?;
+    let mut store = load(app)?;
+    let before = store.proxy_routes.len();
+    store
+        .proxy_routes
+        .retain(|route| route.account_id != account_id);
+    let changed = store.proxy_routes.len() != before;
+    if changed {
+        save(app, &mut store)?;
+    }
+    Ok(changed)
+}
+
+pub(crate) fn group_member_thread_path(
+    app: &AppHandle,
+    group_id: &str,
+    account_id: &str,
+) -> Option<String> {
+    if !browser::valid_uuid(group_id) || !browser::valid_uuid(account_id) {
+        return None;
+    }
+    let _operation = browser::feature_operation(app).ok()?;
+    let store = load(app).ok()?;
+    store
+        .groups
+        .iter()
+        .find(|g| g.id == group_id)
+        .and_then(|g| g.member_threads.get(account_id).cloned())
 }
 
 pub(crate) fn remove_account_references(app: &AppHandle, account_id: &str) -> Result<(), AppError> {

@@ -48,4 +48,30 @@ describe('上传图片预压缩', () => {
     expect(res.compressed).toBe(false);
     expect(res.dataUrl).toMatch(/^data:image\/webp;base64,/);
   });
+
+  it('覆盖扩展名回退 MIME、webp 输出、getContext 为空与 toBlob 始终为空/超限', async () => {
+    const noType = new File([new Uint8Array([1, 2, 3])], 'pic.png');
+    expect((await preprocessImageForUpload(noType, 1024)).dataUrl).toMatch(/^data:image\/png;base64,/);
+
+    const unknownType = new File([new Uint8Array([1, 2, 3])], 'pic.bin');
+    expect((await preprocessImageForUpload(unknownType, 1024)).dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+
+    const close = vi.fn();
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 0, height: 0, close }));
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValueOnce(null);
+    const big = new File([new Uint8Array(2048)], 'big.webp', { type: 'image/webp' });
+    expect((await preprocessImageForUpload(big, 512)).compressed).toBe(false);
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(null));
+    expect((await preprocessImageForUpload(big, 512)).compressed).toBe(false);
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb) {
+      const orig = HTMLCanvasElement.prototype.toBlob;
+      void orig;
+      cb(null);
+    });
+    Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', { configurable: true, value: undefined });
+    expect((await preprocessImageForUpload(big, 512)).compressed).toBe(false);
+  });
 });

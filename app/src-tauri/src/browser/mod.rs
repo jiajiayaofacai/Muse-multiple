@@ -645,3 +645,25 @@ pub fn clear_audit(app: &AppHandle) -> Result<AuditSnapshot, AppError> {
     )?;
     Ok(log.snapshot())
 }
+
+/// Close child WebView2 views and stop any local proxy relay before handing off to an installer.
+pub(crate) fn prepare_for_update_exit(app: &AppHandle) {
+    let tabs: Vec<(String, String)> = registry::lock(app)
+        .map(|r| {
+            r.snapshot
+                .tabs
+                .iter()
+                .map(|t| (t.account_id.clone(), t.id.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (account_id, tab_id) in tabs {
+        let _ = views::close(app, &account_id, &tab_id);
+    }
+    if let Some(state) = app.try_state::<BrowserState>()
+        && let Ok(mut slot) = state.proxy_relay.lock()
+        && let Some(handle) = slot.take()
+    {
+        handle.stop();
+    }
+}

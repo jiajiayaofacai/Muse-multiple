@@ -426,6 +426,9 @@ fn build_with_features(
                         r.snapshot.tabs[i].display_url = display_url(target);
                         r.snapshot.tabs[i].load_state = LoadState::Loading;
                         r.snapshot.tabs[i].load_started_at = Some(registry::now());
+                        r.snapshot.tabs[i].load_stage =
+                            Some(if has_account_proxy { "proxy" } else { "page" });
+                        r.snapshot.tabs[i].load_error_code = None;
                         if let Some(group_id) = r.snapshot.tabs[i].group_id.clone()
                             && r.snapshot.tabs[i].purpose == "group"
                             && target.origin().ascii_serialization() == "https://muse.ai"
@@ -492,10 +495,25 @@ fn build_with_features(
                     PageLoadEvent::Started => Some(registry::now()),
                     PageLoadEvent::Finished => None,
                 };
+                r.snapshot.tabs[i].load_stage = match payload.event() {
+                    PageLoadEvent::Started => {
+                        Some(if has_account_proxy { "proxy" } else { "page" })
+                    }
+                    PageLoadEvent::Finished => {
+                        let confirmed = r.snapshot.runtimes.iter().any(|rt| {
+                            rt.account_id == load_account && rt.session_status == "confirmed"
+                        });
+                        Some(if confirmed { "ready" } else { "session" })
+                    }
+                };
+                if matches!(payload.event(), PageLoadEvent::Started) {
+                    r.snapshot.tabs[i].load_error_code = None;
+                }
                 // No inference about session validity or HTTP/network success.
             });
             if matches!(payload.event(), PageLoadEvent::Finished)
                 && payload.url().origin().ascii_serialization() == "https://muse.ai"
+                && !super::probe::is_auth_or_challenge_path(payload.url().path())
             {
                 let level = super::auto_approve_level(view.app_handle());
                 if level > 0 {
@@ -530,7 +548,9 @@ fn build_with_features(
         } else {
             logic::browser_args(&state.startup_proxy, debug)
         };
-        match logic::with_background_probe(base, background) {
+        let disable_gpu =
+            registry::lock(app).is_ok_and(|r| r.snapshot.settings.disable_hardware_acceleration);
+        match logic::with_gpu_compat(logic::with_background_probe(base, background), disable_gpu) {
             Some(args) => builder.additional_browser_args(&args),
             None => builder,
         }

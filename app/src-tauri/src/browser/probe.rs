@@ -47,6 +47,27 @@ impl Probe {
     }
 }
 
+pub(super) fn is_auth_or_challenge_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    const AUTH_PREFIXES: &[&str] = &[
+        "/login",
+        "/auth",
+        "/signin",
+        "/sign-in",
+        "/verify",
+        "/checkpoint",
+        "/oauth",
+        "/challenge",
+        "/sso",
+    ];
+    lower.split('/').filter(|seg| !seg.is_empty()).any(|seg| {
+        let candidate = format!("/{seg}");
+        AUTH_PREFIXES
+            .iter()
+            .any(|prefix| candidate == *prefix || candidate.starts_with(&format!("{prefix}-")))
+    })
+}
+
 pub(super) fn probe(
     app: &AppHandle,
     account: &str,
@@ -62,6 +83,21 @@ pub(super) fn probe(
         return Err(AppError::new(
             "probe_wrong_page",
             "请先在该账号打开 Muse 主站标签",
+        ));
+    }
+    if matches!(
+        kind,
+        Probe::Quota
+            | Probe::KeepAlive
+            | Probe::Profile
+            | Probe::SyncProfile
+            | Probe::Wake
+            | Probe::OneTap
+    ) && is_auth_or_challenge_path(current.path())
+    {
+        return Err(AppError::new(
+            "probe_auth_page",
+            "当前处于登录或安全验证页面，已暂停自动探测以减少风控干扰",
         ));
     }
     let nonce = Uuid::new_v4().to_string();
@@ -147,4 +183,42 @@ pub(super) fn diagnose(app: &AppHandle, account: &str, tab: &str) -> Result<(), 
     let nonce = Uuid::new_v4().to_string();
     view.eval(format!("{SCRIPT}('{nonce}', 'diagnose');"))
         .map_err(AppError::native)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_auth_or_challenge_path;
+
+    #[test]
+    fn auth_or_challenge_path_matches_sensitive_routes_only() {
+        for path in [
+            "/login",
+            "/auth/callback",
+            "/signin",
+            "/sign-in",
+            "/verify/code",
+            "/checkpoint",
+            "/oauth/start",
+            "/challenge",
+            "/sso/meta",
+            "/LOGIN/step",
+        ] {
+            assert!(
+                is_auth_or_challenge_path(path),
+                "expected auth match: {path}"
+            );
+        }
+        for path in [
+            "/",
+            "/thread/new",
+            "/thread/abc-123",
+            "/author/profile",
+            "/billing",
+        ] {
+            assert!(
+                !is_auth_or_challenge_path(path),
+                "unexpected auth match: {path}"
+            );
+        }
+    }
 }

@@ -987,6 +987,8 @@ fn open_probe_view(app: &AppHandle, account: &str) -> Result<String, AppError> {
             display_url: views::display_url(&url),
             load_state: LoadState::Loading,
             load_started_at: Some(registry::now()),
+            load_stage: Some("page"),
+            load_error_code: None,
             can_go_back: false,
             can_go_forward: false,
         });

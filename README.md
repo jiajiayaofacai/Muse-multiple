@@ -5,6 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/jiajiayaofacai/Muse-multiple?label=Release)](https://github.com/jiajiayaofacai/Muse-multiple/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#下载与安装windows)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![Privacy](https://img.shields.io/badge/Privacy-PRIVACY.md-blue.svg)](PRIVACY.md)
 
 ## 核心特性
 

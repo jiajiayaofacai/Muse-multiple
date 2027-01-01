@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
-import { dashboardPage, homePage, settingsPage } from './pages';
+import { dashboardPage, homePage, renderUpdateDetails, settingsPage } from './pages';
 
 const snapshot: WorkspaceSnapshot = {
   revision: 1, accounts: [], tabs: [], runtimes: [], diagnostics: [], activeAccountId: null,
@@ -265,5 +265,29 @@ describe('设置页', () => {
     expect(withUpdate).toContain('2026-12-30');
     expect(withUpdate).not.toContain('<script>');
     expect(withUpdate).toContain('&lt;script&gt;安全要点&lt;/script&gt;');
+    expect(withUpdate).toContain('data-action="download-verified-update"');
+    expect(withUpdate).toContain('name="disableHardwareAcceleration"');
+
+    const verified = renderUpdateDetails({
+      status: 'update-available',
+      currentVersion: '0.8.0',
+      latestTag: 'v0.9.0',
+      publishedAt: '2027-01-01T00:00:00Z',
+      highlights: ['新增收件箱'],
+      hasChecksums: true,
+      summary: '发现新版本',
+    }, {
+      downloadId: 'dl-1',
+      tag: 'v0.9.0',
+      assetName: 'Muse-multiple_0.9.0_x64-setup.exe',
+      sha256: 'ABCDEF1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF1234567890',
+    });
+    expect(verified).toContain('SHA-256 已校验');
+    expect(verified).toContain('data-action="install-verified-update"');
+    expect(renderUpdateDetails(null)).toBe('');
+    expect(settingsPage({
+      ...snapshot,
+      settings: { ...snapshot.settings, disableHardwareAcceleration: true },
+    })).toContain('name="disableHardwareAcceleration" checked');
   });
 });

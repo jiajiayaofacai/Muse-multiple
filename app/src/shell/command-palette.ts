@@ -108,6 +108,20 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       show: true,
     },
     {
+      id: 'action:open-task-inbox',
+      title: '打开任务收件箱',
+      subtitle: '查看跨账号未读回复、审批卡片与下载提醒',
+      keywords: 'inbox unread notifications shoujianxiang weidu',
+      show: true,
+    },
+    {
+      id: 'action:mark-all-inbox-read',
+      title: '收件箱全部标已读',
+      subtitle: '清空所有未读红点与角标',
+      keywords: 'inbox read clear yidu',
+      show: true,
+    },
+    {
       id: 'action:run-account-audit',
       title: '一键体检',
       subtitle: '聚合会话、冷却、代理与内存状态',

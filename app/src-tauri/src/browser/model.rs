@@ -75,6 +75,10 @@ pub struct Tab {
     pub load_state: LoadState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load_started_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_stage: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_error_code: Option<&'static str>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
 }
@@ -303,6 +307,8 @@ pub struct Settings {
     pub video_quota_auto_failover: bool,
     #[serde(default = "default_true")]
     pub group_notifications_enabled: bool,
+    #[serde(default)]
+    pub disable_hardware_acceleration: bool,
 }
 
 impl Default for Settings {
@@ -323,6 +329,7 @@ impl Default for Settings {
             auto_approve_level: 0,
             video_quota_auto_failover: true,
             group_notifications_enabled: true,
+            disable_hardware_acceleration: false,
         }
     }
 }
@@ -501,6 +508,12 @@ pub enum Action {
         account_id: String,
         tab_id: String,
     },
+    ReconnectAccount {
+        account_id: String,
+    },
+    ClearAccountProxyAndReconnect {
+        account_id: String,
+    },
     Reload {
         account_id: String,
         tab_id: String,
@@ -607,6 +620,7 @@ mod proxy_compat_tests {
         assert_eq!(settings.auto_approve_level, 0);
         assert!(!settings.one_tap_renewal_enabled);
         assert!(settings.video_quota_auto_failover);
+        assert!(!settings.disable_hardware_acceleration);
         assert!(
             serde_json::from_str::<ProxySettings>(
                 r#"{"enabled":true,"scheme":"http","host":"localhost","port":80,"bypass":"*"}"#

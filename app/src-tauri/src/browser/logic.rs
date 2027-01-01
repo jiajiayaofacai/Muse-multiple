@@ -1073,6 +1073,23 @@ pub(crate) fn with_background_probe(base: Option<String>, background: bool) -> O
     })
 }
 
+const GPU_COMPAT_ARGS: &str = "--disable-gpu --disable-gpu-compositing";
+
+/// Append software-rendering flags when the user enables dual-GPU/black-screen compatibility mode.
+pub(crate) fn with_gpu_compat(base: Option<String>, disable_gpu: bool) -> Option<String> {
+    if !disable_gpu {
+        return base;
+    }
+    Some(match base {
+        Some(mut args) => {
+            args.push(' ');
+            args.push_str(GPU_COMPAT_ARGS);
+            args
+        }
+        None => format!("{BASE_BROWSER_ARGS} {GPU_COMPAT_ARGS}"),
+    })
+}
+
 #[cfg(test)]
 mod proxy_tests {
     use super::*;
@@ -1235,5 +1252,24 @@ mod diag_tests {
         assert!(!allowed_url("javascript:alert(1)"));
         assert!(!allowed_url("file:///etc/passwd"));
         assert!(!allowed_url("data:text/html,<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn with_gpu_compat_appends_flags_only_when_enabled() {
+        assert_eq!(with_gpu_compat(None, false), None);
+        assert_eq!(
+            with_gpu_compat(Some("--foo=1".into()), false),
+            Some("--foo=1".into())
+        );
+        assert!(
+            with_gpu_compat(None, true)
+                .unwrap()
+                .contains("--disable-gpu --disable-gpu-compositing")
+        );
+        assert!(
+            with_gpu_compat(Some("--foo=1".into()), true)
+                .unwrap()
+                .ends_with("--disable-gpu --disable-gpu-compositing")
+        );
     }
 }

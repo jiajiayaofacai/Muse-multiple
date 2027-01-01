@@ -53,6 +53,8 @@ fn main() {
             "audit_user_action",
             "audit_snapshot",
             "audit_clear",
+            "updater_download_verified",
+            "updater_install_and_exit",
         ]),
     ))
     .expect("Tauri build configuration must be valid");

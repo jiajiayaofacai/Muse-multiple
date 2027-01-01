@@ -527,11 +527,15 @@ fn send_one_room_target(
     let nonce = Uuid::new_v4().to_string();
     let deadline = Instant::now() + Duration::from_secs(3);
     let expires_at = super::now().saturating_add(3_000);
+    let expected_thread =
+        crate::feature_store::group_member_thread_path(app, group_id, &account_id)
+            .unwrap_or_default();
     let args = serde_json::json!({
         "nonce": nonce,
         "prompt": prompt,
         "expiresAt": expires_at,
         "attachments": attachments,
+        "expectedThreadPath": expected_thread,
     });
     let start = format!("({})({args})", include_str!("group-room-send.js"));
     let mut status = match eval(&view, start, deadline) {
@@ -593,6 +597,12 @@ fn send_one_room_target(
             "Muse 提示附件超限或格式不被支持，未发送",
         ),
         "not_ready" => send_result(account_id, tab_id, "not_ready", "页面尚未就绪，未发送"),
+        "thread_mismatch" => send_result(
+            account_id,
+            tab_id,
+            "thread_mismatch",
+            "检测到群聊标签已跳转离原线程，已拦截发送以防串发到主对话，请重置该成员群聊标签",
+        ),
         _ => send_result(
             account_id,
             tab_id,
