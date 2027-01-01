@@ -14,7 +14,14 @@
 - 当前开发环境为 Windows。其他平台的支持范围需明确后再实施，不假设已有跨平台兼容性。
 - 未经明确要求，不修改参考项目，不创建额外应用骨架，不搬运整套依赖和架构。
 
-### 当前产品状态（2026-12-31，`v0.8.0`）
+### 当前产品状态（2027-01-01，`v0.9.0`）
+
+- 本轮发布版本为 **`v0.9.0`**（基于 `v0.8.0` `main@6ba1f20`，PR #20），完整验证与边界记录见 `specs/verifications/v090-release-verification.md`。
+- 本版新增（`v0.9.0`）：诊断与稳定性增强（认证/挑战页路径守卫、3 阶段慢加载诊断条与不删资料「重新连接 / 清空代理直连」、账号菜单「重新连接」、额度单调时间戳与非降级保护、下载完成 Toast 与 `explorer_select_path` 剥离 `\\?\`、双显卡兼容模式）、任务收件箱抽屉（`150` 条有界存储、未读角标与 `Ctrl+K` 联动）、群聊 3.0（顺序接力遇原生卡片暂停与 4 按钮控制、主持人汇总栏、`thread_mismatch` 防串发守卫、`90s`/`180s` 停滞自愈）、应用内已校验更新（`updater.rs`，零新增 Cargo 依赖、`curl.exe` + GitHub 域名白名单 + `ring` SHA-256 校验），以及 [PRIVACY.md](PRIVACY.md)。
+- `v0.9.0` 自动化门禁：前端 `typecheck`/`lint`/`build`、**456 Vitest**（33 文件，语句 `85.99%`、分支 `80.00%`、函数 `89.27%`、行 `90.97%`）、**100 站点**、**4 连接器**、**5 组 Edge E2E（14/14）**、Rust `fmt`/`clippy --locked -D warnings`/**159 测试**、Windows WebView2 隔离探针 `native-probe` **23/23**、`native-group-room-probe` **8/8**、`native-workdata-probe` **5/5** 以及真实 Tauri IPC ACL 冒烟（`updater_download_verified` / `updater_install_and_exit` 均放行并进入业务校验）均已通过。
+- `v0.9.0` 本地 Release 真实账号只读轮换 CLI 探测（零 UI/CDP/PII）：`--load-wait-secs 10` 越界拒绝（退出码 `2`）；`#6` 通过（退出码 `0`，`session=confirmed`、`workspace=assigned`、`profile=available`、`quota=available`、`remaining=99`、`ok=true`）；`#2,#6` 切换探测在本机超过 300s 未返回（已终止清理，无资料写入），待人工在正式版 GUI 中确认。
+
+### 历史版本状态（2026-12-31，`v0.8.0`）
 
 - 本轮发布版本为 **`v0.8.0`**（基于 `v0.7.0` `main@5eda547`，合入方向一与方向四全部方案 A 能力），完整验证与边界记录见 `specs/verifications/v080-release-verification.md`。
 - 本版新增（`v0.8.0`）：WebView2 按需只读内存采样（`memory.rs`，`#![forbid(unsafe_code)]`、零新增依赖）与仪表盘高占用空闲一键休眠建议、`Tab.loadStartedAt` 冷加载慢提示（`15s`/`45s`）与 CLI `--load-wait-secs <15..=120>`、全局 `Ctrl+K` 命令面板（打开前 `layout.setVisible(false)` 避让原生 WebView2）、群聊「Markdown + 缓存图片」图文目录导出（`group_history_export_bundle` / `group_history_open_export`）、结构化更新摘要（`renderUpdateDetails()` 局部更新不清空表单），以及 `.github/workflows/verify.yml` 补全与 `.github/workflows/release.yml` 自动发版核验流水线。
