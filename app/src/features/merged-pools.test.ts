@@ -155,5 +155,22 @@ describe('merged-pools', () => {
       quota: null,
     });
     expect(pickBestPoolMember(pool2, snap)?.reason).toBe('额度优选');
+    // Cover sorting when both candidates have null remainingPercent
+    snap.accounts.push({ id: 'a5', name: '号E', note: '', lastUsedAt: 5 });
+    snap.runtimes.push({
+      accountId: 'a5',
+      lifecycle: 'unopened',
+      sessionStatus: 'unknown',
+      activeTabId: null,
+      protectionReasons: [],
+      quota: null,
+    });
+    const poolNullSort: MergedPoolDto = {
+      id: 'p5',
+      name: '空额池',
+      memberIds: ['a2', 'a5'],
+      strategy: 'highestQuota',
+    };
+    expect(pickBestPoolMember(poolNullSort, snap)).toBeTruthy();
   });
 });
