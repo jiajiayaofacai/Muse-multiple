@@ -172,7 +172,13 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 
 pub fn run() {
     let context = tauri::generate_context!();
-    let probe_target = browser::background::parse_mode(std::env::args());
+    let probe_target = match browser::background::parse_mode(std::env::args()) {
+        Ok(target) => target,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
     let background = probe_target.is_some();
     let probe_load_wait = if background {
         match browser::background::parse_load_wait(std::env::args()) {
@@ -285,6 +291,9 @@ pub fn run() {
             feature_store::proxy_pool_test,
             feature_store::proxy_pool_refresh_route,
             feature_store::proxy_env_diagnostics,
+            feature_store::merged_pools_snapshot,
+            feature_store::merged_pool_save,
+            feature_store::merged_pool_delete,
             feature_store::groups_snapshot,
             feature_store::group_save,
             feature_store::group_delete,
@@ -301,6 +310,8 @@ pub fn run() {
             browser::product_store::account_organization_snapshot,
             browser::product_store::task_history_snapshot,
             browser::product_store::open_download_location,
+            browser::product_store::export_redacted_diagnostics,
+            browser::views::account_read_composer_draft,
             browser::workdata_transfer::workdata_device_summary,
             browser::workdata_transfer::workdata_pair,
             browser::workdata_transfer::workdata_revoke,

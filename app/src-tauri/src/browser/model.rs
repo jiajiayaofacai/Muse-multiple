@@ -279,6 +279,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_language() -> String {
+    "zh-CN".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
@@ -309,6 +313,12 @@ pub struct Settings {
     pub group_notifications_enabled: bool,
     #[serde(default)]
     pub disable_hardware_acceleration: bool,
+    #[serde(default)]
+    pub background_power_save: bool,
+    #[serde(default)]
+    pub cloud_browser_h264_compat: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -330,6 +340,9 @@ impl Default for Settings {
             video_quota_auto_failover: true,
             group_notifications_enabled: true,
             disable_hardware_acceleration: false,
+            background_power_save: false,
+            cloud_browser_h264_compat: false,
+            language: default_language(),
         }
     }
 }

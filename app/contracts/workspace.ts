@@ -108,6 +108,7 @@ export type DownloadDirectoryDto = 'downloads' | 'documents' | 'custom';
 export type QuotaPollMinutesDto = 0 | 15 | 30 | 60;
 export type SessionKeepAliveHoursDto = 0 | 6;
 export type AutoApproveLevelDto = 0 | 1 | 2 | 3;
+export type UiLanguageDto = 'zh-CN' | 'en-US';
 
 export interface SettingsDto {
   closeBehavior: 'exit' | 'tray';
@@ -126,6 +127,9 @@ export interface SettingsDto {
   videoQuotaAutoFailover?: boolean;
   groupNotificationsEnabled?: boolean;
   disableHardwareAcceleration?: boolean;
+  backgroundPowerSave?: boolean;
+  cloudBrowserH264Compat?: boolean;
+  language?: UiLanguageDto;
 }
 
 export interface DiagnosticDto {
@@ -230,6 +234,18 @@ export interface UpdaterDownloadResultDto {
   sha256: string;
   sizeBytes: number;
   installerKind: 'nsis' | 'msi';
+  verificationMode?: 'ed25519+sha256' | 'sha256';
+}
+
+export type MergedPoolStrategyDto = 'highestQuota' | 'videoReady';
+
+export interface MergedPoolDto {
+  id: string;
+  name: string;
+  memberIds: string[];
+  strategy: MergedPoolStrategyDto;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export type TaskInboxItemKindDto = 'reply' | 'card' | 'download' | 'creative' | 'slow_load';

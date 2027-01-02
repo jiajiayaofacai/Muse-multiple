@@ -31,6 +31,21 @@ struct FeatureStore {
     proxy_routes: Vec<AccountProxyRoute>,
     #[serde(default)]
     groups: Vec<CollaborationGroup>,
+    #[serde(default)]
+    merged_pools: Vec<MergedPool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MergedPool {
+    pub id: String,
+    pub name: String,
+    pub member_ids: Vec<String>,
+    pub strategy: String,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub updated_at: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -86,6 +101,10 @@ pub struct ProxyEnvDiagnostics {
     pub startup_proxy_port: Option<u16>,
     pub local_auth_relay_active: bool,
     pub http_port_80_nodes: usize,
+    pub wininet_proxy_enabled: bool,
+    pub wininet_proxy_redacted: Option<String>,
+    pub tun_adapters: Vec<String>,
+    pub tun_conflict_hint: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -771,6 +790,117 @@ fn collect_env_proxy_var_names() -> Vec<String> {
     found
 }
 
+pub(crate) fn parse_wininet_reg_output(output: &str) -> (bool, Option<String>) {
+    let mut enabled = false;
+    let mut server: Option<String> = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("ProxyEnable") && trimmed.contains("REG_DWORD") {
+            if let Some(val) = trimmed.split_whitespace().last() {
+                enabled = val != "0x0" && val != "0";
+            }
+        } else if trimmed.starts_with("ProxyServer")
+            && trimmed.contains("REG_SZ")
+            && let Some((_, rest)) = trimmed.split_once("REG_SZ")
+        {
+            let raw = rest.trim();
+            if !raw.is_empty() {
+                // Redact any embedded credentials or query strings.
+                let first = raw.split(';').next().unwrap_or(raw).trim();
+                let no_scheme = first.split("://").nth(1).unwrap_or(first);
+                let after_at = no_scheme.rsplit('@').next().unwrap_or(no_scheme);
+                let host_port = after_at.split('/').next().unwrap_or(after_at).trim();
+                if !host_port.is_empty() {
+                    server = Some(host_port.chars().take(64).collect());
+                }
+            }
+        }
+    }
+    (enabled, server)
+}
+
+pub(crate) fn detect_tun_adapters(output: &str) -> Vec<String> {
+    const KEYWORDS: &[&str] = &[
+        "clash",
+        "mihomo",
+        "meta",
+        "sing-box",
+        "wintun",
+        "tailscale",
+        "wireguard",
+    ];
+    let mut found = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let active = !lower.contains("disconnected") && !lower.contains("已断开");
+        if active && KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+            let name = trimmed
+                .split_whitespace()
+                .skip(3)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let label = if name.is_empty() {
+                trimmed.chars().take(48).collect()
+            } else {
+                name.chars().take(48).collect()
+            };
+            if !found.contains(&label) {
+                found.push(label);
+            }
+        }
+    }
+    found
+}
+
+pub(crate) fn build_tun_conflict_hint(
+    tun_adapters: &[String],
+    any_port_proxy: bool,
+) -> Option<String> {
+    if !tun_adapters.is_empty() && any_port_proxy {
+        Some(format!(
+            "检测到 TUN 虚拟网卡（{}）与端口代理并存，若出现断连或超时请关闭其一后重试。",
+            tun_adapters.join(" / ")
+        ))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn read_windows_wininet_and_tun() -> (bool, Option<String>, Vec<String>) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let reg_out = std::process::Command::new("reg.exe")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let (wininet_enabled, wininet_server) = parse_wininet_reg_output(&reg_out);
+    let netsh_out = std::process::Command::new("netsh.exe")
+        .args(["interface", "show", "interface"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let tun_adapters = detect_tun_adapters(&netsh_out);
+    (wininet_enabled, wininet_server, tun_adapters)
+}
+
+#[cfg(not(windows))]
+fn read_windows_wininet_and_tun() -> (bool, Option<String>, Vec<String>) {
+    (false, None, Vec::new())
+}
+
 #[tauri::command]
 pub async fn proxy_env_diagnostics(
     webview: Webview,
@@ -787,14 +917,104 @@ pub async fn proxy_env_diagnostics(
         .flat_map(|pool| pool.nodes.iter())
         .filter(|node| node.scheme == "http" && node.port == 80)
         .count();
+    let (wininet_proxy_enabled, wininet_proxy_redacted, tun_adapters) =
+        tauri::async_runtime::spawn_blocking(read_windows_wininet_and_tun)
+            .await
+            .unwrap_or((false, None, Vec::new()));
+    let any_port_proxy = startup_proxy_enabled || local_auth_relay_active || wininet_proxy_enabled;
+    let tun_conflict_hint = build_tun_conflict_hint(&tun_adapters, any_port_proxy);
     Ok(ProxyEnvDiagnostics {
         env_proxy_vars: collect_env_proxy_var_names(),
         startup_proxy_enabled,
         startup_proxy_port,
         local_auth_relay_active,
         http_port_80_nodes: pool_http_80 + usize::from(startup_http_80),
+        wininet_proxy_enabled,
+        wininet_proxy_redacted,
+        tun_adapters,
+        tun_conflict_hint,
     })
 }
+#[tauri::command]
+pub fn merged_pools_snapshot(
+    webview: Webview,
+    app: AppHandle,
+) -> Result<Vec<MergedPool>, AppError> {
+    shell(&webview)?;
+    Ok(load(&app)?.merged_pools)
+}
+
+#[tauri::command]
+pub fn merged_pool_save(
+    webview: Webview,
+    app: AppHandle,
+    mut pool: MergedPool,
+) -> Result<Vec<MergedPool>, AppError> {
+    shell(&webview)?;
+    if !browser::valid_uuid(&pool.id)
+        || !valid_text(&pool.name, 64)
+        || !matches!(pool.strategy.as_str(), "highestQuota" | "videoReady")
+    {
+        return Err(error("merged_pool_invalid", "联合工作组资料无效。", false));
+    }
+    let mut seen = HashSet::new();
+    let mut deduped = Vec::new();
+    for member_id in &pool.member_ids {
+        if !browser::valid_uuid(member_id) || !account_exists(&app, member_id)? {
+            return Err(error(
+                "merged_pool_member_invalid",
+                "联合工作组成员无效；请仅选择本机已添加账号。",
+                false,
+            ));
+        }
+        if seen.insert(member_id.clone()) {
+            deduped.push(member_id.clone());
+        }
+    }
+    if !(2..=30).contains(&deduped.len()) {
+        return Err(error(
+            "merged_pool_invalid",
+            "联合工作组至少需要 2 个不同账号（最多 30 个）。",
+            false,
+        ));
+    }
+    pool.member_ids = deduped;
+    let (_workspace, _operation) = browser::feature_change_operation(&app)?;
+    let mut store = load(&app)?;
+    let now = browser::now();
+    pool.updated_at = now;
+    if let Some(previous) = store
+        .merged_pools
+        .iter_mut()
+        .find(|item| item.id == pool.id)
+    {
+        pool.created_at = previous.created_at;
+        *previous = pool;
+    } else {
+        pool.created_at = now;
+        store.merged_pools.push(pool);
+    }
+    save(&app, &mut store)?;
+    Ok(store.merged_pools)
+}
+
+#[tauri::command]
+pub fn merged_pool_delete(
+    webview: Webview,
+    app: AppHandle,
+    pool_id: String,
+) -> Result<Vec<MergedPool>, AppError> {
+    shell(&webview)?;
+    if !browser::valid_uuid(&pool_id) {
+        return Err(error("merged_pool_invalid", "联合工作组编号无效。", false));
+    }
+    let (_workspace, _operation) = browser::feature_change_operation(&app)?;
+    let mut store = load(&app)?;
+    store.merged_pools.retain(|item| item.id != pool_id);
+    save(&app, &mut store)?;
+    Ok(store.merged_pools)
+}
+
 #[tauri::command]
 pub async fn proxy_pool_test(
     webview: Webview,
@@ -1729,6 +1949,26 @@ pub(crate) fn remove_account_references(app: &AppHandle, account_id: &str) -> Re
         save(app, &mut store)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod v100_tests {
+    use super::*;
+
+    #[test]
+    fn wininet_and_tun_conflict_detection_redacts_and_flags() {
+        let reg = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\r\n    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    http://user:pass@127.0.0.1:7897/path\r\n";
+        let (enabled, server) = parse_wininet_reg_output(reg);
+        assert!(enabled);
+        assert_eq!(server.as_deref(), Some("127.0.0.1:7897"));
+
+        let netsh =
+            "Enabled Connected Dedicated Clash\r\nEnabled Disconnected Dedicated Wintun\r\n";
+        let tuns = detect_tun_adapters(netsh);
+        assert_eq!(tuns, vec!["Clash".to_owned()]);
+        assert!(build_tun_conflict_hint(&tuns, true).is_some());
+        assert!(build_tun_conflict_hint(&tuns, false).is_none());
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-merged-pools-snapshot"
+description = "Enables the merged_pools_snapshot command without any pre-configured scope."
+commands.allow = ["merged_pools_snapshot"]
+
+[[permission]]
+identifier = "deny-merged-pools-snapshot"
+description = "Denies the merged_pools_snapshot command without any pre-configured scope."
+commands.deny = ["merged_pools_snapshot"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-merged-pool-delete"
+description = "Enables the merged_pool_delete command without any pre-configured scope."
+commands.allow = ["merged_pool_delete"]
+
+[[permission]]
+identifier = "deny-merged-pool-delete"
+description = "Denies the merged_pool_delete command without any pre-configured scope."
+commands.deny = ["merged_pool_delete"]

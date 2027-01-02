@@ -1466,7 +1466,33 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
       await recordProbeResult(accountId, 'quota');
       return;
     }
-    if (action === 'switch-highest-quota') { await perform({ type: 'switchHighestQuotaAccount' }); return; }
+    if (action === 'switch-highest-quota') {
+      const fromAccount = snapshot?.activeAccountId ?? null;
+      if (fromAccount && bridge.available) {
+        const draft = await bridge.accountReadComposerDraft(fromAccount).catch(() => null);
+        if (draft && draft.trim()) {
+          await navigator.clipboard?.writeText(draft).catch(() => undefined);
+          pushInboxItem({
+            accountId: fromAccount,
+            kind: 'reply',
+            safeTitle: '已复制未发送草稿到剪贴板，切入新号后按 Ctrl+V 粘贴',
+          });
+        }
+      }
+      await perform({ type: 'switchHighestQuotaAccount' });
+      return;
+    }
+    if (action === 'export-redacted-diagnostics') {
+      const statusEl = page.querySelector<HTMLElement>('#update-status');
+      if (statusEl) statusEl.textContent = '正在导出脱敏诊断包…';
+      try {
+        const path = await bridge.exportRedactedDiagnostics();
+        if (statusEl) statusEl.textContent = `已导出脱敏诊断包：${path}`;
+      } catch (err) {
+        if (statusEl) statusEl.textContent = safeError(err);
+      }
+      return;
+    }
     if (action === 'refresh-all-quotas') {
       if (!ready || (dashboardQuotaRefresh && !dashboardQuotaRefresh.done)) return;
       const targets = quotaRefreshTargets(snapshot);
@@ -1949,6 +1975,9 @@ export async function mountWorkspace(root: HTMLElement): Promise<() => void> {
         videoQuotaAutoFailover: (form.elements.namedItem('videoQuotaAutoFailover') as HTMLInputElement).checked,
         groupNotificationsEnabled: (form.elements.namedItem('groupNotificationsEnabled') as HTMLInputElement).checked,
         disableHardwareAcceleration: (form.elements.namedItem('disableHardwareAcceleration') as HTMLInputElement | null)?.checked ?? false,
+        backgroundPowerSave: (form.elements.namedItem('backgroundPowerSave') as HTMLInputElement | null)?.checked ?? false,
+        cloudBrowserH264Compat: (form.elements.namedItem('cloudBrowserH264Compat') as HTMLInputElement | null)?.checked ?? false,
+        language: ((form.elements.namedItem('language') as HTMLSelectElement | null)?.value === 'en-US' ? 'en-US' : 'zh-CN'),
       };
       if (await perform({ type: 'updateSettings', settings, chooseFolder })) {
         find('.settings-save-status').textContent = chooseFolder ? '下载位置已更新。' : '设置已保存到本机。';

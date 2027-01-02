@@ -126,6 +126,7 @@ export function creativePage(mode: CreativeMode): string {
         <label for="creative-reference">${spec.reference}（可选）</label>
         <div class="creative-reference-row"><input type="file" id="creative-reference" name="referenceImage" accept="image/png,image/jpeg,image/webp" aria-describedby="creative-reference-help creative-file-error"><button type="button" class="icon-button" data-action="creative-remove-reference" aria-label="移除${spec.reference}" title="移除${spec.reference}" hidden>${icon('close')}</button></div>
         <span class="creative-reference-name" role="status"></span>
+        ${mode === 'video' ? '<div class="creative-reference-row"><label for="creative-end-frame">尾帧图片（可选）</label><input type="file" id="creative-end-frame" name="endFrameImage" accept="image/png,image/jpeg,image/webp"></div>' : ''}
         <div class="creative-multi-ref-bar"><input type="file" class="visually-hidden" id="creative-extra-ref" name="extraReferences" multiple accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg"><button type="button" class="secondary creative-mini-btn" data-action="creative-add-extra-ref">追加多参考素材（最多 5 项）</button><span class="creative-drop-hint">支持拖放图/视频/音频</span></div>
         <div class="creative-ref-chips" aria-label="已添加参考素材，点击插入标签"></div>
         <p id="creative-reference-help" class="creative-help">单张本机 PNG、JPEG 或 WebP 图片，最大 8 MiB；超过 7 MiB 时将自动预压缩。视频 ≤ 24 MiB / 音频 ≤ 12 MiB。</p>

@@ -85,6 +85,8 @@ jobs:
         run: Write-Output 'Signing hook placeholder.'
       - name: Verify MSI read-only and collect artifacts
         shell: pwsh
+        env:
+          MUSE_UPDATER_ED25519_PRIVATE_KEY: ${{ secrets.MUSE_UPDATER_ED25519_PRIVATE_KEY }}
         run: |
           $ver = (Get-Content -LiteralPath 'app/package.json' -Raw | ConvertFrom-Json).version
           $out = 'dist-release'
@@ -101,6 +103,12 @@ jobs:
             "$hash  $($f.Name)"
           }
           [System.IO.File]::WriteAllLines((Join-Path $out 'SHA256SUMS.txt'), $lines, [System.Text.UTF8Encoding]::new($false))
+          if ($env:MUSE_UPDATER_ED25519_PRIVATE_KEY) {
+            node -e "const fs=require('fs'),c=require('crypto');const k=c.createPrivateKey({key:Buffer.from(process.env.MUSE_UPDATER_ED25519_PRIVATE_KEY,'base64'),format:'der',type:'pkcs8'});const data=fs.readFileSync('dist-release/SHA256SUMS.txt');fs.writeFileSync('dist-release/SHA256SUMS.txt.sig',c.sign(null,data,k));"
+            Write-Output 'ED25519_SIG_GENERATED'
+          } else {
+            Write-Output 'ED25519_SIG_SKIPPED_NO_SECRET'
+          }
           Get-ChildItem -LiteralPath $out -File | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
@@ -148,8 +156,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed to download windows-release-assets from run $runId." }
           }
           $files = Get-ChildItem -LiteralPath 'release-assets' -File | Sort-Object Name
-          if ($files.Count -ne 4) {
-            throw "Expected exactly 4 release assets, got $($files.Count)."
+          if ($files.Count -notin @(4, 5)) {
+            throw "Expected 4 or 5 release assets, got $($files.Count)."
           }
           $sumPath = Join-Path 'release-assets' 'SHA256SUMS.txt'
           if (-not (Test-Path -LiteralPath $sumPath)) {

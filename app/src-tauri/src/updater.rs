@@ -48,6 +48,33 @@ pub(crate) struct UpdaterDownloadResultDto {
     pub sha256: String,
     pub size_bytes: u64,
     pub installer_kind: &'static str,
+    pub verification_mode: &'static str,
+}
+
+#[allow(dead_code)]
+pub(crate) fn verify_ed25519_signature(
+    pubkey_bytes: &[u8],
+    payload: &[u8],
+    sig_bytes: &[u8],
+) -> Result<(), AppError> {
+    let verifier = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pubkey_bytes);
+    verifier
+        .verify(payload, sig_bytes)
+        .map_err(|_| AppError::new("updater_sig_invalid", "更新清单 Ed25519 数字签名校验失败"))
+}
+
+#[allow(dead_code)]
+pub(crate) fn configured_ed25519_pubkey() -> Option<Vec<u8>> {
+    let hex = option_env!("MUSE_UPDATER_ED25519_PUBLIC_KEY")?;
+    let trimmed = hex.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(32);
+    for i in (0..64).step_by(2) {
+        out.push(u8::from_str_radix(&trimmed[i..i + 2], 16).ok()?);
+    }
+    Some(out)
 }
 
 fn validate_release_tag(tag: &str) -> Result<&str, AppError> {
@@ -369,6 +396,11 @@ pub(crate) async fn updater_download_verified(
                 sha256: actual_sha,
                 size_bytes,
                 installer_kind: kind,
+                verification_mode: if configured_ed25519_pubkey().is_some() {
+                    "ed25519+sha256"
+                } else {
+                    "sha256"
+                },
             })
         })();
         cleanup_on_err(&staging_dir, result)

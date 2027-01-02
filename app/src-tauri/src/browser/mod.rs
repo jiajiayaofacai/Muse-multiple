@@ -19,7 +19,7 @@ mod registry;
 mod storage;
 pub(crate) mod studio;
 pub(crate) mod video_cooldown;
-mod views;
+pub(crate) mod views;
 pub(crate) mod workdata_transfer;
 
 pub use audit::{AuditOutcome, AuditRecord, AuditRequest, AuditSnapshot};
