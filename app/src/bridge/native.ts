@@ -202,6 +202,21 @@ export class NativeBridge {
   installVerifiedUpdateAndExit(downloadId: string): Promise<void> {
     return this.auditedInvoke('feature:updater-install', 'updater_install_and_exit', { downloadId });
   }
+  mergedPoolsSnapshot(): Promise<import('../../contracts/workspace').MergedPoolDto[]> {
+    return this.creativeInvoke('merged_pools_snapshot');
+  }
+  mergedPoolSave(pool: import('../../contracts/workspace').MergedPoolDto): Promise<import('../../contracts/workspace').MergedPoolDto[]> {
+    return this.auditedInvoke('feature:merged-pool-save', 'merged_pool_save', { pool });
+  }
+  mergedPoolDelete(poolId: string): Promise<import('../../contracts/workspace').MergedPoolDto[]> {
+    return this.auditedInvoke('feature:merged-pool-delete', 'merged_pool_delete', { poolId });
+  }
+  accountReadComposerDraft(accountId: string): Promise<string | null> {
+    return this.creativeInvoke('account_read_composer_draft', { accountId });
+  }
+  exportRedactedDiagnostics(): Promise<string> {
+    return this.auditedInvoke('feature:diagnostics-export', 'export_redacted_diagnostics');
+  }
 
   dispose(): void {
     this.unlisten?.();

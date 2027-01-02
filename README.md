@@ -1,5 +1,7 @@
 # Muse-multiple
 
+**简体中文** · [English](README_EN.md)
+
 使用 **Rust + Tauri + TypeScript** 开发的 Windows 多账号 **Muse for Meta（muse.ai）** 桌面工作台。独立第三方工具，不代表 Muse 或 Meta 官方产品。
 
 [![Release](https://img.shields.io/github/v/release/jiajiayaofacai/Muse-multiple?label=Release)](https://github.com/jiajiayaofacai/Muse-multiple/releases/latest)

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { computeAnchoredScrollTop } from './group-room';
 import type { WorkspaceSnapshot } from '../../contracts/workspace';
 import { dashboardPage, homePage, renderUpdateDetails, settingsPage } from './pages';
 
@@ -289,5 +290,42 @@ describe('设置页', () => {
       ...snapshot,
       settings: { ...snapshot.settings, disableHardwareAcceleration: true },
     })).toContain('name="disableHardwareAcceleration" checked');
+  });
+});
+
+describe('group-room scroll anchor', () => {
+  it('preserves scroll anchor when scrolled up and pins to bottom when near bottom', () => {
+    expect(computeAnchoredScrollTop(120, 1000, 1250, false, 400)).toBe(370);
+    expect(computeAnchoredScrollTop(600, 1000, 1250, true, 400)).toBe(1250);
+    expect(computeAnchoredScrollTop(10, 500, 300, false, 400)).toBe(0);
+  });
+});
+
+describe('settingsPage v1.0.0 controls', () => {
+  it('renders en-US labels and new toggles cleanly', () => {
+    const html = settingsPage({
+      revision: 1,
+      accounts: [],
+      tabs: [],
+      runtimes: [],
+      diagnostics: [],
+      activeAccountId: null,
+      gateStatus: 'ok',
+      settings: {
+        closeBehavior: 'exit',
+        theme: 'dark',
+        uiZoomPercent: 100,
+        webZoomPercent: 100,
+        autoSleepMinutes: 15,
+        proxy: { enabled: false, scheme: 'http', host: '', port: 0 },
+        language: 'en-US',
+        backgroundPowerSave: true,
+        cloudBrowserH264Compat: true,
+      },
+    });
+    expect(html).toContain('Settings');
+    expect(html).toContain('Background Power Save');
+    expect(html).toContain('Cloud Browser H.264 Compat');
+    expect(html).toContain('Export Redacted Diagnostics');
   });
 });

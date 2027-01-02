@@ -2,7 +2,7 @@ use super::{AppError, storage};
 use crate::authorize;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf, process::Command};
-use tauri::{AppHandle, Webview};
+use tauri::{AppHandle, Manager, Webview};
 use uuid::Uuid;
 
 const VERSION: u32 = 1;
@@ -411,6 +411,98 @@ pub(crate) fn explorer_select_path(path: &std::path::Path) -> String {
     } else {
         raw.into_owned()
     }
+}
+
+#[tauri::command]
+pub(crate) async fn export_redacted_diagnostics(
+    app: AppHandle,
+    webview: Webview,
+) -> Result<String, AppError> {
+    crate::authorize(&webview)?;
+    let (version, settings, accounts_total, account_states, diagnostics) = {
+        let r = super::registry::lock(&app)?;
+        let states: Vec<serde_json::Value> = r
+            .snapshot
+            .runtimes
+            .iter()
+            .enumerate()
+            .map(|(idx, rt)| {
+                serde_json::json!({
+                    "slot": idx + 1,
+                    "lifecycle": rt.lifecycle,
+                    "sessionStatus": rt.session_status,
+                    "workspaceStatus": rt.workspace_status,
+                    "vmState": rt.vm_state,
+                    "pageHealth": rt.page_health,
+                    "quotaState": rt.quota.as_ref().map(|q| q.state),
+                    "quotaRemainingPercent": rt.quota.as_ref().and_then(|q| q.remaining_percent),
+                })
+            })
+            .collect();
+        let diags: Vec<serde_json::Value> = r
+            .snapshot
+            .diagnostics
+            .iter()
+            .rev()
+            .take(50)
+            .map(|d| {
+                serde_json::json!({
+                    "timestamp": d.timestamp,
+                    "level": d.level,
+                    "code": d.code,
+                    "safeMessage": d.safe_message,
+                })
+            })
+            .collect();
+        let s = serde_json::json!({
+            "theme": r.snapshot.settings.theme,
+            "language": r.snapshot.settings.language,
+            "closeBehavior": r.snapshot.settings.close_behavior,
+            "autoSleepMinutes": r.snapshot.settings.auto_sleep_minutes,
+            "quotaPollMinutes": r.snapshot.settings.quota_poll_minutes,
+            "disableHardwareAcceleration": r.snapshot.settings.disable_hardware_acceleration,
+            "backgroundPowerSave": r.snapshot.settings.background_power_save,
+            "cloudBrowserH264Compat": r.snapshot.settings.cloud_browser_h264_compat,
+            "proxyEnabled": r.snapshot.settings.proxy.enabled,
+            "proxyScheme": r.snapshot.settings.proxy.scheme,
+        });
+        (
+            app.package_info().version.to_string(),
+            s,
+            r.snapshot.accounts.len(),
+            states,
+            diags,
+        )
+    };
+    let payload = serde_json::json!({
+        "schemaVersion": 1,
+        "appVersion": version,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "exportedAt": super::now(),
+        "settings": settings,
+        "accountsTotal": accounts_total,
+        "accountStates": account_states,
+        "recentDiagnostics": diagnostics,
+    });
+    let bytes = serde_json::to_vec_pretty(&payload)
+        .map_err(|_| AppError::new("diagnostics_encode_failed", "无法序列化脱敏诊断包。"))?;
+    let download_dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| AppError::new("diagnostics_dir_failed", "无法定位下载目录。"))?;
+    std::fs::create_dir_all(&download_dir)
+        .map_err(|_| AppError::new("diagnostics_dir_failed", "无法创建下载目录。"))?;
+    let file_name = format!("muse-multiple-diagnostics-{}.json", super::now());
+    let dest = download_dir.join(file_name);
+    let tmp = dest.with_extension("json.tmp");
+    std::fs::write(&tmp, &bytes)
+        .map_err(|_| AppError::new("diagnostics_write_failed", "无法写入脱敏诊断包。"))?;
+    std::fs::rename(&tmp, &dest).map_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+        AppError::new("diagnostics_write_failed", "无法保存脱敏诊断包。")
+    })?;
+    Ok(dest.to_string_lossy().into_owned())
 }
 
 #[tauri::command]

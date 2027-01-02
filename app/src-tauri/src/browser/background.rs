@@ -91,37 +91,90 @@ pub(crate) struct Report {
     pub accounts: Vec<AccountReport>,
 }
 
-pub(crate) fn parse_mode<I, S>(args: I) -> Option<ProbeTarget>
+pub(crate) fn parse_mode<I, S>(args: I) -> Result<Option<ProbeTarget>, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
     let items: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+    let usage = "用法：--probe-all | --probe-account <N> | --verify-switch <A> <B> | --probe-switch <A>,<B> | --verify-creative <image|video> <N> | --verify-recover <image|video> <UUID> [--load-wait-secs 15..=120]";
     if items.iter().any(|arg| arg == FLAG) {
-        return Some(ProbeTarget::All);
+        return Ok(Some(ProbeTarget::All));
     }
-    if let Some(pos) = items.iter().position(|arg| arg == SINGLE_FLAG)
-        && let Some(raw) = items.get(pos + 1)
-        && let Ok(index) = raw.parse::<usize>()
-        && index >= 1
-    {
-        return Some(ProbeTarget::Single(index));
+    if let Some(pos) = items.iter().position(|arg| arg == SINGLE_FLAG) {
+        let Some(raw) = items.get(pos + 1) else {
+            return Err(format!("{SINGLE_FLAG} 缺少账号序号。\n{usage}"));
+        };
+        let Ok(index) = raw.parse::<usize>() else {
+            return Err(format!("{SINGLE_FLAG} 账号序号无效。\n{usage}"));
+        };
+        if index < 1 {
+            return Err(format!("{SINGLE_FLAG} 账号序号必须 >= 1。\n{usage}"));
+        }
+        return Ok(Some(ProbeTarget::Single(index)));
     }
-    if let Some(pos) = items.iter().position(|arg| arg == SWITCH_FLAG)
-        && let (Some(a), Some(b)) = (items.get(pos + 1), items.get(pos + 2))
-        && let (Ok(idx_a), Ok(idx_b)) = (a.parse::<usize>(), b.parse::<usize>())
-        && idx_a >= 1
-        && idx_b >= 1
-        && idx_a != idx_b
-    {
-        return Some(ProbeTarget::Switch(idx_a, idx_b));
+    if let Some(pos) = items.iter().position(|arg| arg == "--probe-switch") {
+        let Some(first) = items.get(pos + 1) else {
+            return Err(format!(
+                "--probe-switch 缺少账号序号（示例：--probe-switch 2,6）。\n{usage}"
+            ));
+        };
+        let (idx_a, idx_b) = if let Some((a, b)) = first.split_once(',') {
+            let (Ok(a), Ok(b)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) else {
+                return Err(format!(
+                    "--probe-switch 参数无效（示例：--probe-switch 2,6）。\n{usage}"
+                ));
+            };
+            (a, b)
+        } else {
+            let Some(second) = items.get(pos + 2) else {
+                return Err(format!(
+                    "--probe-switch 需要两个不同账号序号（示例：--probe-switch 2,6）。\n{usage}"
+                ));
+            };
+            let (Ok(a), Ok(b)) = (first.parse::<usize>(), second.parse::<usize>()) else {
+                return Err(format!(
+                    "--probe-switch 参数无效（示例：--probe-switch 2,6）。\n{usage}"
+                ));
+            };
+            (a, b)
+        };
+        if idx_a < 1 || idx_b < 1 || idx_a == idx_b {
+            return Err(format!(
+                "--probe-switch 需要两个不同的正整数账号序号。\n{usage}"
+            ));
+        }
+        return Ok(Some(ProbeTarget::Switch(idx_a, idx_b)));
     }
-    if let Some(pos) = items.iter().position(|arg| arg == CREATIVE_FLAG)
-        && let (Some(mode), Some(raw_idx)) = (items.get(pos + 1), items.get(pos + 2))
-        && matches!(mode.as_str(), "image" | "video")
-        && let Ok(index) = raw_idx.parse::<usize>()
-        && index >= 1
-    {
+    if let Some(pos) = items.iter().position(|arg| arg == SWITCH_FLAG) {
+        let (Some(a), Some(b)) = (items.get(pos + 1), items.get(pos + 2)) else {
+            return Err(format!("{SWITCH_FLAG} 需要两个不同账号序号。\n{usage}"));
+        };
+        let (Ok(idx_a), Ok(idx_b)) = (a.parse::<usize>(), b.parse::<usize>()) else {
+            return Err(format!("{SWITCH_FLAG} 参数无效。\n{usage}"));
+        };
+        if idx_a < 1 || idx_b < 1 || idx_a == idx_b {
+            return Err(format!(
+                "{SWITCH_FLAG} 需要两个不同的正整数账号序号。\n{usage}"
+            ));
+        }
+        return Ok(Some(ProbeTarget::Switch(idx_a, idx_b)));
+    }
+    if let Some(pos) = items.iter().position(|arg| arg == CREATIVE_FLAG) {
+        let (Some(mode), Some(raw_idx)) = (items.get(pos + 1), items.get(pos + 2)) else {
+            return Err(format!("{CREATIVE_FLAG} 参数不完整。\n{usage}"));
+        };
+        if !matches!(mode.as_str(), "image" | "video") {
+            return Err(format!(
+                "{CREATIVE_FLAG} 模式仅支持 image 或 video。\n{usage}"
+            ));
+        }
+        let Ok(index) = raw_idx.parse::<usize>() else {
+            return Err(format!("{CREATIVE_FLAG} 账号序号无效。\n{usage}"));
+        };
+        if index < 1 {
+            return Err(format!("{CREATIVE_FLAG} 账号序号必须 >= 1。\n{usage}"));
+        }
         let multi_ref = items.iter().any(|arg| arg == "--multi-ref");
         let cool_skip = items
             .iter()
@@ -129,24 +182,32 @@ where
             .and_then(|p| items.get(p + 1))
             .and_then(|s| s.parse::<usize>().ok())
             .filter(|&n| n >= 1);
-        return Some(ProbeTarget::Creative {
+        return Ok(Some(ProbeTarget::Creative {
             mode: mode.clone(),
             index,
             multi_ref,
             cool_skip,
-        });
+        }));
     }
-    if let Some(pos) = items.iter().position(|arg| arg == RECOVER_FLAG)
-        && let (Some(mode), Some(task_id)) = (items.get(pos + 1), items.get(pos + 2))
-        && matches!(mode.as_str(), "image" | "video")
-        && uuid::Uuid::try_parse(task_id).is_ok()
-    {
-        return Some(ProbeTarget::Recover {
+    if let Some(pos) = items.iter().position(|arg| arg == RECOVER_FLAG) {
+        let (Some(mode), Some(task_id)) = (items.get(pos + 1), items.get(pos + 2)) else {
+            return Err(format!("{RECOVER_FLAG} 参数不完整。\n{usage}"));
+        };
+        if !matches!(mode.as_str(), "image" | "video") || uuid::Uuid::try_parse(task_id).is_err() {
+            return Err(format!("{RECOVER_FLAG} 参数无效。\n{usage}"));
+        }
+        return Ok(Some(ProbeTarget::Recover {
             mode: mode.clone(),
             task_id: task_id.clone(),
-        });
+        }));
     }
-    None
+    if let Some(unknown) = items
+        .iter()
+        .find(|arg| arg.starts_with("--probe-") || arg.starts_with("--verify-"))
+    {
+        return Err(format!("未知探测参数：{unknown}\n{usage}"));
+    }
+    Ok(None)
 }
 
 pub(crate) fn parse_load_wait<I, S>(args: I) -> Result<Duration, String>
@@ -182,7 +243,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    parse_mode(args).is_some()
+    matches!(parse_mode(args), Ok(Some(_)))
 }
 
 /// Only a confirmed logout stops the remaining reads; every other session outcome is independent.
@@ -1134,22 +1195,32 @@ mod tests {
 
     #[test]
     fn only_the_exact_flag_starts_a_background_probe() {
-        assert_eq!(parse_mode(["--probe-all"]), Some(ProbeTarget::All));
+        assert_eq!(parse_mode(["--probe-all"]), Ok(Some(ProbeTarget::All)));
         assert_eq!(
             parse_mode(["muse-multiple.exe", "--probe-all"]),
-            Some(ProbeTarget::All)
+            Ok(Some(ProbeTarget::All))
         );
         assert_eq!(
             parse_mode(["--probe-account", "2"]),
-            Some(ProbeTarget::Single(2))
+            Ok(Some(ProbeTarget::Single(2)))
         );
-        assert_eq!(parse_mode(["--probe-account", "0"]), None);
-        assert_eq!(parse_mode(["--probe-account", "abc"]), None);
+        assert!(parse_mode(["--probe-account", "0"]).is_err());
+        assert!(parse_mode(["--probe-account", "abc"]).is_err());
         assert_eq!(
             parse_mode(["--verify-switch", "2", "6"]),
-            Some(ProbeTarget::Switch(2, 6))
+            Ok(Some(ProbeTarget::Switch(2, 6)))
         );
-        assert_eq!(parse_mode(["--verify-switch", "2", "2"]), None);
+        assert_eq!(
+            parse_mode(["--probe-switch", "2,6"]),
+            Ok(Some(ProbeTarget::Switch(2, 6)))
+        );
+        assert_eq!(
+            parse_mode(["--probe-switch", "2", "6"]),
+            Ok(Some(ProbeTarget::Switch(2, 6)))
+        );
+        assert!(parse_mode(["--verify-switch", "2", "2"]).is_err());
+        assert!(parse_mode(["--probe-switch", "2"]).is_err());
+        assert!(parse_mode(["--probe-unknown"]).is_err());
         assert_eq!(
             parse_mode([
                 "--verify-creative",
@@ -1159,22 +1230,22 @@ mod tests {
                 "--cool-skip",
                 "1"
             ]),
-            Some(ProbeTarget::Creative {
+            Ok(Some(ProbeTarget::Creative {
                 mode: "image".into(),
                 index: 5,
                 multi_ref: true,
                 cool_skip: Some(1)
-            })
+            }))
         );
         let id = "10000000-0000-4000-8000-000000000001";
         assert_eq!(
             parse_mode(["--verify-recover", "image", id]),
-            Some(ProbeTarget::Recover {
+            Ok(Some(ProbeTarget::Recover {
                 mode: "image".into(),
                 task_id: id.into()
-            })
+            }))
         );
-        assert_eq!(parse_mode(["--verify-recover", "image", "bad-id"]), None);
+        assert!(parse_mode(["--verify-recover", "image", "bad-id"]).is_err());
         let png = solid_png_data_url(30, 120, 240);
         assert!(png.starts_with("data:image/png;base64,iVBORw0KGgo"));
         assert!(requested(["--probe-all"]));

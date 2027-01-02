@@ -1,6 +1,7 @@
 import type { AccountQuotaDto, MemoryMetricsSnapshotDto, WorkspaceSnapshot } from '../../contracts/workspace';
 import { HIGH_MEMORY_IDLE_MIB, type AccountHealthAuditReport } from './account-audit';
 import type { ReleaseCheckResult } from './update';
+import { normalizeLanguage, t } from '../i18n/index';
 import { escapeHtml as esc, icon } from '../ui/markup';
 import { renderDisclosure } from '../ui/system/primitives';
 import {
@@ -278,6 +279,9 @@ export function settingsPage(
   const videoQuotaAutoFailover = settings.videoQuotaAutoFailover !== false;
   const groupNotificationsEnabled = settings.groupNotificationsEnabled !== false;
   const disableHardwareAcceleration = Boolean(settings.disableHardwareAcceleration);
+  const backgroundPowerSave = Boolean(settings.backgroundPowerSave);
+  const cloudBrowserH264Compat = Boolean(settings.cloudBrowserH264Compat);
+  const language = normalizeLanguage(settings.language);
   const downloadDirectory = snapshot?.settings.downloadDirectory ?? 'downloads';
   const customFolder = snapshot?.settings.customDownloadFolder;
   const cleanupPending = snapshot?.diagnostics.some(item => item.code === 'profile_cleanup_pending' && !snapshot.diagnostics.some(done => done.code === 'profile_cleanup_completed' && done.id > item.id)) ?? false;
@@ -285,7 +289,7 @@ export function settingsPage(
 
   return `<div class="ds-page settings-page">
     <header class="ds-header">
-      <div class="ds-header-copy"><h1>设置</h1><p>所有偏好保存在本机账号工作区中，即时预览或按说明保存生效。</p></div>
+      <div class="ds-header-copy"><h1>${t('settings.title', language)}</h1><p>所有偏好保存在本机账号工作区中，即时预览或按说明保存生效。</p></div>
       <span class="quiet-pill">${icon('shield')}保存于本机账号工作区</span>
     </header>
 
@@ -315,6 +319,7 @@ export function settingsPage(
             </button>
           </div>
           <div class="setting-row"><div><strong>主题模式</strong><p>点击上方预览卡或在此下拉切换后保存。</p></div><select name="theme" aria-label="主题"><option value="system" ${selectedTheme === 'system' ? 'selected' : ''}>跟随系统</option><option value="light" ${selectedTheme === 'light' ? 'selected' : ''}>浅色（方案 D · Arc 悬浮）</option><option value="dark" ${selectedTheme === 'dark' ? 'selected' : ''}>深色（方案 B · 赛博深曜）</option></select></div>
+          <div class="setting-row"><div><strong>${t('settings.language', language)}</strong><p>切换核心导航、首页、仪表盘、设置、群聊与创意台文案。</p></div><select name="language" aria-label="${t('settings.language', language)}"><option value="zh-CN" ${language === 'zh-CN' ? 'selected' : ''}>简体中文</option><option value="en-US" ${language === 'en-US' ? 'selected' : ''}>English</option></select></div>
           <div class="setting-row"><div><strong>关闭窗口</strong><p>选择直接退出或隐藏到系统托盘。</p></div><select name="closeBehavior" aria-label="关闭窗口行为"><option value="exit" ${settings.closeBehavior === 'exit' ? 'selected' : ''}>退出</option><option value="tray" ${settings.closeBehavior === 'tray' ? 'selected' : ''}>最小化到托盘</option></select></div>
           <div class="setting-row"><div><strong>界面缩放</strong><p>工作台壳层显示比例。</p></div><select name="uiZoomPercent" aria-label="界面缩放">${[75, 80, 90, 100, 110, 125, 150, 175, 200].map(value => `<option value="${value}" ${settings.uiZoomPercent === value ? 'selected' : ''}>${value}%</option>`).join('')}</select></div>
           <div class="setting-row"><div><strong>网页缩放</strong><p>账号网页视图显示比例。</p></div><select name="webZoomPercent" aria-label="网页缩放">${[50, 75, 80, 90, 100, 110, 125, 150, 175, 200].map(value => `<option value="${value}" ${settings.webZoomPercent === value ? 'selected' : ''}>${value}%</option>`).join('')}</select></div>
@@ -339,11 +344,13 @@ export function settingsPage(
           <div class="setting-row"><div><strong>视频通道超限自动换号</strong><p>视频任务遇到 7 天/24h/地区限额时记录冷却并尝试换号（最多 3 次）。</p></div><label class="ui-switch"><input type="checkbox" name="videoQuotaAutoFailover" ${videoQuotaAutoFailover ? 'checked' : ''}><span>启用自动换号</span></label></div>
           <div class="setting-row"><div><strong>群聊桌面通知</strong><p>后台群有新回复或待处理卡片时弹出脱敏桌面提醒。</p></div><label class="ui-switch"><input type="checkbox" name="groupNotificationsEnabled" ${groupNotificationsEnabled ? 'checked' : ''}><span>启用通知</span></label></div>
           <div class="setting-row"><div><strong>双显卡 / 防黑屏兼容模式</strong><p>禁用 WebView2 硬件加速（重启应用后对所有视图生效）。</p></div><label class="ui-switch"><input type="checkbox" name="disableHardwareAcceleration" ${disableHardwareAcceleration ? 'checked' : ''}><span>禁用加速</span></label></div>
+          <div class="setting-row"><div><strong>${t('settings.backgroundPowerSave', language)}</strong><p>默认关闭以保持后台账号与群聊不断流；低配设备可开启恢复默认节流。</p></div><label class="ui-switch"><input type="checkbox" name="backgroundPowerSave" ${backgroundPowerSave ? 'checked' : ''}><span>省电节流</span></label></div>
+          <div class="setting-row"><div><strong>${t('settings.cloudBrowserH264', language)}</strong><p>仅在接管云浏览器画面卡死时启用并重启（仅对 muse.ai 生效）。</p></div><label class="ui-switch"><input type="checkbox" name="cloudBrowserH264Compat" ${cloudBrowserH264Compat ? 'checked' : ''}><span>兼容模式</span></label></div>
         </section>
 
         <section id="settings-updates" class="settings-card">
           <h2 class="settings-group-title">更新与维护</h2>
-          <div class="setting-row"><div><strong>自动检查更新</strong><p>每次启动时检查 GitHub 正式版；不会自动下载或安装。</p><small id="update-status" class="update-status" role="status">${esc(updateStatus)}</small><div id="update-details">${renderUpdateDetails(updateInfo)}</div></div><div class="update-actions"><button type="button" class="secondary" data-action="check-updates" ${snapshot ? '' : 'disabled'}>立即检查</button><button type="button" class="text-button" data-action="open-releases" ${snapshot ? '' : 'disabled'}>查看发布页</button></div></div>
+          <div class="setting-row"><div><strong>自动检查更新</strong><p>每次启动时检查 GitHub 正式版；不会自动下载或安装。</p><small id="update-status" class="update-status" role="status">${esc(updateStatus)}</small><div id="update-details">${renderUpdateDetails(updateInfo)}</div></div><div class="update-actions"><button type="button" class="secondary" data-action="check-updates" ${snapshot ? '' : 'disabled'}>立即检查</button><button type="button" class="secondary" data-action="export-redacted-diagnostics" ${snapshot ? '' : 'disabled'}>${t('settings.exportDiagnostics', language)}</button><button type="button" class="text-button" data-action="open-releases" ${snapshot ? '' : 'disabled'}>查看发布页</button></div></div>
         </section>
 
         <footer class="settings-save-bar">

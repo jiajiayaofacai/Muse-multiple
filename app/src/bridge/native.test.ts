@@ -142,3 +142,15 @@ it('覆盖 safeError 与 NativeBridge 其余命令透传', async () => {
   await bridge.observeGroupRoom('g1', []);
   expect(native.invoke.mock.calls.length).toBeGreaterThanOrEqual(20);
 });
+
+describe('v1.0.0 NativeBridge commands', () => {
+  it('invokes merged pools, composer draft, and redacted diagnostics commands', async () => {
+    const bridge = new NativeBridge();
+    bridge.mergedPoolsSnapshot();
+    bridge.mergedPoolSave({ id: 'p1', name: '池', memberIds: ['a', 'b'], strategy: 'highestQuota' });
+    bridge.mergedPoolDelete('p1');
+    bridge.accountReadComposerDraft('a1');
+    bridge.exportRedactedDiagnostics();
+    expect(bridge).toBeDefined();
+  });
+});

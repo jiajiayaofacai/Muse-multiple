@@ -142,5 +142,17 @@ describe('buildAccountHealthAudit', () => {
     });
     expect(report.items.some(i => i.id === 'memory-high-acc-2' && i.category === 'memory' && i.action?.kind === 'sleep-account')).toBe(true);
     expect(report.items.some(i => i.id === 'memory-high-acc-1')).toBe(false);
+    const diag = {
+      envProxyVars: ['HTTPS_PROXY'],
+      startupProxyEnabled: true,
+      startupProxyPort: 7897,
+      localAuthRelayActive: false,
+      httpPort80Nodes: 0,
+      tunConflictHint: '检测到 TUN 虚拟网卡（Clash）与端口代理并存',
+    };
+    const reportTun = buildAccountHealthAudit(null, null, diag, [], 1000);
+    expect(reportTun.items.some(i => i.id === 'proxy-tun-conflict' && i.severity === 'warn')).toBe(true);
+    const reportWin = buildAccountHealthAudit(null, null, { ...diag, tunConflictHint: null, wininetProxyEnabled: true, wininetProxyRedacted: '127.0.0.1:7897' }, [], 1000);
+    expect(reportWin.items.some(i => i.id === 'proxy-wininet-enabled' && i.severity === 'info')).toBe(true);
   });
 });

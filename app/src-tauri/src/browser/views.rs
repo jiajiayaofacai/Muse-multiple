@@ -530,14 +530,15 @@ fn build_with_features(
     let builder = {
         let debug =
             cfg!(debug_assertions) && std::env::var("MUSE_MULTIPLE_M0_DEBUG").as_deref() == Ok("1");
-        let base = if has_account_proxy {
-            Some(logic::base_browser_args(debug))
-        } else if let Some(relay_url) = state
+        let has_relay = state
             .proxy_relay
             .lock()
             .ok()
-            .and_then(|slot| slot.as_ref().map(|h| h.local_url()))
-        {
+            .and_then(|slot| slot.as_ref().map(|h| h.local_url()));
+        let proxy_active = has_account_proxy || has_relay.is_some() || state.startup_proxy.enabled;
+        let base = if has_account_proxy {
+            Some(logic::base_browser_args(debug))
+        } else if let Some(relay_url) = has_relay {
             let mut relay_args = logic::base_browser_args(false);
             relay_args.push_str(" --proxy-server=");
             relay_args.push_str(&relay_url);
@@ -548,10 +549,31 @@ fn build_with_features(
         } else {
             logic::browser_args(&state.startup_proxy, debug)
         };
-        let disable_gpu =
-            registry::lock(app).is_ok_and(|r| r.snapshot.settings.disable_hardware_acceleration);
-        match logic::with_gpu_compat(logic::with_background_probe(base, background), disable_gpu) {
+        let (disable_gpu, keep_active, h264_compat) = registry::lock(app)
+            .map(|r| {
+                (
+                    r.snapshot.settings.disable_hardware_acceleration,
+                    !r.snapshot.settings.background_power_save,
+                    r.snapshot.settings.cloud_browser_h264_compat,
+                )
+            })
+            .unwrap_or((false, true, false));
+        let args = logic::with_gpu_compat(
+            logic::with_webrtc_proxy_guard(
+                logic::with_background_keep_active(
+                    logic::with_background_probe(base, background),
+                    keep_active,
+                ),
+                proxy_active,
+            ),
+            disable_gpu,
+        );
+        let builder = match args {
             Some(args) => builder.additional_browser_args(&args),
+            None => builder,
+        };
+        match logic::cloud_browser_h264_compat_script(h264_compat) {
+            Some(script) => builder.initialization_script(script),
             None => builder,
         }
     };
@@ -806,4 +828,62 @@ pub(super) fn set_web_zoom(app: &AppHandle, percent: u16) -> Result<(), AppError
         }
     }
     Ok(())
+}
+
+/// Read-only extraction of unsent plain text in the active Muse composer textarea (Decision 2A).
+/// Never reads password inputs, OTP fields, cookies, or localStorage; fails closed to Ok(None).
+#[tauri::command]
+pub(crate) async fn account_read_composer_draft(
+    app: AppHandle,
+    webview: Webview,
+    account_id: String,
+) -> Result<Option<String>, AppError> {
+    crate::authorize(&webview)?;
+    if !super::valid_uuid(&account_id) {
+        return Err(AppError::new("invalid_account_id", "账号编号无效。"));
+    }
+    let tab_id = {
+        let r = registry::lock(&app)?;
+        let runtime = r
+            .snapshot
+            .runtimes
+            .iter()
+            .find(|rt| rt.account_id == account_id);
+        let Some(active_id) = runtime.and_then(|rt| rt.active_tab_id.as_deref()) else {
+            return Ok(None);
+        };
+        let is_muse = r.snapshot.tabs.iter().any(|t| {
+            t.id == active_id
+                && t.account_id == account_id
+                && t.purpose == "normal"
+                && t.display_url == "https://muse.ai"
+        });
+        if !is_muse {
+            return Ok(None);
+        }
+        active_id.to_owned()
+    };
+    let Some(view) = app.get_webview(&label(&tab_id)) else {
+        return Ok(None);
+    };
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let script = r#"(function(){try{if(window.top!==window||location.origin!=='https://muse.ai')return '';var p=location.pathname||'';if(/\/(login|signin|sign-in|auth|checkpoint|challenge|verify|otp|2fa)/i.test(p))return '';var el=document.querySelector('textarea:not(:disabled)');if(!el||typeof el.value!=='string')return '';return el.value.trim().slice(0,8000);}catch(_){return '';}})()"#;
+    if view
+        .eval_with_callback(script, move |raw| {
+            let _ = tx.send(raw);
+        })
+        .is_err()
+    {
+        return Ok(None);
+    }
+    let Ok(raw) = rx.recv_timeout(std::time::Duration::from_millis(1000)) else {
+        return Ok(None);
+    };
+    let parsed = serde_json::from_str::<String>(&raw).unwrap_or_default();
+    let trimmed = parsed.trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed.chars().take(8000).collect()))
+    }
 }

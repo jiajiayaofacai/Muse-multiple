@@ -21,6 +21,10 @@ export interface ProxyEnvDiagnosticsDto {
   startupProxyPort: number | null;
   localAuthRelayActive: boolean;
   httpPort80Nodes: number;
+  wininetProxyEnabled?: boolean;
+  wininetProxyRedacted?: string | null;
+  tunAdapters?: string[];
+  tunConflictHint?: string | null;
 }
 export interface GroupHistoryMessageDto {
   id: string;

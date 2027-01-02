@@ -195,6 +195,27 @@ export function buildAccountHealthAudit(
         action: { kind: 'settings', label: '前往设置' },
       });
     }
+    if (envDiag.tunConflictHint) {
+      items.push({
+        id: 'proxy-tun-conflict',
+        severity: 'warn',
+        category: 'proxy-env',
+        title: '检测到 TUN 虚拟网卡与端口代理可能冲突',
+        detail: envDiag.tunConflictHint,
+        action: { kind: 'settings', label: '前往设置' },
+      });
+    } else if (envDiag.wininetProxyEnabled) {
+      items.push({
+        id: 'proxy-wininet-enabled',
+        severity: 'info',
+        category: 'proxy-env',
+        title: '检测到 Windows 系统代理已启用',
+        detail: envDiag.wininetProxyRedacted
+          ? `当前系统代理地址（已脱敏）：${envDiag.wininetProxyRedacted}。`
+          : '已检测到系统代理处于开启状态（不含凭据）。',
+        action: { kind: 'settings', label: '前往设置' },
+      });
+    }
     if (envDiag.httpPort80Nodes > 0) {
       items.push({
         id: 'proxy-http-80',

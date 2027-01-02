@@ -93,3 +93,41 @@ export async function preprocessImageForUpload(
   const dataUrl = await readAsDataUrl(file, mime);
   return { dataUrl, compressed: false, originalBytes: file.size, outputBytes: file.size };
 }
+
+export const DEFAULT_MULTI_IMAGE_BUDGET_BYTES = 8 * 1024 * 1024;
+
+export interface BudgetedImagesResult {
+  items: PreprocessedImage[];
+  originalTotalBytes: number;
+  finalTotalBytes: number;
+  compressedCount: number;
+  summaryText: string;
+}
+
+function formatMiB(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+/**
+ * Ensures a batch of images fits within a shared total inline payload budget (8 MiB by default).
+ * Uncompressed batches pass straight through; oversized batches apportion the budget proportionally.
+ */
+export async function preprocessImagesWithBudget(
+  files: File[],
+  maxTotalBytes = DEFAULT_MULTI_IMAGE_BUDGET_BYTES,
+): Promise<BudgetedImagesResult> {
+  const originalTotalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  const perFileBudget = files.length > 0 && originalTotalBytes > maxTotalBytes
+    ? Math.max(256 * 1024, Math.floor((maxTotalBytes * 0.92) / files.length))
+    : DEFAULT_IMAGE_TARGET_BYTES;
+  const items: PreprocessedImage[] = [];
+  for (const file of files) {
+    items.push(await preprocessImageForUpload(file, perFileBudget));
+  }
+  const finalTotalBytes = items.reduce((sum, item) => sum + item.outputBytes, 0);
+  const compressedCount = items.filter(item => item.compressed).length;
+  const summaryText = compressedCount > 0
+    ? `已自动压缩：${formatMiB(originalTotalBytes)} MiB → ${formatMiB(finalTotalBytes)} / ${formatMiB(maxTotalBytes)} MiB`
+    : `${formatMiB(finalTotalBytes)} / ${formatMiB(maxTotalBytes)} MiB`;
+  return { items, originalTotalBytes, finalTotalBytes, compressedCount, summaryText };
+}

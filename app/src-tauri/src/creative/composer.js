@@ -157,6 +157,14 @@
 
   function findCandidateMedia(userEl) {
     const afterUser = el => !el.closest(`form,aside,nav,${user},[class*="group/msg"]`) && (userEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const refSrcs = new Set();
+    if (userEl && typeof userEl.querySelectorAll === 'function') {
+      for (const el of userEl.querySelectorAll('img')) {
+        if (el.currentSrc) refSrcs.add(el.currentSrc);
+        if (el.src) refSrcs.add(el.src);
+      }
+    }
+    const isRef = el => Boolean((el.currentSrc && refSrcs.has(el.currentSrc)) || (el.src && refSrcs.has(el.src)));
     if (mode === 'video') {
       const direct = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-video"] video')].find(el => afterUser(el) && el.videoWidth > 0 && (el.currentSrc || el.src));
       if (direct) return { src: direct.currentSrc || direct.src, fallback: '' };
@@ -176,7 +184,15 @@
       }
       return null;
     }
-    const img = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-image"] img')].find(el => afterUser(el) && el.complete && el.naturalWidth > 0 && (el.currentSrc || el.src));
+    const agentBubbles = [...document.querySelectorAll(agent)].filter(el => afterUser(el));
+    const lastAgent = agentBubbles.at(-1);
+    const scopedImgs = lastAgent
+      ? [...lastAgent.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-image"] img')]
+      : [];
+    const pool = scopedImgs.length
+      ? scopedImgs
+      : [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-image"] img')];
+    const img = pool.find(el => afterUser(el) && !isRef(el) && el.complete && el.naturalWidth > 0 && (el.currentSrc || el.src));
     if (!img) return null;
     const thumbSrc = img.currentSrc || img.src;
     const longSide = Math.max(img.naturalWidth || 0, img.naturalHeight || 0);
@@ -186,7 +202,7 @@
         img.click();
         return null;
       }
-      const viewerImg = [...document.querySelectorAll('[role="dialog"] img, dialog[open] img')].find(el => el.complete && el.naturalWidth > longSide && (el.currentSrc || el.src));
+      const viewerImg = [...document.querySelectorAll('[role="dialog"] img, dialog[open] img')].find(el => !isRef(el) && el.complete && el.naturalWidth > longSide && (el.currentSrc || el.src));
       if (viewerImg) {
         return { src: viewerImg.currentSrc || viewerImg.src, fallback: thumbSrc };
       }

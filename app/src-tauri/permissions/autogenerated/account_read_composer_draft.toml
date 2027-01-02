@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-read-composer-draft"
+description = "Enables the account_read_composer_draft command without any pre-configured scope."
+commands.allow = ["account_read_composer_draft"]
+
+[[permission]]
+identifier = "deny-account-read-composer-draft"
+description = "Denies the account_read_composer_draft command without any pre-configured scope."
+commands.deny = ["account_read_composer_draft"]

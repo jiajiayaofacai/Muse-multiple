@@ -438,6 +438,18 @@ export interface GroupRoomCallbacks {
   onNotice?(event: GroupRoomNoticeEvent): void;
 }
 
+export function computeAnchoredScrollTop(
+  prevScrollTop: number,
+  prevScrollHeight: number,
+  nextScrollHeight: number,
+  wasNearBottom: boolean,
+  _clientHeight: number,
+): number {
+  if (wasNearBottom) return nextScrollHeight;
+  const delta = nextScrollHeight - prevScrollHeight;
+  return Math.max(0, prevScrollTop + delta);
+}
+
 export function createGroupRoomPage(host: HTMLElement, bridge: NativeBridge, callbacks: GroupRoomCallbacks) {
   const element = document.createElement('section');
   element.className = 'group-room-page';

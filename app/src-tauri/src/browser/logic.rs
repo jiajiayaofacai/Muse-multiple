@@ -1074,6 +1074,7 @@ pub(crate) fn with_background_probe(base: Option<String>, background: bool) -> O
 }
 
 const GPU_COMPAT_ARGS: &str = "--disable-gpu --disable-gpu-compositing";
+const WEBRTC_PROXY_GUARD_ARG: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 
 /// Append software-rendering flags when the user enables dual-GPU/black-screen compatibility mode.
 pub(crate) fn with_gpu_compat(base: Option<String>, disable_gpu: bool) -> Option<String> {
@@ -1088,6 +1089,53 @@ pub(crate) fn with_gpu_compat(base: Option<String>, disable_gpu: bool) -> Option
         }
         None => format!("{BASE_BROWSER_ARGS} {GPU_COMPAT_ARGS}"),
     })
+}
+
+/// Keep non-hibernated account WebView2 timers and rendering active in the background unless power save is enabled.
+pub(crate) fn with_background_keep_active(
+    base: Option<String>,
+    keep_active: bool,
+) -> Option<String> {
+    if !keep_active {
+        return base;
+    }
+    Some(match base {
+        Some(mut args) => {
+            if !args.contains("--disable-background-timer-throttling") {
+                args.push(' ');
+                args.push_str(BACKGROUND_PROBE_ARGS);
+            }
+            args
+        }
+        None => format!("{BASE_BROWSER_ARGS} {BACKGROUND_PROBE_ARGS}"),
+    })
+}
+
+/// Force WebRTC to avoid non-proxied UDP when an account or global proxy is active.
+pub(crate) fn with_webrtc_proxy_guard(base: Option<String>, proxy_active: bool) -> Option<String> {
+    if !proxy_active {
+        return base;
+    }
+    Some(match base {
+        Some(mut args) => {
+            if !args.contains("--force-webrtc-ip-handling-policy=") {
+                args.push(' ');
+                args.push_str(WEBRTC_PROXY_GUARD_ARG);
+            }
+            args
+        }
+        None => format!("{BASE_BROWSER_ARGS} {WEBRTC_PROXY_GUARD_ARG}"),
+    })
+}
+
+/// Minimal init script to work around faulty hardware H.264 VideoDecoder probing during cloud browser takeover.
+pub(crate) fn cloud_browser_h264_compat_script(enabled: bool) -> Option<&'static str> {
+    if !enabled {
+        return None;
+    }
+    Some(
+        "(function(){try{if(location.origin!=='https://muse.ai'&&!location.hostname.endsWith('.muse.ai'))return;var VD=window.VideoDecoder;if(!VD||typeof VD.isConfigSupported!=='function')return;var orig=VD.isConfigSupported.bind(VD);VD.isConfigSupported=function(cfg){try{if(cfg&&typeof cfg.codec==='string'&&/^avc[13]\\./i.test(cfg.codec)){return Promise.resolve({supported:false,config:Object.assign({},cfg)});}}catch(_){}return orig(cfg);};}catch(_){}})();",
+    )
 }
 
 #[cfg(test)]
