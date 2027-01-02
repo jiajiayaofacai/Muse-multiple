@@ -22,6 +22,11 @@ const runtime = vi.hoisted(() => ({
   taskHistory: vi.fn(),
   groups: vi.fn(async () => [] as CollaborationGroup[]),
   saveGroup: vi.fn(async (group: CollaborationGroup) => [group]),
+  exportRedactedDiagnostics: vi.fn(async () => 'C:\\Downloads\\muse-diag.json'),
+  accountReadComposerDraft: vi.fn(async (_accountId: string): Promise<string | null> => null),
+  mergedPoolsSnapshot: vi.fn(async () => []),
+  mergedPoolSave: vi.fn(async () => []),
+  mergedPoolDelete: vi.fn(async () => []),
   auditEvents: [] as Array<{ action: string; outcome: string }>,
   auditSnapshot: { available: true, records: [] as Array<{ sequence: number; timestamp: number; action: string; outcome: string }> },
   clearAuditCalls: 0,
@@ -101,6 +106,11 @@ vi.mock('../bridge/native', () => ({
     generateVideo = runtime.generateVideo;
     saveCreativeResult = runtime.saveCreativeResult;
     creativeTask = (mode: string, taskId: string) => runtime.creativeTask(mode, taskId);
+    exportRedactedDiagnostics = () => runtime.exportRedactedDiagnostics();
+    accountReadComposerDraft = (accountId: string) => runtime.accountReadComposerDraft(accountId);
+    mergedPoolsSnapshot = () => runtime.mergedPoolsSnapshot();
+    mergedPoolSave = (pool: unknown) => (runtime.mergedPoolSave as (p: unknown) => Promise<unknown>)(pool);
+    mergedPoolDelete = (poolId: string) => (runtime.mergedPoolDelete as (id: string) => Promise<unknown>)(poolId);
   },
   safeError: (error: unknown) => error && typeof error === 'object' && 'safeMessage' in error ? String((error as { safeMessage: unknown }).safeMessage) : '安全错误',
 }));
@@ -1812,5 +1822,44 @@ describe('累计本机功能导航', () => {
     await settle();
     expect(dlg.open).toBe(false);
     expect(runtime.actions.some(a => a.type === 'activateAccount' && a.accountId === 'b')).toBe(true);
+  });
+
+  it('v1.0.0 导出脱敏诊断包成功与失败路径以及带草稿切号', async () => {
+    runtime.exportRedactedDiagnostics = vi.fn()
+      .mockResolvedValueOnce('C:\\Downloads\\muse-diag.json')
+      .mockRejectedValueOnce({ safeMessage: '导出失败' });
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    runtime.accountReadComposerDraft = vi.fn(async () => '未发送的草稿内容');
+
+    await mount(true);
+    click(root, '.app-dock [data-action="settings"]');
+    await settle();
+    const expBtn = root.querySelector<HTMLButtonElement>('[data-action="export-redacted-diagnostics"]')!;
+    expBtn.click();
+    await vi.waitFor(() => expect(root.querySelector('#update-status')?.textContent).toContain('muse-diag.json'));
+    expBtn.click();
+    await vi.waitFor(() => expect(root.querySelector('#update-status')?.textContent).toContain('导出失败'));
+
+    // Also cover language / backgroundPowerSave / cloudBrowserH264Compat submission & switch-highest-quota draft copy
+    const form = root.querySelector<HTMLFormElement>('.settings-form')!;
+    (form.elements.namedItem('language') as HTMLSelectElement).value = 'en-US';
+    (form.elements.namedItem('backgroundPowerSave') as HTMLInputElement).checked = true;
+    (form.elements.namedItem('cloudBrowserH264Compat') as HTMLInputElement).checked = true;
+    submit(form);
+    await settle();
+    expect(runtime.actions.some(a => a.type === 'updateSettings' && a.settings.language === 'en-US' && a.settings.backgroundPowerSave === true && a.settings.cloudBrowserH264Compat === true)).toBe(true);
+
+    runtime.snapshot = { ...runtime.snapshot!, revision: runtime.snapshot!.revision + 1, activeAccountId: 'a' };
+    runtime.receive?.(runtime.snapshot);
+    click(root, '.app-dock [data-action="dashboard"]');
+    await settle();
+    click(root, '[data-action="switch-highest-quota"]');
+    await vi.waitFor(() => expect(runtime.actions.some(a => a.type === 'switchHighestQuotaAccount')).toBe(true));
+    expect(runtime.accountReadComposerDraft).toHaveBeenCalledWith('a');
+    expect(writeText).toHaveBeenCalledWith('未发送的草稿内容');
   });
 });

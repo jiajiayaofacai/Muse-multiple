@@ -149,4 +149,43 @@ describe('preprocessImagesWithBudget', () => {
     const res3 = await preprocessImagesWithBudget([unknownExt], 8 * 1024 * 1024);
     expect(res3.items[0].dataUrl).toContain('image/jpeg');
   });
+
+  it('handles null 2d context and FileReader error cleanly', async () => {
+    vi.stubGlobal(
+      'FileReader',
+      class {
+        result: string | ArrayBuffer | null = null;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        readAsDataURL(blob: Blob) {
+          this.result = `data:${blob.type || 'image/png'};base64,AA==`;
+          this.onload?.();
+        }
+      },
+    );
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 2000, height: 1000, close: vi.fn() })));
+    vi.stubGlobal('document', {
+      createElement: () => ({ width: 0, height: 0, getContext: () => null }),
+    });
+    const big = makeFile('nocontext.png', 9 * 1024 * 1024);
+    const res = await preprocessImagesWithBudget([big], 8 * 1024 * 1024);
+    expect(res.compressedCount).toBe(0);
+
+    vi.stubGlobal(
+      'FileReader',
+      class {
+        result: string | ArrayBuffer | null = null;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        readAsDataURL() {
+          this.onerror?.();
+        }
+      },
+    );
+    await expect(preprocessImagesWithBudget([makeFile('fail.png', 100)])).rejects.toMatchObject({
+      safeMessage: '无法读取本机图片，请重新选择文件。',
+    });
+  });
 });
